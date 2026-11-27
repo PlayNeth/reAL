@@ -74,6 +74,8 @@ void msynth_set_mmx(msynth *s, int on);
  * - no channel pressure, reverb or chorus send, CC74 or XG mode, and a bank select only after a GS reset; a program
  *   a bank lacks plays bank 0's. */
 #define MS_XP_BOOST 1200
+#define MS_XP_SPARE 6       /* swmidi's spare voices (and 48 others): on, it trims the spare list to these, so it is set
+                             * before the synth plays */
 void msynth_set_xp(msynth *s, int on);
 /* overall gain in millibels (GUID_DMUS_PROP_Volume; the synth's own default is +600, DirectMusic's port sets 0) */
 void msynth_set_gain(msynth *s, int32_t mb);

@@ -73,12 +73,16 @@ static void need_program(dm_host *h, uint32_t prog)
     dm_host_download_program(h, s_gm, prog);
 }
 
+/* Microsoft's GS synth's voices: Vista's and later's opens its DLS synth without port parameters, so 32 (and the
+ * synth's 8 spare, which msynth makes a quarter of these); XP's swmidi.sys has 48 (and 6 spare: msynth_set_xp) */
+static uint32_t midi_voices(void) { return g_cfg.midi_xp ? 48 : 32; }
+
 static dm_host *midi_host(void)
 {
     if (s_host || s_host_failed) return s_host;
     EnterCriticalSection(&s_mcs);           /* two first uses at once must not make two synths */
     if (s_host || s_host_failed) { LeaveCriticalSection(&s_mcs); return s_host; }
-    dm_host *h = dm_host_new(g_cfg.midi_rate ? (uint32_t)g_cfg.midi_rate : DM_HOST_RATE_OUTPUT, 64, 1);
+    dm_host *h = dm_host_new(g_cfg.midi_rate ? (uint32_t)g_cfg.midi_rate : DM_HOST_RATE_OUTPUT, midi_voices(), 1);
     if (!h) {
         s_host_failed = 1;
         LeaveCriticalSection(&s_mcs);
@@ -111,7 +115,7 @@ static dm_host *follow_rate(dm_host *old)
     static uint32_t failed;     /* a rate a synth could not be made at: not tried again on every message */
     const uint32_t was = dm_host_rate(old), want = dm_host_output_rate(old);
     if (want == failed) return old;
-    dm_host *h = dm_host_new(DM_HOST_RATE_OUTPUT, 64, 1);
+    dm_host *h = dm_host_new(DM_HOST_RATE_OUTPUT, midi_voices(), 1);
     if (!h) {
         failed = want;
         LOG_INFO("midi: the output runs at %u Hz now, but no synth could be made at it: it stays at %u Hz", want, was);

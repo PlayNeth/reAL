@@ -616,6 +616,9 @@ its name before 2.0, is still understood.
   registers, the controllers' values and points to come, the queued events); notes sounding at that moment stop.
 - The GM synth has no reverb unless `midireverb=true`: Microsoft's GS synth has none (Vista's and later's opens without
   effects, XP's swmidi.sys has none at all). Until 2.2.0 it defaulted to DirectMusic's, on.
+- The GM synth has Microsoft's GS synth's voices: 32 and 8 spare (Vista's and later's GS device opens its DLS synth
+  without port parameters, which defaults to 32; the constructor makes the 8), or with `midisynth=xp` 48 and 6 spare
+  (swmidi.sys). Until 2.2.0 it had 64 and 16.
 - `midisynth=xp` (`msynth_set_xp`): the GM synth as Windows XP's (swmidi.sys, 5.1.2600.5512) instead of DirectMusic's
   and Vista's and later's (wdmaud.drv's, the same DLS synth msynth ports), where swmidi's code differs:
   - every voice starts 1200 mB up (StartVoice: `+ 0x4b0` after the velocity term), still limited to 0 dB, and the mix
@@ -641,7 +644,7 @@ its name before 2.0, is still understood.
     released at once −5.4 (−4.6), crash −2.7 (−1.8). Four copies struck together come out +4.9 dB where XP's are
     +7.6 to +8.0 (+5.5 to 5.9 with nothing clipped; XP's own hits vary from 1.3 to 2.6 times one strike): not yet
     explained. Pacmania 2's 29.mid: −9.5 LUFS, XP's −9.0, and the bands within 1 dB of it.
-  - Not done: XP's 48 voices (+6), and the DLS level 1 limits above.
+  - Not done: the DLS level 1 limits above.
 - The Waves reverb.
 
 **DirectMusic: notifications and audiopaths**

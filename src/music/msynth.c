@@ -2307,7 +2307,17 @@ void msynth_read(msynth *s, int16_t **bufs, const uint32_t *busids, const uint32
 }
 
 void msynth_set_mmx(msynth *s, int on) { s->mmx = on; }
-void msynth_set_xp(msynth *s, int on) { s->xp = on != 0; }
+void msynth_set_xp(msynth *s, int on)
+{
+    s->xp = on != 0;
+    /* swmidi's 6 spare voices (FUN_00012984), not a quarter of its 48: before it plays, the spare list is all there */
+    while (s->xp && s->extravoices > MS_XP_SPARE && s->extra) {
+        ms_voice *v = s->extra;
+        s->extra = v->next;
+        free(v);
+        s->extravoices--;
+    }
+}
 void msynth_set_fixes(msynth *s, uint32_t fixes) { s->fixes = fixes; }
 
 void msynth_set_gain(msynth *s, int32_t mb)    /* GUID_DMUS_PROP_Volume: 774846d0 */
