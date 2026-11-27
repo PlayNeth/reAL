@@ -114,6 +114,7 @@ struct dm_host {
     uint32_t rate;
     rl_device *dev;
     rl_buffer *dry, *wet;
+    int interp;                         /* 1 + RL_INTERP_*: the sink buffers' resampler (dm_host_set_interp), or 0 */
     hbuf hb[MAXHB];
     uint32_t nextbus, nextseq;
     uint32_t nextdsbus, nextdsorder;    /* IDirectSoundConnect's bus ids and buffer order */
@@ -371,6 +372,7 @@ static rl_buffer *make_buffer_ex(dm_host *h, int nch, DWORD flags, const GUID *a
     if (alg3d) d.guid3DAlgorithm = *alg3d;
     rl_buffer *b = NULL;
     if (FAILED(rl_buffer_create(h->dev, NULL, &d, &b))) return NULL;
+    if (h->interp) rl_buffer_set_interp(b, h->interp - 1);
     return b;
 }
 static rl_buffer *make_buffer(dm_host *h) { return make_buffer_ex(h, 2, DSBCAPS_GLOBALFOCUS | DSBCAPS_CTRLVOLUME, NULL); }
@@ -1097,6 +1099,17 @@ void dm_host_set_reverb(dm_host *h, int on)
 {
     host_enter(h);
     h->noreverb = !on;
+    host_leave(h);
+}
+
+void dm_host_set_interp(dm_host *h, int interp)
+{
+    host_enter(h);
+    h->interp = 1 + interp;
+    rl_buffer_set_interp(h->dry, interp);
+    rl_buffer_set_interp(h->wet, interp);
+    for (int i = 0; i < MAXHB; i++)
+        if (h->hb[i].b && h->hb[i].b != h->dry && h->hb[i].b != h->wet) rl_buffer_set_interp(h->hb[i].b, interp);
     host_leave(h);
 }
 

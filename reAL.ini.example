@@ -30,7 +30,8 @@ maxvoicecount=128
 disabledirectmusic=false
 
 ; resampling of buffers that play at a different rate than the output: sinc (default, clean) or
-; linear (what ALchemy does: duller top end, audible aliasing on low-rate sounds)
+; linear (what ALchemy does: duller top end, audible aliasing on low-rate sounds). The midi=true synth's
+; music is always resampled with sinc.
 resampler=sinc
 
 ; speakers: auto (default: the speakers Windows / the sound server is set up for, as ALchemy), or

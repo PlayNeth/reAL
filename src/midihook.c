@@ -92,6 +92,7 @@ static dm_host *midi_host(void)
     /* set up before other threads see it (s_mcs, then s_scs: nothing takes them the other way round) */
     dm_host_set_reverb(h, g_cfg.midi_reverb && !g_cfg.midi_xp);    /* (XP's synth has none) */
     dm_host_set_xp(h, g_cfg.midi_xp);
+    dm_host_set_interp(h, RL_INTERP_SINC);     /* (resampler= is ALchemy's for buffers; Windows' MIDI has a good one) */
     const char *gm = dm_gm_dls_path();
     EnterCriticalSection(&s_scs);
     if (!s_gm) s_gm = dm_collection_from_file(gm, 1);
@@ -123,6 +124,7 @@ static dm_host *follow_rate(dm_host *old)
     }
     dm_host_set_reverb(h, g_cfg.midi_reverb && !g_cfg.midi_xp);    /* (XP's synth has none) */
     dm_host_set_xp(h, g_cfg.midi_xp);
+    dm_host_set_interp(h, RL_INTERP_SINC);     /* (resampler= is ALchemy's for buffers; Windows' MIDI has a good one) */
     if (s_vol_set) dm_host_set_volume(h, s_vol_mb);
     const uint32_t have[4] = { s_have[0], s_have[1], s_have[2], s_have[3] };
     memset(s_have, 0, sizeof(s_have));

@@ -619,6 +619,11 @@ its name before 2.0, is still understood.
 - The GM synth has Microsoft's GS synth's voices: 32 and 8 spare (Vista's and later's GS device opens its DLS synth
   without port parameters, which defaults to 32; the constructor makes the 8), or with `midisynth=xp` 48 and 6 spare
   (swmidi.sys). Until 2.2.0 it had 64 and 16.
+- The GM synth's buffers resample with sinc whatever `resampler=` says (`dm_host_set_interp`, `rl_buffer_set_interp`):
+  `linear` is ALchemy's way with DirectSound buffers, and ALchemy never played MIDI; Windows' audio engine converts
+  its GS synth's 22050 Hz with a proper filter. `linear` left the images of the music's top octave above 11 kHz
+  (Pacmania 2's song in Wine: −27 dB there against −55 with sinc, and Windows 10's −40). DirectMusic's music still
+  follows `resampler=`, as ALchemy resampled it.
 - `midisynth=xp` (`msynth_set_xp`): the GM synth as Windows XP's (swmidi.sys, 5.1.2600.5512) instead of DirectMusic's
   and Vista's and later's (wdmaud.drv's, the same DLS synth msynth ports), where swmidi's code differs:
   - every voice starts 1200 mB up (StartVoice: `+ 0x4b0` after the velocity term), still limited to 0 dB, and the mix

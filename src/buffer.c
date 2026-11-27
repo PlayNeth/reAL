@@ -516,6 +516,14 @@ void rl_buffer_set_sink(rl_buffer *b, DWORD caps)
     LeaveCriticalSection(&b->dev->lock);
 }
 int32_t rl_buffer_sink_cents(rl_buffer *b) { return b->sink ? b->sink_cents : 0; }
+/* a resampler of its own (RL_INTERP_*), not resampler=: what a buffer is made with keeps it, as only the primary's
+ * voice takes resampler= again (prim_format) */
+void rl_buffer_set_interp(rl_buffer *b, int interp)
+{
+    rl_buffer_lock(b);
+    b->voice.interp = interp;
+    LeaveCriticalSection(&b->dev->lock);
+}
 DWORD rl_buffer_position_bytes(rl_buffer *b)
 {
     rl_buffer_lock(b);
