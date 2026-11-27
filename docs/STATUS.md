@@ -614,6 +614,8 @@ its name before 2.0, is still understood.
   instrument loaded, without a second copy of the collection's samples. With `midirate=auto`, when the output changes
   rate the synth is made again at the new one and takes over the old one's state (`msynth_take_state`: each channel's
   registers, the controllers' values and points to come, the queued events); notes sounding at that moment stop.
+- The GM synth has no reverb unless `midireverb=true`: Microsoft's GS synth has none (Vista's and later's opens without
+  effects, XP's swmidi.sys has none at all). Until 2.2.0 it defaulted to DirectMusic's, on.
 - `midisynth=xp` (`msynth_set_xp`): the GM synth as Windows XP's (swmidi.sys, 5.1.2600.5512) instead of DirectMusic's
   and Vista's and later's (wdmaud.drv's, the same DLS synth msynth ports), where swmidi's code differs:
   - every voice starts 1200 mB up (StartVoice: `+ 0x4b0` after the velocity term), still limited to 0 dB, and the mix

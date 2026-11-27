@@ -31,7 +31,7 @@ static void defaults(void)
     g_cfg.hrtf_mode = 1;
     g_cfg.resampler = RL_INTERP_SINC;
     g_cfg.midi_rate = 22050;
-    g_cfg.midi_reverb = 1;
+    g_cfg.midi_reverb = 0;     /* (Microsoft's GS synth has none, on XP or since Vista) */
     g_cfg.waveout = 1;
     g_cfg.fixes = 1;
     g_cfg.dither = 1;

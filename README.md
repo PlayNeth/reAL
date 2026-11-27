@@ -147,7 +147,7 @@ ALchemy has two engines. On Creative X-Fi and Audigy cards it translates DirectS
 
 ### MIDI music
 
-`midi=true` adds a "reDM GM Synth" output and makes it the MIDI mapper, for games that play General MIDI through Windows' MIDI functions (Claw, for one). The music plays through reAL with the same GM collection. It sounds as Microsoft's GS Wavetable Synth does on Windows Vista and later; `midisynth=xp` makes it sound as on Windows XP, whose synth is 6 dB louder, has no reverb, and lets a note released at once ring on and copies of a note struck together overlap.
+`midi=true` adds a "reDM GM Synth" output and makes it the MIDI mapper, for games that play General MIDI through Windows' MIDI functions (Claw, for one). The music plays through reAL with the same GM collection. It sounds as Microsoft's GS Wavetable Synth does on Windows Vista and later; `midisynth=xp` makes it sound as on Windows XP, whose synth is 6 dB louder, has no reverb even with `midireverb=true`, and lets a note released at once ring on and copies of a note struck together overlap.
 
 ### waveOut
 
@@ -199,7 +199,7 @@ Keys in `[default]` apply to every game, and a `[game.exe]` section overrides th
 | `log` | `0` off, `1` info, `2` API calls, `3` everything (very verbose). With `1` or more, refused calls are logged too. |
 | `redm` | `true` uses reDM, reAL's own DirectMusic. (`music` before 2.0, still understood.) |
 | `gmdls` | Another DLS file or SoundFont (`.sf2`) for reDM's instruments. A Linux path works under Wine. |
-| `midi` | `true` plays the game's MIDI music through reDM's GM synth. `midisynth=` (`vista`, the default: as Windows Vista and later; `xp`: as Windows XP), `midirate=` (default `22050`; `auto` renders at the output's rate, unresampled, and follows it if the game changes its format) and `midireverb=` adjust it. Instruments are loaded as the music first uses them, so a large SoundFont isn't held in memory twice. |
+| `midi` | `true` plays the game's MIDI music through reDM's GM synth. `midisynth=` (`vista`, the default: as Windows Vista and later; `xp`: as Windows XP), `midirate=` (default `22050`; `auto` renders at the output's rate, unresampled, and follows it if the game changes its format) and `midireverb=` (default `false`, as Windows' MIDI synth has no reverb; `true` sends the music through reDM's Waves reverb) adjust it. Instruments are loaded as the music first uses them, so a large SoundFont isn't held in memory twice. |
 | `waveout` | With reAL's `winmm.dll` next to the game: `true` (default) plays the game's waveOut sound through reAL, `pcm` only its uncompressed streams, `false` leaves it to Windows' (or Wine's). |
 | `speakers` | `auto` (Windows' setup), `stereo`, `headphones`, `quad`, `5.1` or `7.1`. |
 | `cmss`, `cmssintensity` | CMSS-3D upmixing of stereo sounds, and its rear level (`-100` to `99`, `0` is ALchemy's default). |

@@ -85,7 +85,7 @@ static setting s_set[] = {
 
     { PAGE_REDM,  T_CHECK, L"redm",      L"Play DirectMusic with reDM", NULL, L"false", NULL, NULL, NULL },
     { PAGE_REDM, T_CHECK, L"midi",      L"Play Windows MIDI (midiOut, MCI) with reDM", NULL, L"false", NULL, NULL, NULL },
-    { PAGE_REDM, T_CHECK, L"midireverb", L"Reverb on MIDI music", NULL, L"true", NULL, NULL, NULL },
+    { PAGE_REDM, T_CHECK, L"midireverb", L"Reverb on MIDI music", NULL, L"false", NULL, NULL, NULL },
     { PAGE_REDM, T_LIST,  L"midisynth", L"MIDI sounds as Windows'", L"vista\0xp\0", L"vista", NULL, NULL, NULL },
     { PAGE_REDM, T_CHECK, L"disabledirectmusic", L"Leave DirectMusic alone (ALchemy's DisableDirectMusic)", NULL, L"false", NULL, NULL, NULL },
     { PAGE_REDM, T_PATH,  L"gmdls",     L"Instruments (DLS or SoundFont)", NULL, L"", L"Instrument sets (*.dls;*.sf2)\0*.dls;*.sf2\0All files\0*.*\0",
@@ -113,6 +113,7 @@ static struct gameset { const WCHAR *key, *label, *options; HWND ctl; } s_gset[]
     { L"redm",      L"DirectMusic with reDM", L"true\0false\0", NULL },
     { L"midi",      L"Windows MIDI with reDM", L"true\0false\0", NULL },
     { L"midisynth", L"MIDI sounds as Windows'", L"vista\0xp\0", NULL },
+    { L"midireverb", L"Reverb on MIDI music", L"false\0true\0", NULL },
     { L"waveout",   L"waveOut through reAL", L"true\0pcm\0false\0", NULL },
     { L"speakers",  L"Speakers", L"auto\0stereo\0headphones\0quad\0" L"5.1\0" L"7.1\0", NULL },
     { L"hrtf",      L"HRTF (headphones)", L"auto\0builtin\0off\0", NULL },

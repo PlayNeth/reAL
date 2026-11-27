@@ -102,11 +102,13 @@ logeax=false
 ; the GM collection above (gm.dls or gmdls=). midirate= sets its sample rate (default 22050, Microsoft's
 ; GS synth's; auto renders at the output's rate, so the music is not resampled, and follows it when a game
 ; changes its output format with outrate=game),
-; midireverb=false turns its reverb off. miditrace=true logs every MIDI / MCI call the game makes.
-; midisynth=xp makes it sound as Windows XP's synth (6 dB louder, no reverb; a note released at once rings
-; on) instead of Windows Vista's and later's (midisynth=vista, the default).
+; midireverb=true adds reverb (off by default: Windows' MIDI synth has none). miditrace=true logs every
+; MIDI / MCI call the game makes.
+; midisynth=xp makes it sound as Windows XP's synth (6 dB louder, no reverb even with midireverb=true; a
+; note released at once rings on) instead of Windows Vista's and later's (midisynth=vista, the default).
 ;midi=true
 ;midisynth=xp
+;midireverb=true
 ;miditrace=true
 ; waveOut (with reAL's winmm.dll next to the game): the game's waveOut sound plays through reAL, mixed with the
 ; rest, about 30 ms behind the game. A game that resets its sound to write its mix again (Pajama Sam 2) plays on
