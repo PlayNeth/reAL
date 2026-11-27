@@ -58,6 +58,8 @@ int dm_host_download_program(dm_host *h, dm_collection *c, uint32_t program);
 uint32_t dm_host_output_rate(dm_host *h);
 void dm_host_take_state(dm_host *dst, dm_host *src);
 void dm_host_set_reverb(dm_host *h, int on);
+/* the synth as Windows XP's (swmidi.sys) instead of Vista's and later's: msynth_set_xp */
+void dm_host_set_xp(dm_host *h, int on);
 /* audiopath buffers (see dmhost.c) */
 void dm_host_path_close(dm_host *h, const int *idx, int nidx);
 HRESULT dm_host_buffer_query(dm_host *h, int idx, REFIID iid, void **out);

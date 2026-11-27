@@ -97,6 +97,7 @@ static void apply(const char *key, const char *val)
     else if (!_stricmp(key, "midi"))       g_cfg.midi = is_true(val);
     else if (!_stricmp(key, "midirate"))   g_cfg.midi_rate = !_stricmp(val, "auto") ? 0 : clampi(atoi(val), 11025, 48000);
     else if (!_stricmp(key, "midireverb")) g_cfg.midi_reverb = is_true(val);
+    else if (!_stricmp(key, "midisynth"))  g_cfg.midi_xp = !_stricmp(val, "xp");
     else if (!_stricmp(key, "waveout"))    g_cfg.waveout = !_stricmp(val, "pcm") ? 2 : is_true(val);
     else if (!_stricmp(key, "gmdls"))      lstrcpynA(g_cfg.gm_dls, val, MAX_PATH);
     else if (!_stricmp(key, "resampler"))
@@ -261,6 +262,7 @@ void rl_config_load(void)
         LOG_INFO("  cmss=on cmssintensity=%d", g_cfg.cmss_intensity);
     LOG_INFO("  redm=%d (set by %s) gmdls=%s", g_cfg.music, s_music_from, g_cfg.gm_dls[0] ? g_cfg.gm_dls : "(system gm.dls)");
     if (g_cfg.midi || g_cfg.midi_trace)
-        LOG_INFO("  midi=%d midirate=%s%.0d midireverb=%d miditrace=%d", g_cfg.midi, g_cfg.midi_rate ? "" : "auto",
-                 g_cfg.midi_rate, g_cfg.midi_reverb, g_cfg.midi_trace);
+        LOG_INFO("  midi=%d midisynth=%s midirate=%s%.0d midireverb=%d%s miditrace=%d", g_cfg.midi,
+                 g_cfg.midi_xp ? "xp" : "vista", g_cfg.midi_rate ? "" : "auto", g_cfg.midi_rate, g_cfg.midi_reverb,
+                 g_cfg.midi_xp && g_cfg.midi_reverb ? " (none: XP's synth has none)" : "", g_cfg.midi_trace);
 }

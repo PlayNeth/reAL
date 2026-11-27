@@ -614,6 +614,32 @@ its name before 2.0, is still understood.
   instrument loaded, without a second copy of the collection's samples. With `midirate=auto`, when the output changes
   rate the synth is made again at the new one and takes over the old one's state (`msynth_take_state`: each channel's
   registers, the controllers' values and points to come, the queued events); notes sounding at that moment stop.
+- `midisynth=xp` (`msynth_set_xp`): the GM synth as Windows XP's (swmidi.sys, 5.1.2600.5512) instead of DirectMusic's
+  and Vista's and later's (wdmaud.drv's, the same DLS synth msynth ports), where swmidi's code differs:
+  - every voice starts 1200 mB up (StartVoice: `+ 0x4b0` after the velocity term), still limited to 0 dB, and the mix
+    is neither halved before the voices nor doubled after (Mix only clears the buffer): XP plays 6 dB louder, and a
+    voice tops out 6 dB lower;
+  - no minimum attack or release (the volume envelope's start takes the articulation's, scaled by velocity; the DLS
+    synth makes both rate/1000 at least): with gm.dls's short attacks a note released at once releases from full and
+    rings out, and copies of a note struck together all play, the earlier ones fading over the quick stop's rate/70;
+  - a note-off releases the newest note-on's voices (swmidi keeps its voices newest first and stops at the first that
+    matches; the DLS synth releases the oldest's), and a note struck again stops the note's voices from any region,
+    once (unless the region is self non-exclusive), not only each of its regions' own;
+  - All Sound Off (CC120, and CC126/127) releases each held voice, sustained or not, where the DLS synth stops every
+    voice at once;
+  - no reverb or chorus (no effects at all, so `midireverb` doesn't apply), no channel pressure, CC74 or XG mode, and a
+    bank select only after a GS reset; a program a bank lacks plays bank 0's.
+  - Same as Vista's: the velocity table (4000·log10(v/127)), the dB table (4095·10^(i/200)), the pan law, the per-voice
+    limit and the gain arithmetic, CC7, CC10 and CC11 applied as they change, sustain, mono mode and the RPNs, the
+    release and quick-stop code, key groups. swmidi is a DLS level 1 synth, which matters only with another
+    collection (`gmdls=`): no envelope delay or hold, no filter, no vibrato LFO, no region velocity ranges, and a
+    velocity-to-attenuation connection read from the file (gm.dls has none: its default is this synth's curve).
+  - Measured against gstest on XP (an emulated Pentium II with XP SP3), its notes at XP's own send times, each section
+    against the held snare: released at once 0.0 dB (XP 0.1; Vista's way −15.1), piano held −3.4 (XP −2.6), piano
+    released at once −5.4 (−4.6), crash −2.7 (−1.8). Four copies struck together come out +4.9 dB where XP's are
+    +7.6 to +8.0 (+5.5 to 5.9 with nothing clipped; XP's own hits vary from 1.3 to 2.6 times one strike): not yet
+    explained. Pacmania 2's 29.mid: −9.5 LUFS, XP's −9.0, and the bands within 1 dB of it.
+  - Not done: XP's 48 voices (+6), and the DLS level 1 limits above.
 - The Waves reverb.
 
 **DirectMusic: notifications and audiopaths**

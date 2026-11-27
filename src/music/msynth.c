@@ -382,6 +382,7 @@ struct msynth {
     uint32_t rate;          /* +a0 */
     int stereo;             /* +a4 */
     int mmx;                /* +268 */
+    int xp;                 /* Windows XP's synth (swmidi.sys), not this one: msynth_set_xp */
     uint32_t fixes;         /* MS_FIX_* */
     ms_cl **cl;             /* +244 */
     uint32_t ncl;           /* +248 */
@@ -1550,7 +1551,7 @@ static void voice_vol(ms_voice *v, int64_t t, int32_t *base, int32_t *L, int32_t
     if (next < v->interval) v->interval = next;
     *base += curve_mb(v->expr, t);
     if (s->dynvol) *base += curve_mb(v->vol, t);
-    *base += s->gain;
+    *base += s->gain + (s->xp ? MS_XP_BOOST : 0);
     *L = *base;
     *R = *base;
     if (s->stereo && s->dynpan && !v->multichan) {
@@ -1652,7 +1653,7 @@ static int voice_noteon(ms_voice *v, msynth *s, ms_region *r, int64_t t, const m
     if (iv64 < v->interval) v->interval = iv64;
     iv64 = eg_start(&v->peg, &a->peg, t, note, vel, 0);
     if (iv64 < v->interval) v->interval = iv64;
-    iv64 = eg_start(&v->veg, &a->veg, t, note, vel, s->rate / 1000);
+    iv64 = eg_start(&v->veg, &a->veg, t, note, vel, s->xp ? 0 : s->rate / 1000);   /* (XP's has no minimum) */
     if (iv64 < v->interval) v->interval = iv64;
     if (s->interval < v->interval) v->interval = s->interval;
     v->flt.p = a->flt;
@@ -1837,6 +1838,11 @@ static void cl_free(ms_cl *c)
 /* 77483310: a short MIDI message at t */
 static void cl_midi(ms_cl *c, int64_t t, uint8_t st, uint8_t d1, uint8_t d2)
 {
+    /* XP's reads no channel pressure, no reverb or chorus send, no CC74, and a bank select only after a GS reset
+     * (swmidi's message handler) */
+    if (c->synth->xp && ((st & 0xf0) == 0xd0 || ((st & 0xf0) == 0xb0 && (d1 == 91 || d1 == 93 || d1 == 74 ||
+                                                                         ((d1 == 0 || d1 == 32) && !c->gsmode)))))
+        return;
     for (int slot = 0; slot < 16; slot++) {
         if ((st & 0xf) != c->chan[slot]) continue;
         switch (st & 0xf0) {
@@ -1931,7 +1937,8 @@ static void cl_sysex(ms_cl *c, int64_t t, const uint8_t *m, uint32_t len)
             if (addr == 0x401002 && c->gsmode && m[8]) queue_add(&c->q, t, QEV(part, 0xfb, m[8] - 1));
         }
         return;
-    case 0x43:      /* Yamaha XG system on */
+    case 0x43:      /* Yamaha XG system on (not XP's: swmidi reads Roland's, 0x7e and 0x7f) */
+        if (c->synth->xp) return;
         if (len < 8 || m[3] != 'L' || m[4] || m[5] || m[6] != 0x7e || m[7]) return;    /* (the bytes it reads) */
         c->xgmode = 1;
         c->gsmode = 0;
@@ -1992,6 +1999,12 @@ static void cl_process(ms_cl *c, int64_t start, int64_t end)
             uint32_t note = code, vel = val;
             if (vel == 0) {
                 uint32_t seq = 0;
+                /* (XP's releases the newest note-on's: swmidi keeps its voices newest first, and stops at the first) */
+                if (s->xp)
+                    for (ms_voice *v = s->active; v; v = v->next)
+                        if (v->keyon && !v->sustained && v->note == note && v->slot == slot && v->cl == c &&
+                            (!seq || (int32_t)(v->seq - seq) > 0))
+                            seq = v->seq;
                 for (ms_voice *v = s->active; v; v = v->next) {
                     if (v->keyon && !v->sustained && v->note == note && v->slot == slot && v->cl == c &&
                         (seq == 0 || seq == v->seq)) {
@@ -2010,6 +2023,7 @@ static void cl_process(ms_cl *c, int64_t start, int64_t end)
             ms_instr *in = find_instr(s, patch, note, vel);
             if (!in) {
                 if ((int32_t)patch < 0) { patch = 0x80000000u; in = find_instr(s, patch, note, vel); }
+                else if (s->xp) { patch &= 0x7f; in = find_instr(s, patch, note, vel); }   /* (XP's: bank 0's) */
                 else if (c->xgmode) {
                     if ((patch & 0x7f0000) == 0x7f0000) {
                         patch &= 0x7f007f;
@@ -2024,8 +2038,14 @@ static void cl_process(ms_cl *c, int64_t start, int64_t end)
             if (!in) continue;
             s->seq++;
             int lost = 1;   /* a note no voice started for (77483089) */
+            if (s->xp) {    /* XP's plays one region a note, and stops the note's voices from any region, once */
+                ms_region *r = next_region(in, NULL, note, vel);
+                if (r && !r->nonexcl)
+                    for (ms_voice *v = s->active; v; v = v->next)
+                        if (v->slot == slot && v->note == note && v->cl == c) voice_stop(v, t);
+            }
             for (ms_region *r = next_region(in, NULL, note, vel); r; r = next_region(in, r, note, vel)) {
-                if (!r->nonexcl)
+                if (!r->nonexcl && !s->xp)
                     for (ms_voice *v = s->active; v; v = v->next)
                         if (v->slot == slot && v->note == note && v->cl == c && v->region == r) voice_stop(v, t);
                 if (r->group)
@@ -2082,7 +2102,10 @@ static void cl_process(ms_cl *c, int64_t start, int64_t end)
         case 0xfc: c->master = ms_cc2mb[val & 0x7f]; break;
         case 0xfd:
             for (ms_voice *v = s->active; v; v = v->next)
-                if (v->slot == slot && v->cl == c) voice_stop(v, t);
+                if (v->slot == slot && v->cl == c) {
+                    if (!s->xp) voice_stop(v, t);
+                    else if (v->keyon) voice_noteoff(v, t);     /* (XP's: a release, sustained or not) */
+                }
             break;
         case 0xfe:
             c->sustain[slot] = val;
@@ -2284,6 +2307,7 @@ void msynth_read(msynth *s, int16_t **bufs, const uint32_t *busids, const uint32
 }
 
 void msynth_set_mmx(msynth *s, int on) { s->mmx = on; }
+void msynth_set_xp(msynth *s, int on) { s->xp = on != 0; }
 void msynth_set_fixes(msynth *s, uint32_t fixes) { s->fixes = fixes; }
 
 void msynth_set_gain(msynth *s, int32_t mb)    /* GUID_DMUS_PROP_Volume: 774846d0 */
@@ -2347,11 +2371,13 @@ static void halve(msynth *s, int16_t *b, uint32_t n)
 
 static void twice(msynth *s, int16_t *b, uint32_t n)
 {
+    const int m = s->xp ? 1 : 2;            /* (XP's mix isn't halved first, nor doubled: its peak is still kept) */
     uint32_t i = 0;
     int32_t peak = (int32_t)s->acc.peak;     /* the output's peak (+4c) */
     if (s->mmx && n > 3) {
         int32_t hi = peak, lo = -peak;
-        for (; i < (n & ~3u); i++) b[i] = packss(b[i] * 2);
+        if (m == 2) for (; i < (n & ~3u); i++) b[i] = packss(b[i] * 2);
+        else i = n & ~3u;                   /* (left as it is) */
         /* sic: the minimum is taken over the last three samples of each four (the second twice) */
         for (uint32_t j = 0; j < (n & ~3u); j += 4) {
             if (b[j] > hi) hi = b[j];
@@ -2365,7 +2391,7 @@ static void twice(msynth *s, int16_t *b, uint32_t n)
         if (peak < -(int32_t)(int16_t)lo) peak = -(int32_t)(int16_t)lo;
     }
     for (; i < n; i++) {
-        int v = b[i] * 2;
+        int v = b[i] * m;
         v = v < -0x7fff ? -0x7fff : v > 0x7fff ? 0x7fff : v;
         b[i] = (int16_t)v;
         if (v > peak) peak = v;
@@ -2560,7 +2586,7 @@ static void synth_mix(msynth *s, int16_t **bufs, uint32_t nbuf, uint32_t flags, 
     synth_prealloc(s, end);
     for (uint32_t i = 0; i < nbuf; i++) {
         if ((flags & 1) && i) break;
-        halve(s, bufs[i], frames << (flags & 1));
+        if (!s->xp) halve(s, bufs[i], frames << (flags & 1));
     }
     for (uint32_t i = 0; i < s->ncl; i++) { cl_process(s->cl[i], pos, end); cl_voices(s->cl[i], end); }
     for (ms_voice *v = s->active, *next; v; v = next) {

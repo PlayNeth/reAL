@@ -1100,6 +1100,13 @@ void dm_host_set_reverb(dm_host *h, int on)
     host_leave(h);
 }
 
+void dm_host_set_xp(dm_host *h, int on)
+{
+    host_enter(h);
+    msynth_set_xp(h->syn, on);
+    host_leave(h);
+}
+
 /* ------------------------------------------------------------------ collections */
 static CRITICAL_SECTION s_ccs;
 static INIT_ONCE s_cinit = INIT_ONCE_STATIC_INIT;

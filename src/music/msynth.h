@@ -61,6 +61,20 @@ void msynth_set_fixes(msynth *s, uint32_t fixes);
 
 /* options matching the synth's environment: MMX mixing paths (default on, as on any CPU with MMX) */
 void msynth_set_mmx(msynth *s, int on);
+/* Windows XP's synth (swmidi.sys) instead of DirectMusic's and Vista's (the DLS synth this ports), where they differ
+ * (5.1.2600.5512):
+ * - every voice starts 1200 mB up (MS_XP_BOOST), still limited to 0 dB, and the mix is neither halved first nor doubled
+ *   after: XP plays 6 dB louder, and a voice tops out 6 dB lower;
+ * - no minimum attack or release (this synth makes them a millisecond at least), so a voice released or struck again
+ *   at once releases from where an attack of nothing leaves it: full;
+ * - a note-off releases the newest note-on's voices (this synth: the oldest's);
+ * - a note struck again stops the note's voices from any region, once (swmidi plays one region a note), not only
+ *   those of each region it starts;
+ * - All Sound Off releases each held voice (this synth stops every voice at once);
+ * - no channel pressure, reverb or chorus send, CC74 or XG mode, and a bank select only after a GS reset; a program
+ *   a bank lacks plays bank 0's. */
+#define MS_XP_BOOST 1200
+void msynth_set_xp(msynth *s, int on);
 /* overall gain in millibels (GUID_DMUS_PROP_Volume; the synth's own default is +600, DirectMusic's port sets 0) */
 void msynth_set_gain(msynth *s, int32_t mb);
 
