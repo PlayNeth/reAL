@@ -623,7 +623,12 @@ its name before 2.0, is still understood.
   `linear` is ALchemy's way with DirectSound buffers, and ALchemy never played MIDI; Windows' audio engine converts
   its GS synth's 22050 Hz with a proper filter. `linear` left the images of the music's top octave above 11 kHz
   (Pacmania 2's song in Wine: −27 dB there against −55 with sinc, and Windows 10's −40). DirectMusic's music still
-  follows `resampler=`, as ALchemy resampled it.
+  follows `resampler=`, as ALchemy resampled it. With `midisynth=xp` the kernel is XP's kmixer.sys's at its default
+  quality (DefaultSrcQuality 3, "best"), which converts swmidi's 22050 Hz: 60 taps, flat to 10 kHz, −3.3 dB at
+  10.5 kHz and −15 at 11.025 kHz there, where reAL's sinc is −3.6 at 10 kHz (`RL_INTERP_SINC_XP`, a Kaiser-windowed
+  sinc fitted to kmixer's filter within 0.3 dB, not its table). The tester heard that 1 to 7 dB at 9 to 11 kHz as
+  "less bright". Vista's and later's audio engine is duller still there (Windows 7 and 10: −4 dB at 9 to 10 kHz,
+  −11 at 10 to 10.5), so `vista` keeps reAL's.
 - `midisynth=xp` (`msynth_set_xp`): the GM synth as Windows XP's (swmidi.sys, 5.1.2600.5512) instead of DirectMusic's
   and Vista's and later's (wdmaud.drv's, the same DLS synth msynth ports), where swmidi's code differs:
   - every voice starts 1200 mB up (StartVoice: `+ 0x4b0` after the velocity term), still limited to 0 dB, and the mix

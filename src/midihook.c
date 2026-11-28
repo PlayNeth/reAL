@@ -77,6 +77,15 @@ static void need_program(dm_host *h, uint32_t prog)
  * synth's 8 spare, which msynth makes a quarter of these); XP's swmidi.sys has 48 (and 6 spare: msynth_set_xp) */
 static uint32_t midi_voices(void) { return g_cfg.midi_xp ? 48 : 32; }
 
+/* a new synth as midisynth= has it: no reverb on XP's, which has none; resampled as that Windows' audio engine does
+ * (resampler= is ALchemy's way with DirectSound buffers, which never played this) */
+static void host_setup(dm_host *h)
+{
+    dm_host_set_reverb(h, g_cfg.midi_reverb && !g_cfg.midi_xp);
+    dm_host_set_xp(h, g_cfg.midi_xp);
+    dm_host_set_interp(h, g_cfg.midi_xp ? RL_INTERP_SINC_XP : RL_INTERP_SINC);
+}
+
 static dm_host *midi_host(void)
 {
     if (s_host || s_host_failed) return s_host;
@@ -90,9 +99,7 @@ static dm_host *midi_host(void)
         return NULL;
     }
     /* set up before other threads see it (s_mcs, then s_scs: nothing takes them the other way round) */
-    dm_host_set_reverb(h, g_cfg.midi_reverb && !g_cfg.midi_xp);    /* (XP's synth has none) */
-    dm_host_set_xp(h, g_cfg.midi_xp);
-    dm_host_set_interp(h, RL_INTERP_SINC);     /* (resampler= is ALchemy's for buffers; Windows' MIDI has a good one) */
+    host_setup(h);
     const char *gm = dm_gm_dls_path();
     EnterCriticalSection(&s_scs);
     if (!s_gm) s_gm = dm_collection_from_file(gm, 1);
@@ -122,9 +129,7 @@ static dm_host *follow_rate(dm_host *old)
         LOG_INFO("midi: the output runs at %u Hz now, but no synth could be made at it: it stays at %u Hz", want, was);
         return old;
     }
-    dm_host_set_reverb(h, g_cfg.midi_reverb && !g_cfg.midi_xp);    /* (XP's synth has none) */
-    dm_host_set_xp(h, g_cfg.midi_xp);
-    dm_host_set_interp(h, RL_INTERP_SINC);     /* (resampler= is ALchemy's for buffers; Windows' MIDI has a good one) */
+    host_setup(h);
     if (s_vol_set) dm_host_set_volume(h, s_vol_mb);
     const uint32_t have[4] = { s_have[0], s_have[1], s_have[2], s_have[3] };
     memset(s_have, 0, sizeof(s_have));

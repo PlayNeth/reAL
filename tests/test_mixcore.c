@@ -301,6 +301,24 @@ static void test_resampler_quality(void)
     CHECK(r[1][1] < -70 && r[1][2] < -70 && r[1][3] < -70);
     CHECK(fabs(r[1][0] + 6.02) < 1.0);              /* 9 kHz (0.82 of Nyquist) within 1 dB */
 
+    /* RL_INTERP_SINC_XP, midisynth=xp's (Windows XP's kmixer at its best quality: XP's MIDI synth's 22050 Hz flat
+     * to 10 kHz, -3.3 dB at 10.5 kHz, -15 dB at its Nyquist frequency).  Played faster than the output rate it is
+     * RL_INTERP_SINC's, so the pitched-up alias stays as low */
+    static const double xf[] = { 3000, 9000, 10000, 10500, 11000 }, xk[] = { 0.0, 0.0, -0.2, -3.3, -13.0 };
+    double xr[5], ximg = 0;
+    for (int k = 0; k < 5; k++) {
+        rs_play(RL_INTERP_SINC_XP, xf[k], 22050, 1.0f, 44100, y, n);
+        xr[k] = tone_db(y, n, xf[k], 44100) + 6.02;
+        if (k == 1) ximg = tone_db(y, n, 22050 - xf[k], 44100) + 6.02 - xr[k];
+    }
+    rs_play(RL_INTERP_SINC_XP, 18000, 44100, 2.0f, 48000, y, n);
+    const double xalias = tone_db(y, n, 12000, 48000) + 6.02;
+    printf("     resampler (XP's): 3, 9, 10, 10.5, 11 kHz@22k %.1f %.1f %.1f %.1f %.1f dB, 9 kHz image %.1f dB, "
+           "alias %.1f dB\n", xr[0], xr[1], xr[2], xr[3], xr[4], ximg, xalias);
+    for (int k = 0; k < 4; k++) CHECK(fabs(xr[k] - xk[k]) < 0.5);
+    CHECK(xr[4] < -10 && xr[4] > -17);              /* (kmixer: -15 at 11025) */
+    CHECK(ximg < -90 && xalias < -70);
+
     /* DC passes exactly at any phase; same-rate playback is a bit-exact copy */
     for (int i = 0; i < 1000; i++) rs_src[i] = 0.25f;
     rl_voice v; memset(&v, 0, sizeof(v));

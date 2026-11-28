@@ -20,8 +20,10 @@ typedef enum rl_sfmt { RL_U8, RL_S16, RL_S24, RL_S32, RL_F32 } rl_sfmt;
 
 /* resampling: linear (ALchemy's) or a 32-tap Kaiser-windowed sinc (flat to 0.8 of the source's
  * Nyquist frequency, images and aliases >= 76 dB down; widened when the source plays faster than the
- * output rate so it does not alias, up to 4x).  Same-rate playback is copied through either way. */
-enum { RL_INTERP_LINEAR = 0, RL_INTERP_SINC = 1 };
+ * output rate so it does not alias, up to 4x).  Same-rate playback is copied through either way.
+ * RL_INTERP_SINC_XP: Windows XP's kmixer instead, for midisynth=xp's music (60 taps, flat to 0.9 of the
+ * source's Nyquist frequency, -3 dB at 0.95; played faster than the output rate, RL_INTERP_SINC's). */
+enum { RL_INTERP_LINEAR = 0, RL_INTERP_SINC = 1, RL_INTERP_SINC_XP = 2 };
 
 typedef struct rl_voice {
     /* source data (owned elsewhere) */

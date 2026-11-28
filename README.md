@@ -147,7 +147,7 @@ ALchemy has two engines. On Creative X-Fi and Audigy cards it translates DirectS
 
 ### MIDI music
 
-`midi=true` adds a "reDM GM Synth" output and makes it the MIDI mapper, for games that play General MIDI through Windows' MIDI functions (Claw, for one). The music plays through reAL with the same GM collection. It sounds as Microsoft's GS Wavetable Synth does on Windows Vista and later; `midisynth=xp` makes it sound as on Windows XP, whose synth is 6 dB louder, has no reverb even with `midireverb=true`, and lets a note released at once ring on and copies of a note struck together overlap for up to 46 ms.
+`midi=true` adds a "reDM GM Synth" output and makes it the MIDI mapper, for games that play General MIDI through Windows' MIDI functions (Claw, for one). The music plays through reAL with the same GM collection. It sounds as Microsoft's GS Wavetable Synth does on Windows Vista and later; `midisynth=xp` makes it sound as on Windows XP, whose synth is 6 dB louder, has no reverb even with `midireverb=true`, lets a note released at once ring on and copies of a note struck together overlap for up to 46 ms, and is resampled as XP did it, a little brighter at the top.
 
 ### waveOut
 

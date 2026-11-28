@@ -249,7 +249,8 @@ void rl_config_load(void)
              g_cfg.enabled, g_cfg.latency_ms, outrate, g_cfg.max_voices, g_cfg.disable_dmusic,
              !g_cfg.hrtf_mode ? "off" : g_cfg.hrtf_mode == 2 ? "builtin" : g_cfg.hrtf_path[0] ? g_cfg.hrtf_path : "auto",
              g_cfg.resampler == RL_INTERP_SINC ? "sinc" : "linear",
-             g_cfg.midi && g_cfg.resampler != RL_INTERP_SINC ? " (midi: sinc)" : "", g_cfg.log_level);
+             !g_cfg.midi ? "" : g_cfg.midi_xp ? " (midi: XP's)" : g_cfg.resampler != RL_INTERP_SINC ? " (midi: sinc)" : "",
+             g_cfg.log_level);
     LOG_INFO("  fixes=%d outbits=%s dither=%d", g_cfg.fixes, g_cfg.out_bits == 16 ? "16" : "device", g_cfg.dither);
     {
         char self[MAX_PATH];

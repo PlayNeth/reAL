@@ -120,15 +120,19 @@ static inline void read_at(const rl_voice *v, uint64_t pos, uint32_t nframes, fl
  * (DC passes exactly); the weights for a position are interpolated linearly between two rows.
  * Sources played faster than the output rate use a kernel widened by a scale s <= out/in from a ladder
  * of widths (ratio 0.9, down to 0.25 = 4x), so nothing above the output Nyquist frequency aliases. */
-#define SINC_W      16               /* half width in source frames at s = 1 (32 taps) */
-#define SINC_FC     0.93             /* cutoff, fraction of the source Nyquist frequency */
-#define SINC_BETA   7.5              /* Kaiser window */
 #define SINC_PHASES 256
 #define SINC_LEVELS 14               /* s = 0.9^j, last one clamped to 0.25 */
 #define SINC_MAXT   128
 
+/* the kernels: half width in source frames at s = 1, cutoff (a fraction of the source Nyquist frequency), Kaiser
+ * window.  RL_INTERP_SINC: 32 taps.  RL_INTERP_SINC_XP: Windows XP's kmixer.sys at its default "best" quality
+ * (DefaultSrcQuality 3), which converts its MIDI synth's 22050 Hz: 60 taps a phase, flat to 10 kHz and -3 dB at
+ * 10.5 kHz there.  Fitted to that filter's response (within 0.3 dB down to -68 dB), not taken from it; its own
+ * kernel is for upsampling, so a source played faster than the output rate uses RL_INTERP_SINC's */
+static const struct { int w; double fc, beta; } s_kern[2] = { { 16, 0.93, 7.5 }, { 30, 0.9675, 11.0 } };
+
 typedef struct sinc_tab { int half, taps; float s; float w[]; } sinc_tab;
-static sinc_tab *s_tabs[SINC_LEVELS];
+static sinc_tab *s_tabs[2][SINC_LEVELS];
 
 static double bessel_i0(double x)
 {
@@ -144,11 +148,13 @@ static float level_scale(int j)
     return j == SINC_LEVELS - 1 || s < 0.25f ? 0.25f : s;
 }
 
-static const sinc_tab *sinc_get(int j)
+static const sinc_tab *sinc_get(int k, int j)
 {
-    sinc_tab *t = __atomic_load_n(&s_tabs[j], __ATOMIC_ACQUIRE);
+    sinc_tab *t = __atomic_load_n(&s_tabs[k][j], __ATOMIC_ACQUIRE);
     if (t) return t;
-    const double s = level_scale(j), wid = SINC_W / s, i0b = bessel_i0(SINC_BETA);
+    const int W = s_kern[k].w;
+    const double FC = s_kern[k].fc, BETA = s_kern[k].beta;
+    const double s = level_scale(j), wid = W / s, i0b = bessel_i0(BETA);
     int half = (int)ceil(wid);
     half += half & 1;                                    /* taps a multiple of 4 */
     const int taps = 2 * half;
@@ -158,18 +164,18 @@ static const sinc_tab *sinc_get(int j)
     for (int p = 0; p <= SINC_PHASES; p++) {
         double frac = (double)p / SINC_PHASES, sum = 0;
         float *row = t->w + (size_t)p * taps;
-        for (int k = 1 - half; k <= half; k++) {
-            double x = (k - frac) * s, r = fabs(x) / SINC_W, h = 0;
+        for (int i = 1 - half; i <= half; i++) {
+            double x = (i - frac) * s, r = fabs(x) / W, h = 0;
             if (r < 1.0) {
-                double px = M_PI * SINC_FC * x;
-                h = (fabs(px) < 1e-12 ? 1.0 : sin(px) / px) * bessel_i0(SINC_BETA * sqrt(1.0 - r * r)) / i0b;
+                double px = M_PI * FC * x;
+                h = (fabs(px) < 1e-12 ? 1.0 : sin(px) / px) * bessel_i0(BETA * sqrt(1.0 - r * r)) / i0b;
             }
-            row[k + half - 1] = (float)h; sum += h;
+            row[i + half - 1] = (float)h; sum += h;
         }
-        for (int k = 0; k < taps; k++) row[k] = (float)(row[k] / sum);
+        for (int i = 0; i < taps; i++) row[i] = (float)(row[i] / sum);
     }
     sinc_tab *expect = NULL;
-    if (!__atomic_compare_exchange_n(&s_tabs[j], &expect, t, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+    if (!__atomic_compare_exchange_n(&s_tabs[k][j], &expect, t, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         free(t);                                         /* another thread built it first */
         t = expect;
     }
@@ -178,18 +184,19 @@ static const sinc_tab *sinc_get(int j)
 
 void rl_mix_prepare(void)
 {
-    for (int j = 0; j < SINC_LEVELS; j++) sinc_get(j);
+    for (int j = 0; j < SINC_LEVELS; j++) sinc_get(0, j);
+    sinc_get(1, 0);
 }
 
-/* the table for a step (source frames per output frame, 32.32) */
-static const sinc_tab *sinc_for_step(uint64_t step)
+/* the table for a resampler (RL_INTERP_SINC*) at a step (source frames per output frame, 32.32) */
+static const sinc_tab *sinc_for_step(int interp, uint64_t step)
 {
     int j = 0;
     if (step > (1ull << 32)) {
         float need = (float)(4294967296.0 / (double)step);
         while (j < SINC_LEVELS - 1 && level_scale(j) > need) j++;
     }
-    return sinc_get(j);
+    return sinc_get(interp == RL_INTERP_SINC_XP && j == 0, j);
 }
 
 typedef int16_t __attribute__((may_alias)) s16a;
@@ -433,9 +440,9 @@ static inline void read_sinc(const rl_voice *v, const sinc_tab *t, uint64_t pos,
 static void voice_hist(rl_voice *v, uint64_t step, uint32_t frames, int stopped)
 {
     uint32_t h = 0;
-    if (!stopped && v->interp == RL_INTERP_SINC &&      /* (mix_inner's use_sinc, for the next mix) */
+    if (!stopped && v->interp != RL_INTERP_LINEAR &&    /* (mix_inner's use_sinc, for the next mix) */
         !(step == (1ull << 32) && (uint32_t)v->pos == 0 && (!v->xfade_left || (uint32_t)v->xfade_pos == 0))) {
-        const sinc_tab *t = sinc_for_step(step);
+        const sinc_tab *t = sinc_for_step(v->interp, step);
         if (t && t->half > 1) h = (uint32_t)t->half - 1;
     }
     uint64_t adv = (step >> 32) * frames + (((step & 0xffffffffu) * frames) >> 32);
@@ -720,9 +727,10 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     v->idle = 0;
 
     /* interpolator: exact copy when the rates match (the phase never changes), else linear or sinc */
-    int use_sinc = v->interp == RL_INTERP_SINC && !(step == (1ull << 32) && (uint32_t)v->pos == 0 &&
+    int use_sinc = v->interp != RL_INTERP_LINEAR && !(step == (1ull << 32) && (uint32_t)v->pos == 0 &&
                                                    (!v->xfade_left || (uint32_t)v->xfade_pos == 0));
-    const sinc_tab *kt = use_sinc ? sinc_for_step(step) : NULL;
+    const sinc_tab *kt = use_sinc ? sinc_for_step(v->interp, step) : NULL;
+    if (!kt) use_sinc = 0;              /* (no table: it couldn't be allocated) */
     uint32_t wraps = 0;
     int stopped = 0;
 
@@ -932,9 +940,9 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
         return mix_idle(v, step, end, frames, p0, signal);
     }
     v->idle = 0;
-    int use_sinc = v->interp == RL_INTERP_SINC && !(step == (1ull << 32) && (uint32_t)v->pos == 0 &&
+    int use_sinc = v->interp != RL_INTERP_LINEAR && !(step == (1ull << 32) && (uint32_t)v->pos == 0 &&
                                                    (!v->xfade_left || (uint32_t)v->xfade_pos == 0));
-    const sinc_tab *kt = use_sinc ? sinc_for_step(step) : NULL;
+    const sinc_tab *kt = use_sinc ? sinc_for_step(v->interp, step) : NULL;
     if (!kt) use_sinc = 0;
     uint32_t wraps = 0;
     int stopped = 0;
