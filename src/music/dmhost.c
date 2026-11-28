@@ -115,6 +115,7 @@ struct dm_host {
     rl_device *dev;
     rl_buffer *dry, *wet;
     int interp;                         /* 1 + RL_INTERP_*: the sink buffers' resampler (dm_host_set_interp), or 0 */
+    int64_t lead;                       /* frames dm_host_midi stamps further ahead (dm_host_set_xp) */
     hbuf hb[MAXHB];
     uint32_t nextbus, nextseq;
     uint32_t nextdsbus, nextdsorder;    /* IDirectSoundConnect's bus ids and buffer order */
@@ -741,7 +742,7 @@ void dm_host_set_volume(dm_host *h, int32_t mb)
 void dm_host_midi(dm_host *h, const uint8_t *msg, uint32_t len)
 {
     host_enter(h);
-    int64_t t = (host_clock(h) - h->rt0) * h->rate / 10000000 + (int64_t)h->rate * AHEAD_MS / 1000;
+    int64_t t = (host_clock(h) - h->rt0) * h->rate / 10000000 + (int64_t)h->rate * AHEAD_MS / 1000 + h->lead;
     LARGE_INTEGER q;
     QueryPerformanceCounter(&q);
     if (h->mq.QuadPart) {
@@ -1113,10 +1114,17 @@ void dm_host_set_interp(dm_host *h, int interp)
     host_leave(h);
 }
 
+/* XP's synth: and a message is stamped a block of XP's further ahead (1024 frames at 22050 Hz, 46 ms), past what the
+ * sink can have mixed of the block it falls in.  XP takes a block's events before it mixes any of it (msynth's
+ * synth_mix); here a message only arrives as it's due, and by then the sink has mixed up to 80 ms ahead, part of the
+ * message's block: a voice stopped there would fade only from the message on, not from the block's start as XP's
+ * does.  XP's MIDI was late too: swmidi places a message about 40 ms past where it has rendered (FUN_000125c8's
+ * 0x188, rate * 40 / 1000), and renders 46 ms at a time. */
 void dm_host_set_xp(dm_host *h, int on)
 {
     host_enter(h);
     msynth_set_xp(h->syn, on);
+    h->lead = on ? (int64_t)h->rate * 1024 / 22050 : 0;
     host_leave(h);
 }
 

@@ -642,10 +642,16 @@ its name before 2.0, is still understood.
     DLS synth, but in swmidi's own blocks of 1024 frames (the 0x1000-byte buffers it renders, FUN_0001838a; the voice
     mix is FUN_00019644), and a stretch doesn't end where the voice was stopped, as the DLS synth's does; its Mix
     (FUN_00013054) takes the whole block's events before it mixes any of it. With xp `voice_mix` ends its stretches on
-    that grid, and `synth_mix` takes the events that have come up to the end of the block the host's mix ends in, so
-    the host's mix size doesn't change what's heard. So a voice stopped by the same note struck
-    again fades out to the end of XP's block, 0 to 46 ms, not over about 3 ms: on XP the copies of a drum struck
-    together are heard for that long (gstest's on XP: 6 to 41 ms over 12 hits), and the hit is 2 to 4 dB louder;
+    that grid, and `synth_mix` mixes a block at a time, each with its block's events. So a voice stopped by the same
+    note struck again fades out over the block it was struck in, from the block's start to its end: on XP the copies
+    of a drum struck together are heard for up to 46 ms (gstest's on XP: 6 to 41 ms over 12 hits), and the hit is 2 to
+    4 dB louder; a hi-hat or tambourine still ringing when it's struck again is already fading before the strike
+    (Pacmania 2's song, where the tester heard them as cymbals). In real time a block's events have to have come
+    before any of it is mixed, so with xp `dm_host_midi` stamps a message a block later (46 ms), past what the sink
+    has mixed. XP's MIDI was late too: swmidi places a message about 40 ms past where it has rendered
+    (FUN_000125c8's 0x188) and renders 46 ms at a time. It frees its spare voices once a block, as it starts the
+    block's events (FUN_00012b6a), and a voice released past −80 dB plays its last stretch to the end, loop and all,
+    before it's freed (the DLS synth stops a looped wave at the loop's end then);
   - a note-off releases the newest note-on's voices (swmidi keeps its voices newest first and stops at the first that
     matches; the DLS synth releases the oldest's), and a note struck again stops the note's voices from any region,
     once (unless the region is self non-exclusive), not only each of its regions' own;

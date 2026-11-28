@@ -384,6 +384,7 @@ struct msynth {
     int stereo;             /* +a4 */
     int mmx;                /* +268 */
     int xp;                 /* Windows XP's synth (swmidi.sys), not this one: msynth_set_xp */
+    int64_t xpspare;        /* xp: the block whose spare voices synth_mix1 has freed, + 1 (0: none yet) */
     uint32_t fixes;         /* MS_FIX_* */
     ms_cl **cl;             /* +244 */
     uint32_t ncl;           /* +248 */
@@ -1725,7 +1726,9 @@ static void voice_mix(ms_voice *v, int16_t **bufs, uint32_t flags, int64_t start
             voice_vol(v, at, &base, &L, &R, &rev, &cho);
             int32_t cut = (curve_at(v->cc74, at) - 0x40) * 100;
             flt_coefs(&v->flt, at, cut, &b0, &a1, &a2);
-            if (v->veg.on && v->veg.reltime < at && v->volmb < -8000 && chunk == at) { v->da.oneshot = 1; ok = 0; }
+            /* (released past -80 dB: this stretch is its last.  XP's mixes it to the end, a loop and all; this one plays
+             * it only to the loop's end) */
+            if (v->veg.on && v->veg.reltime < at && v->volmb < -8000 && chunk == at) { if (!s->xp) v->da.oneshot = 1; ok = 0; }
             int32_t lastvol[32], lastcut = v->lastcut;
             if (chunk < at) memcpy(lastvol, v->lastvol, sizeof(lastvol));
             /* (a gain as far as this mix goes: the whole way, or XP's part of its stretch) */
@@ -2619,18 +2622,22 @@ static void stat_voice(msynth *s, ms_voice *v, int64_t t)
     s->acc.vsamples += (uint32_t)(t - (v->start < s->statstart ? s->statstart : v->start));
 }
 
-static void synth_mix(msynth *s, int16_t **bufs, uint32_t nbuf, uint32_t flags, uint32_t frames, int64_t pos)
+static void synth_mix1(msynth *s, int16_t **bufs, uint32_t nbuf, uint32_t flags, uint32_t frames, int64_t pos)
 {
     int64_t end = pos + frames, evend = end;
     uint32_t t0 = s->clock_ms ? s->clock_ms() : 0;
     /* (XP's takes a block's events, and frees its spare voices, before it mixes any of it: here, as far as they have
-     * come, those up to the end of the block this mix ends in.  A voice's values at a stretch's end then know them
-     * all, whatever the host mixes; see voice_mix) */
+     * come, those up to the end of the block (synth_mix keeps a mix within one).  A voice's values at a stretch's end
+     * then know them all, whatever the host mixes; see voice_mix) */
     if (s->xp) {
         const int64_t blk = ms_xp_block(s);
         if (blk > 0) evend = ((end - 1) / blk + 1) * blk;
-    }
-    synth_prealloc(s, evend);
+        /* (and frees spare voices once a block, as it starts its events: FUN_00012b6a) */
+        if (blk <= 0 || s->xpspare != pos / blk + 1) {
+            if (blk > 0) s->xpspare = pos / blk + 1;
+            synth_prealloc(s, evend);
+        }
+    } else synth_prealloc(s, evend);
     for (uint32_t i = 0; i < nbuf; i++) {
         if ((flags & 1) && i) break;
         if (!s->xp) halve(s, bufs[i], frames << (flags & 1));
@@ -2665,6 +2672,25 @@ static void synth_mix(msynth *s, int16_t **bufs, uint32_t nbuf, uint32_t flags, 
         memset(&s->acc, 0, sizeof(s->acc));
         s->statstart = s->lastrender;
     }
+}
+
+/* with xp, a mix across XP's blocks is mixed a block at a time: the part in one block mustn't know the next one's
+ * events (a voice stopped there would be silent from the start of the stretch that ends on the boundary, where XP's
+ * fades over the next) */
+static void synth_mix(msynth *s, int16_t **bufs, uint32_t nbuf, uint32_t flags, uint32_t frames, int64_t pos)
+{
+    const int64_t blk = s->xp ? ms_xp_block(s) : 0;
+    int16_t *part[128] = { 0 };         /* (dmhost's most: 2 buses for each of its 64 buffers) */
+    const uint32_t nb = (flags & 1) ? 1 : nbuf;     /* (interleaved stereo: one buffer) */
+    while (blk > 0 && frames && (pos / blk + 1) * blk < pos + frames && nb <= 128) {
+        uint32_t n = (uint32_t)((pos / blk + 1) * blk - pos);
+        synth_mix1(s, bufs, nbuf, flags, n, pos);
+        for (uint32_t i = 0; i < nb; i++) part[i] = bufs[i] + ((size_t)n << (flags & 1));
+        bufs = part;
+        frames -= n;
+        pos += n;
+    }
+    synth_mix1(s, bufs, nbuf, flags, frames, pos);
 }
 
 void msynth_get_stats(msynth *s, msynth_stats *st) { *st = s->last; }

@@ -72,7 +72,8 @@ void msynth_set_mmx(msynth *s, int on);
  *   those of each region it starts;
  * - All Sound Off releases each held voice (this synth stops every voice at once);
  * - a voice's values are taken in swmidi's blocks of 1024 frames, with the block's events all in and a stretch not
- *   ending where the voice was stopped, so a voice stopped mid-block fades to the block's end (voice_mix, synth_mix);
+ *   ending where the voice was stopped, so a voice stopped in a block fades over it (voice_mix, synth_mix; in real
+ *   time dmhost stamps xp's messages a block later, so they have come);
  * - no channel pressure, reverb or chorus send, CC74 or XG mode, and a bank select only after a GS reset; a program
  *   a bank lacks plays bank 0's. */
 #define MS_XP_BOOST 1200
