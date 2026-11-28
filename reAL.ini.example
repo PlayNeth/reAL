@@ -106,7 +106,8 @@ logeax=false
 ; midireverb=true adds reverb (off by default: Windows' MIDI synth has none). miditrace=true logs every
 ; MIDI / MCI call the game makes.
 ; midisynth=xp makes it sound as Windows XP's synth (6 dB louder, no reverb even with midireverb=true; a
-; note released at once rings on) instead of Windows Vista's and later's (midisynth=vista, the default).
+; note released at once rings on, copies of a note struck together overlap) instead of Windows Vista's and
+; later's (midisynth=vista, the default).
 ;midi=true
 ;midisynth=xp
 ;midireverb=true

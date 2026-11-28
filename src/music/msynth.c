@@ -300,6 +300,7 @@ typedef struct ms_voice {
     struct msynth *synth;   /* +1ac */
     int64_t interval;       /* +1b0 */
     int64_t lastmix;        /* +1b8 */
+    int64_t xpend;          /* XP's synth: the end of the stretch whose ramp a mix stopped inside (voice_mix) */
     int32_t panofs;         /* +1c0 */
     int32_t lastcut;        /* +1c4 */
     uint32_t seq;           /* +1c8 */
@@ -1667,6 +1668,7 @@ static int voice_noteon(ms_voice *v, msynth *s, ms_region *r, int64_t t, const m
     v->rev = c->rev; v->cho = c->cho; v->cc74 = c->cc74;
     memcpy(v->buses, c->buses, sizeof(v->buses));
     v->lastmix = t - 1;
+    v->xpend = 0;
     v->keyon = 1;
     v->stealing = 0;
     v->sustained = 0;
@@ -1684,7 +1686,16 @@ static int voice_noteon(ms_voice *v, msynth *s, ms_region *r, int64_t t, const m
     return 1;
 }
 
-/* 7748b480: mix the voice over [start, end) */
+/* swmidi's block, 1024 frames at 22050 Hz (the 0x1000-byte buffers it renders, FUN_0001838a), at this synth's rate */
+static int64_t ms_xp_block(const msynth *s) { return (int64_t)s->rate * 1024 / 22050; }
+
+/* 7748b480: mix the voice over [start, end).
+ * The voice's pitch, volume and filter are worked out at the end of each stretch (at most the interval its envelopes
+ * and LFOs ask for) and ramp there from the last.  XP's synth (swmidi.sys, FUN_00019644) does the same in its own
+ * blocks of 1024 frames at 22050 Hz (ms_xp_block), and doesn't end a stretch
+ * where the voice was stopped, as this one does: with xp a stretch also ends on that grid, whatever the host mixes,
+ * and a mix ending inside one takes the ramp only as far.  So a note stopped by the same note struck again fades to
+ * the end of XP's block, 0 to 46 ms, instead of over about 3 ms. */
 static void voice_mix(ms_voice *v, int16_t **bufs, uint32_t flags, int64_t start, int64_t end)
 {
     msynth *s = v->synth;
@@ -1696,18 +1707,29 @@ static void voice_mix(ms_voice *v, int16_t **bufs, uint32_t flags, int64_t start
     if (cur < end) {
         do {
             if (!ok) { alive = 0; goto out; }
-            chunk = v->interval + cur;
-            if (end < chunk) chunk = end;
+            int64_t at = v->interval + cur;        /* where the stretch ends: its values are taken there */
+            if (s->xp) {
+                const int64_t blk = ms_xp_block(s);
+                if (v->xpend > cur) at = v->xpend;
+                else if (blk > 0 && (cur / blk + 1) * blk < at) at = (cur / blk + 1) * blk;
+            }
+            chunk = at < end ? at : end;
+            if (!s->xp) at = chunk;
+            v->xpend = chunk < at ? at : 0;
             v->interval = s->interval;
-            if (v->lastmix < v->stop && v->stop < end) {
+            if (!s->xp && v->lastmix < v->stop && v->stop < end) {
                 int64_t d = v->stop - v->lastmix;
                 if (d < v->interval) v->interval = d;
             }
-            int32_t pitch = voice_pitch(v, chunk), base, L, R, rev, cho, b0, a1, a2;
-            voice_vol(v, chunk, &base, &L, &R, &rev, &cho);
-            int32_t cut = (curve_at(v->cc74, chunk) - 0x40) * 100;
-            flt_coefs(&v->flt, chunk, cut, &b0, &a1, &a2);
-            if (v->veg.on && v->veg.reltime < chunk && v->volmb < -8000) { v->da.oneshot = 1; ok = 0; }
+            int32_t pitch = voice_pitch(v, at), base, L, R, rev, cho, b0, a1, a2;
+            voice_vol(v, at, &base, &L, &R, &rev, &cho);
+            int32_t cut = (curve_at(v->cc74, at) - 0x40) * 100;
+            flt_coefs(&v->flt, at, cut, &b0, &a1, &a2);
+            if (v->veg.on && v->veg.reltime < at && v->volmb < -8000 && chunk == at) { v->da.oneshot = 1; ok = 0; }
+            int32_t lastvol[32], lastcut = v->lastcut;
+            if (chunk < at) memcpy(lastvol, v->lastvol, sizeof(lastvol));
+            /* (a gain as far as this mix goes: the whole way, or XP's part of its stretch) */
+#define PART(from, to) (chunk < at ? (from) + (int32_t)((int64_t)((to) - (from)) * (chunk - cur) / (at - cur)) : (to))
             uint32_t maxd = 0, n = 0;
             int32_t newg[32] = { 0 }, oldg[32];
             int16_t *bp[32] = { 0 };
@@ -1719,7 +1741,7 @@ static void voice_mix(ms_voice *v, int16_t **bufs, uint32_t flags, int64_t start
                 v->lastvol[0] = L;
                 if (gi < -1000) gi = -1000; else if (gi >= 0) gi = 0;
                 oldg[0] = v->lastgain[0];
-                newg[0] = DB2LIN(gi);
+                newg[0] = PART(oldg[0], DB2LIN(gi));
                 n = 1;
                 v->lastgain[0] = newg[0];
                 if (!(flags & 1)) bp[0] = bufs[0] + (cur - start);
@@ -1727,8 +1749,8 @@ static void voice_mix(ms_voice *v, int16_t **bufs, uint32_t flags, int64_t start
                     d = (uint32_t)abs(R - v->lastvol[1]);
                     if ((int32_t)maxd <= (int32_t)d) maxd = d;
                     v->lastvol[1] = R;
-                    newg[1] = mb2gain(v->busofs[1] + R);
                     oldg[1] = v->lastgain[1];
+                    newg[1] = PART(oldg[1], mb2gain(v->busofs[1] + R));
                     v->lastgain[1] = newg[1];
                     bp[0] = bufs[0] + (cur - start) * 2;
                 }
@@ -1751,8 +1773,8 @@ static void voice_mix(ms_voice *v, int16_t **bufs, uint32_t flags, int64_t start
                     int32_t gi = (v->busofs[i] + vol) / 10;
                     v->lastvol[i] = vol;
                     if (gi < -1000) gi = -1000; else if (gi >= 0) gi = 0;
-                    newg[n] = DB2LIN(gi);
                     oldg[n] = v->lastgain[i];
+                    newg[n] = PART(oldg[n], DB2LIN(gi));
                     v->lastgain[i] = newg[n];
                     bp[n] = bufs[idx] + (cur - start);
                     n++;
@@ -1765,7 +1787,14 @@ static void voice_mix(ms_voice *v, int16_t **bufs, uint32_t flags, int64_t start
                 if ((int32_t)maxd <= (int32_t)d) maxd = d;
                 v->lastcut = cut;
             }
-            ret = da_mix(&v->da, bp, n, flags & 1, (uint32_t)(chunk - cur), maxd, newg, oldg, pofs + pitch, fon, b0, a1, a2);
+            pitch = PART(v->da.lastpitch, pofs + pitch);
+            if (chunk < at) {   /* (XP's: the rest of the stretch next time; volume and filter steps as from its start) */
+                memcpy(v->lastvol, lastvol, sizeof(lastvol));
+                v->lastcut = lastcut;
+                b0 = PART(v->da.b0, b0); a1 = PART(v->da.a1, a1); a2 = PART(v->da.a2, a2);
+            }
+#undef PART
+            ret = da_mix(&v->da, bp, n, flags & 1, (uint32_t)(chunk - cur), maxd, newg, oldg, pitch, fon, b0, a1, a2);
             cur = chunk;
         } while (cur < end);
         alive = ok && ret;
@@ -2489,6 +2518,7 @@ static int voice_start_wave(ms_voice *v, msynth *s, ms_wartic *a, uint32_t voice
     memcpy(v->buses, c->buses, sizeof(v->buses));
     v->start = t;
     v->lastmix = t - 1;
+    v->xpend = 0;
     v->stealing = 0;
     v->x1e0 = 0;
     v->group = 0;
@@ -2591,14 +2621,21 @@ static void stat_voice(msynth *s, ms_voice *v, int64_t t)
 
 static void synth_mix(msynth *s, int16_t **bufs, uint32_t nbuf, uint32_t flags, uint32_t frames, int64_t pos)
 {
-    int64_t end = pos + frames;
+    int64_t end = pos + frames, evend = end;
     uint32_t t0 = s->clock_ms ? s->clock_ms() : 0;
-    synth_prealloc(s, end);
+    /* (XP's takes a block's events, and frees its spare voices, before it mixes any of it: here, as far as they have
+     * come, those up to the end of the block this mix ends in.  A voice's values at a stretch's end then know them
+     * all, whatever the host mixes; see voice_mix) */
+    if (s->xp) {
+        const int64_t blk = ms_xp_block(s);
+        if (blk > 0) evend = ((end - 1) / blk + 1) * blk;
+    }
+    synth_prealloc(s, evend);
     for (uint32_t i = 0; i < nbuf; i++) {
         if ((flags & 1) && i) break;
         if (!s->xp) halve(s, bufs[i], frames << (flags & 1));
     }
-    for (uint32_t i = 0; i < s->ncl; i++) { cl_process(s->cl[i], pos, end); cl_voices(s->cl[i], end); }
+    for (uint32_t i = 0; i < s->ncl; i++) { cl_process(s->cl[i], pos, evend); cl_voices(s->cl[i], end); }
     for (ms_voice *v = s->active, *next; v; v = next) {
         next = v->next;
         if (v->x1e0 && v->x1e0 < end) voice_noteoff(v, v->x1e0);

@@ -631,7 +631,16 @@ its name before 2.0, is still understood.
     voice tops out 6 dB lower;
   - no minimum attack or release (the volume envelope's start takes the articulation's, scaled by velocity; the DLS
     synth makes both rate/1000 at least): with gm.dls's short attacks a note released at once releases from full and
-    rings out, and copies of a note struck together all play, the earlier ones fading over the quick stop's rate/70;
+    rings out, and copies of a note struck together all play, the earlier ones stopped from full (see below how
+    long they last);
+  - a voice's pitch, volume and filter are taken at the end of each stretch and ramp there from the last, as in the
+    DLS synth, but in swmidi's own blocks of 1024 frames (the 0x1000-byte buffers it renders, FUN_0001838a; the voice
+    mix is FUN_00019644), and a stretch doesn't end where the voice was stopped, as the DLS synth's does; its Mix
+    (FUN_00013054) takes the whole block's events before it mixes any of it. With xp `voice_mix` ends its stretches on
+    that grid, and `synth_mix` takes the events that have come up to the end of the block the host's mix ends in, so
+    the host's mix size doesn't change what's heard. So a voice stopped by the same note struck
+    again fades out to the end of XP's block, 0 to 46 ms, not over about 3 ms: on XP the copies of a drum struck
+    together are heard for that long (gstest's on XP: 6 to 41 ms over 12 hits), and the hit is 2 to 4 dB louder;
   - a note-off releases the newest note-on's voices (swmidi keeps its voices newest first and stops at the first that
     matches; the DLS synth releases the oldest's), and a note struck again stops the note's voices from any region,
     once (unless the region is self non-exclusive), not only each of its regions' own;
@@ -644,11 +653,12 @@ its name before 2.0, is still understood.
     release and quick-stop code, key groups. swmidi is a DLS level 1 synth, which matters only with another
     collection (`gmdls=`): no envelope delay or hold, no filter, no vibrato LFO, no region velocity ranges, and a
     velocity-to-attenuation connection read from the file (gm.dls has none: its default is this synth's curve).
-  - Measured against gstest on XP (an emulated Pentium II with XP SP3), its notes at XP's own send times, each section
-    against the held snare: released at once 0.0 dB (XP 0.1; Vista's way −15.1), piano held −3.4 (XP −2.6), piano
-    released at once −5.4 (−4.6), crash −2.7 (−1.8). Four copies struck together come out +4.9 dB where XP's are
-    +7.6 to +8.0 (+5.5 to 5.9 with nothing clipped; XP's own hits vary from 1.3 to 2.6 times one strike): not yet
-    explained. Pacmania 2's 29.mid: −9.5 LUFS, XP's −9.0, and the bands within 1 dB of it.
+  - Measured against gstest on XP (an emulated Pentium II with XP SP3), its notes at XP's own send times, each hit's
+    first 300 ms against the held snare's: released at once 0.0 dB (XP 0.0; Vista's way −15.1), released after 20 ms
+    0.0 (0.0), four copies struck together +3.9 (+3.8), the same as Microsoft's sequencer sends them +4.9 (+5.6),
+    piano held +1.1 (+1.2), piano released at once −5.2 (−5.1), after 20 ms −3.8 (−4.0); the crash, struck again
+    200 ms later, about 1 dB louder than XP's. Before the block grid the four copies were +1.4 and +1.3. Pacmania 2's
+    29.mid: −8.9 LUFS, XP's −9.0; its bands within 0.3 dB of XP's but 3 to 6 kHz, 1.2 dB up.
   - Not done: the DLS level 1 limits above.
 - The Waves reverb.
 
