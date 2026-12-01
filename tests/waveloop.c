@@ -1,4 +1,4 @@
-/* waveloop <repeats|inf> [loop|part|start] | clock [<repeats|inf> [start end]]: a 0.5 s WAV loaded as a segment and
+/* waveloop <repeats|inf> [loop|part|start|after|self] | clock [<repeats|inf> [start end]]: a 0.5 s WAV loaded as a segment and
  * played with repeats, as a game loops its music (7 Wonders of the Ancient World): the segment's notifications say
  * when each pass starts and when it ends.
  * With clock, the same wave in a segment file whose length and loop are in clock time (DMUS_SEGIOF_CLOCKTIME).
@@ -119,6 +119,18 @@ int main(int argc, char **argv)
     REFERENCE_TIME t0 = 0; IDirectMusicPerformance8_GetTime(perf, &t0, NULL);
     hr = IDirectMusicPerformance8_PlaySegmentEx(perf, (IUnknown *)seg, NULL, NULL, DMUS_SEGF_SECONDARY | DMUS_SEGF_REFTIME, t0 + 10000000, &st, NULL, (IUnknown *)path);
     printf("play %08lx\n", hr);
+    /* after: the segment again, queued as a secondary one after the state just made (pFrom): it starts at that
+     * state's end */
+    if (argc > 2 && !strcmp(argv[2], "after")) {
+        hr = IDirectMusicPerformance8_PlaySegmentEx(perf, (IUnknown *)seg, NULL, NULL, DMUS_SEGF_SECONDARY | DMUS_SEGF_QUEUE, 0, NULL, (IUnknown *)st, (IUnknown *)path);
+        printf("play after it %08lx\n", hr);
+    }
+    /* self: the segment again as a secondary one, with the segment itself as pFrom: the state before is stopped
+     * where the new one starts, and the new one plays */
+    if (argc > 2 && !strcmp(argv[2], "self")) {
+        hr = IDirectMusicPerformance8_PlaySegmentEx(perf, (IUnknown *)seg, NULL, NULL, DMUS_SEGF_SECONDARY | DMUS_SEGF_REFTIME, t0 + 12000000, NULL, (IUnknown *)seg, (IUnknown *)path);
+        printf("play with itself as pFrom %08lx\n", hr);
+    }
     /* the segment's notifications up to 3.25 s after its start: what, and when, to the nearest 100 ms.  (Waited for
      * 1 s longer than that, and counted by their own times, so a late delivery doesn't change the list.) */
     REFERENCE_TIME rt0 = t0 + 10000000, first = 0;
@@ -127,7 +139,7 @@ int main(int argc, char **argv)
         DMUS_NOTIFICATION_PMSG *m = NULL;
         while (IDirectMusicPerformance8_GetNotificationPMsg(perf, &m) == S_OK && m) {
             static const char *nm[] = { "start", "end", "almost end", "loop", "abort" };
-            if (m->dwNotificationOption == DMUS_NOTIFICATION_SEGSTART) first = m->rtTime;
+            if (m->dwNotificationOption == DMUS_NOTIFICATION_SEGSTART && !first) first = m->rtTime;
             long ms = (long)((m->rtTime - (first ? first : rt0)) / 10000);
             if (m->dwNotificationOption != DMUS_NOTIFICATION_SEGALMOSTEND && ms < 3250)
                 printf("%s at %ld00 ms\n", m->dwNotificationOption < 5 ? nm[m->dwNotificationOption] : "?", (ms + 50) / 100);

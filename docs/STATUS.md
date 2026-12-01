@@ -1225,6 +1225,21 @@ Smaller items still open: none.
   - The transport took a playing state's clock time again from its ticks on every pass (7730c8e4 does that only
     for a state still waiting for its start). Nothing for a state in music time; one in clock time keeps its
     position in 100 ns, and lost up to half a tick of it at every loop.
+  - A secondary segment queued after a state (`PlaySegmentEx` with `DMUS_SEGF_SECONDARY | DMUS_SEGF_QUEUE` and the
+    state as pFrom) starts at that state's end (7730d6f8: the start time is 773155db's for it, and
+    `DMUS_SEGF_REFTIME` is dropped; the flags are looked at after the segment's default resolution is put in for
+    `DMUS_SEGF_DEFAULT` and after a clock-time segment's musical flags are taken off, and an automatic transition
+    is composed for the time that gives). reDM started it at the time given and stopped the state there, until
+    2.2.0. `tests/waveloop.c 0 after` and `1 after`: as Microsoft's (the wave again at 500 ms, or at 1000 after a
+    repeat).
+  - `PlaySegmentEx` with the segment itself as pFrom stopped the state it had just made along with the ones
+    before, so nothing played, until 2.2.0: dmime keeps the new state out of that stop (7730d925). `tests/waveloop.c
+    0 self`: as Microsoft's (the first stopped at 200 ms, the second playing from there to its end).
+  - A state's first-start step (7730c76e) is done once, as dmime's is (its own flag at 7730c777); reDM's ran again
+    when a queued state reached its start, or one put back before its start by an invalidation did, with the tempo
+    map rebuilt and the end time worked out a second time.
+  - The check for a performance left without an audiopath let `DMUS_SEGF_DEFAULT` (0x4000) through where dmime's
+    looks at `DMUS_SEGF_USE_AUDIOPATH` (0x4000000, 7730d66f).
   - With the fixes on, every segment of the test set plays the same as under 1.6.1 (321 runs compared).
   Build it with `-fsanitize=address` to check the reload path.
 - `tools/dmgt` drives Microsoft's dmime/dmsynth offline and logs what reaches the port.

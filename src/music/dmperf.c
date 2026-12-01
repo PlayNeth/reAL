@@ -137,6 +137,7 @@ struct dm_perf {
     uint32_t rnd, rndapp;                       /* rand() of the transport thread (srand(time) at its start 7730eb7f)
                                                  * and of the application thread (seed 1) */
     int apprand;                                /* running in the application thread (PlaySegment) */
+    dm_segstate *playfrom;                      /* PlaySegmentEx's pFrom state, for the play being made */
     int hasgroove; int8_t groove;               /* GUID_PerfMasterGrooveLevel (a global parameter once set) */
     dm_toolops tops; void *tctx;                /* tool graphs and application tools (the host's) */
     void *graph;                                /* +0x24 the application's tool graph (SetGraph) */

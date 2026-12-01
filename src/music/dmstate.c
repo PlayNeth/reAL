@@ -527,9 +527,10 @@ out:
     return hr;
 }
 
-/* 7730c76e: first-start initialisation */
+/* 7730c76e: first-start initialisation, once for a state */
 static void ss_firststart(dm_perf *pf, dm_segstate *ss, int skiptempo)
 {
+    if (ss->inited) return;
     ss->inited = 1;
     ss->mtlast = ss->mtstart;
     if (!skiptempo) tempo_rebuild(pf, ss, ss->mtstart, 1);
@@ -795,7 +796,7 @@ static void start_primary(dm_perf *pf, dm_segstate *ss)
                 ss->flags &= ~SEGF_REFTIME;
                 ss->mtoffset = ss->mtstart;
                 list_insert(pf, 3, ss);
-                if (!ss->inited) ss_firststart(pf, ss, 1);         /* 7730c76e */
+                ss_firststart(pf, ss, 1);                          /* 7730c76e */
                 return;
             }
             ss->mtstart = 0;
@@ -885,6 +886,12 @@ static int perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start
     if (!pf->nports) return DMUS_E_NOT_INIT;
     if (flags & SEGF_DEFAULT) flags = (flags & ~SEGF_DEFAULT) | seg->resolution;
     if (seg->ioflags & 2) flags &= 0xffeefcff;
+    {   /* 7730d6f8: a secondary segment queued (DMUS_SEGF_SECONDARY | DMUS_SEGF_QUEUE) after a state given as pFrom
+         * starts at that state's end */
+        dm_segstate *from = pf->playfrom;
+        pf->playfrom = NULL;
+        if (from && (flags & 0x180) == 0x180) { start = ss_end(from, from->mtstart); flags &= ~(uint32_t)SEGF_REFTIME; }
+    }
     if (flags & SEGF_CONTROL) flags |= SEGF_SECONDARY;
     if (start != 0 && !(flags & SEGF_ALIGN)) {
         rtime_t lat = dm_perf_latency_time(pf);
@@ -925,8 +932,15 @@ int dm_perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm
     pf->apprand = 1;
     int hr = perf_play(pf, seg, flags, start, ap, out);
     pf->apprand = 0;
+    pf->playfrom = NULL;
     script_drain(pf);
     return hr;
+}
+int dm_perf_play_from(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm_audiopath *ap, dm_segstate **out,
+                      dm_segstate *from)
+{
+    pf->playfrom = from;
+    return dm_perf_play(pf, seg, flags, start, ap, out);
 }
 
 /* 7730dc1f: stop one state at mt */
@@ -971,6 +985,15 @@ static void stop_state(dm_perf *pf, dm_segstate *ss, mtime_t mt, int flush)
 }
 
 /* Stop 7730e080 (StopEx 77304b26 calls it with the segment or the state): seg and/or ss, mt 0 = as soon as possible */
+/* (7730d925: the state PlaySegmentEx just made can't be stopped while its pFrom is, which may be its own segment) */
+int dm_perf_stop_but(dm_perf *pf, dm_segment *seg, dm_segstate *ss, mtime_t mt, uint32_t flags, dm_segstate *keep)
+{
+    const int was = keep->canstop;
+    keep->canstop = 0;
+    int hr = dm_perf_stop(pf, seg, ss, mt, flags);
+    keep->canstop = was;
+    return hr;
+}
 int dm_perf_stop(dm_perf *pf, dm_segment *seg, dm_segstate *ss, mtime_t mt, uint32_t flags)
 {
     pf->xprec = pf->appxprec;

@@ -82,6 +82,9 @@ uint32_t dm_perf_realtime(dm_perf *pf);
 #define SEGF_VALID_START_MEASURE 0x8000000
 
 int dm_perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm_audiopath *ap, dm_segstate **out);
+/* PlaySegmentEx's pFrom when it is a state: a secondary segment queued (SECONDARY | QUEUE) starts at its end */
+int dm_perf_play_from(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm_audiopath *ap, dm_segstate **out,
+                      dm_segstate *from);
 
 /* audiopaths (standard ones are configurations too): n virtual PChannels virt[], drum[] (NULL: none; 1 drums on 10,
  * 3 the drum channel), nbus[i] buses at buses + 32 * i (NULL / 0: the channel keeps its buses) */
@@ -98,6 +101,8 @@ void dm_perf_set_default_audiopath(dm_perf *pf, dm_audiopath *ap);
 uint32_t dm_perf_pchannels(dm_perf *pf);
 uint32_t dm_perf_port_groups(dm_perf *pf);
 int dm_perf_stop(dm_perf *pf, dm_segment *seg, dm_segstate *ss, mtime_t mt, uint32_t flags);
+/* the same, leaving the state keep alone (PlaySegmentEx stops pFrom, and the state it just made isn't part of that) */
+int dm_perf_stop_but(dm_perf *pf, dm_segment *seg, dm_segstate *ss, mtime_t mt, uint32_t flags, dm_segstate *keep);
 int dm_perf_is_playing(dm_perf *pf, dm_segment *seg, dm_segstate *ss);
 void dm_perf_get_time(dm_perf *pf, rtime_t *rt, mtime_t *mt);
 void dm_segstate_release(dm_segstate *ss);

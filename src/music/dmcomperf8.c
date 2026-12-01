@@ -402,7 +402,7 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
     /* 7730d8c2: InitAudio's way plays on an audiopath, the one given or the default one: with neither,
      * DMUS_E_NO_AUDIOPATH; and with no audiopath left at all the port they keep is gone too (seen: the last path
      * let go, and the answer is the port's) */
-    if (p->apstate == 2 && !a && !p->defpath && !(flags & 0x4000)) {    /* (not with DMUS_SEGF_USE_AUDIOPATH: dmime makes
+    if (p->apstate == 2 && !a && !p->defpath && !(flags & 0x4000000)) { /* (not with DMUS_SEGF_USE_AUDIOPATH: dmime makes
                                                                          * the segment's own path, reDM plays without) */
         dm_host_lock(p->host);
         int live = dm_perf_has_audiopath(dm_host_perf(p->host));
@@ -412,7 +412,8 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
     dm_segstate *ss = NULL;
     dm_host_lock(p->host);
     dm_perf *pf = dm_host_perf(p->host);
-    int hr = dm_perf_play(pf, g->seg, flags, start, a ? a->ap : NULL, &ss);
+    rm_state *fst = from ? unsafe_state(from) : NULL;
+    int hr = dm_perf_play_from(pf, g->seg, flags, start, a ? a->ap : NULL, &ss, fst ? fst->ss : NULL);
     char name[64];
     snprintf(name, sizeof(name), "%s", g->seg->name);     /* (a Load on another thread may replace the segment) */
     if (hr >= 0 && from) {
@@ -420,7 +421,7 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
         rm_state *fs = unsafe_state(from);
         mtime_t t;
         dm_segstate_start_time(ss, &t);
-        if (fg || (fs && fs->ss)) dm_perf_stop(pf, fg ? fg->seg : NULL, fs ? fs->ss : NULL, t, 0);
+        if (fg || (fs && fs->ss)) dm_perf_stop_but(pf, fg ? fg->seg : NULL, fs ? fs->ss : NULL, t, 0, ss);
     }
     dm_host_unlock(p->host);
     LOG_CALL("music: PlaySegment(%s, flags %lx, %lld) -> %08x", name, (unsigned long)flags, (long long)start, hr);
@@ -465,9 +466,24 @@ static HRESULT WINAPI pf_playex(IDirectMusicPerformance8 *i, IUnknown *src, WCHA
                                 IDirectMusicSegmentState **out, IUnknown *from, IUnknown *path)
 {
     rm_perf *p = prf(i);
-    rm_segment *tmpl = (flags & DMUS_SEGF_AUTOTRANSITION) && trans ? unsafe_segment(trans) : NULL;
     rm_segment *to = unsafe_segment(src);
+    rm_state *fs = from ? unsafe_state(from) : NULL;
+    /* the flags as PlaySegmentEx goes by them, before it looks for a transition: the segment's default resolution
+     * for DMUS_SEGF_DEFAULT (7730d63f), none of the musical ones for a segment in clock time (7730d660, which takes
+     * DMUS_SEGF_AUTOTRANSITION with them), and a secondary segment queued after a state starts at its end (7730d6f8) */
+    DWORD eff = flags;
+    int after = 0;
+    mtime_t fromend = 0;
+    if (to && to->seg && p->host && !p->closed) {
+        dm_host_lock(p->host);
+        if (eff & DMUS_SEGF_DEFAULT) eff = (eff & ~(DWORD)DMUS_SEGF_DEFAULT) | to->seg->resolution;
+        if (to->seg->ioflags & 2) eff &= 0xffeefcff;
+        if ((eff & 0x180) == 0x180 && fs && fs->ss) { after = 1; fromend = dm_segstate_end(fs->ss); }
+        dm_host_unlock(p->host);
+    }
+    rm_segment *tmpl = (eff & DMUS_SEGF_AUTOTRANSITION) && trans ? unsafe_segment(trans) : NULL;
     if (!tmpl || !to || !p->host || p->closed) return pf_play(p, src, flags, start, out, from, path);
+    if (after) { start = fromend; flags &= ~(DWORD)DMUS_SEGF_REFTIME; }
     REFERENCE_TIME rt, rr;
     MUSIC_TIME mt = 0;
     if (!start) pf_getqueue(i, &rt);
@@ -475,7 +491,6 @@ static HRESULT WINAPI pf_playex(IDirectMusicPerformance8 *i, IUnknown *src, WCHA
     else rt = start;
     pf_resolved(i, rt, &rr, flags);
     pf_r2m(i, rr, &mt);
-    rm_state *fs = from ? unsafe_state(from) : NULL;
     IDirectMusicSegment *fromseg = NULL;
     mtime_t st0 = 0;
     dm_host_lock(p->host);
