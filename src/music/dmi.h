@@ -415,7 +415,9 @@ typedef struct dmc_chordmap *(*dm_getcmap_fn)(void *ctx, const dm_guid *guid, co
 typedef struct dm_segment *(*dm_getseg_fn)(void *ctx, const dm_guid *guid, const char *file, const char *name);
 typedef struct { dm_getcoll_fn getcoll; dm_getwave_fn getwave; dm_getstyle_fn getstyle; void *ctx; dm_getcmap_fn getcmap;
                  dm_getseg_fn getseg;
-                 void *(*getscript)(void *ctx, const dm_guid *guid, const char *file, const char *name, int32_t *hr); } dm_loadcb;
+                 void *(*getscript)(void *ctx, const dm_guid *guid, const char *file, const char *name, int32_t *hr);
+                 int (*hasclass)(void *ctx, const dm_guid *clsid);  /* a COM class that can be made (a track's) */
+               } dm_loadcb;
 dm_segtrigtrack *dm_segtrigtrack_load(const uint8_t *p, size_t n, const dm_loadcb *cb, int32_t *hr);   /* 'segt' data */
 dm_scripttrack *dm_scripttrack_load(const uint8_t *p, size_t n, const dm_loadcb *cb, int32_t *hr);   /* 'scrt' data */
 dm_segment *dm_segment_new(void);

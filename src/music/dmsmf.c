@@ -634,6 +634,7 @@ dm_segment *dm_segment_from_midi(const void *data, size_t size, dm_getcoll_fn ge
     close_ck(&o, riff);
     dm_segment *seg = dm_segment_load(o.b, o.n, getcoll, ctx);
     free(o.b);
+    if (seg) seg->nohdr = 0;        /* (its header is the file's, set below: not one to keep from before) */
 
     if (seg) {
         /* the band track: a band per patch item (AddBand), then the GM / GS / XG modes */

@@ -1062,8 +1062,10 @@ static void load_track(dm_segment *s, rd r, const dm_loadcb *cb)
             /* 77313379: a header naming neither a chunk nor a list fails the Load (DMUS_E_INVALID_TRACK_HDR) */
             if (!ckid && !fcc) { s->loaderr = (int32_t)0x88781157; return; }
             /* 77312a3e: a class that can't be made: the track is left out (DMUS_S_PARTIALLOAD) */
-            /* (the melody formulation track is dmcompos's, which reDM has no player for: kept as it was, empty) */
-            if (dm_track_class_kind(&t.clsid) < 0 && !guid_eq(&t.clsid, &CLSID_MelodyTrack)) { s->partial = 1; return; }
+            /* (a class reDM has no player for, the melody formulation track's say, is kept empty when it can be made,
+             * as Windows would make it) */
+            if (dm_track_class_kind(&t.clsid) < 0 && !guid_eq(&t.clsid, &CLSID_MelodyTrack) &&
+                !(cb && cb->hasclass && cb->hasclass(cb->ctx, &t.clsid))) { s->partial = 1; return; }
             have_hdr = 1;
         } else if (id == FCC('t','r','k','x') && c.e - c.p >= 8) {
             t.config = u32(c.p); t.priority = u32(c.p + 4);

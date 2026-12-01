@@ -90,6 +90,7 @@ static void ss_shutdown(dm_segstate *ss)
     free(ss->tr); ss->tr = NULL; ss->ntr = 0;
     dm_segment_release(ss->seg); ss->seg = NULL;
     if (ss->audiopath) { dm_audiopath_release(ss->audiopath); ss->audiopath = NULL; }
+    graph_drop(ss->perf, ss->held); ss->held = NULL;    /* (its own path goes as it leaves the performance) */
     ss_unref(ss);
 }
 

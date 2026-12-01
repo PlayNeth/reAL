@@ -335,7 +335,8 @@ static HRESULT WINAPI trp_load(IPersistStream *i, IStream *s)
         hr = E_NOINTERFACE;
     }
     if (SUCCEEDED(hr)) {
-        dm_loadcb cb = { loader_getcoll, loader_getwave, loader_getstyle, l, loader_getcmap, loader_getseg, loader_getscript };
+        dm_loadcb cb = { loader_getcoll, loader_getwave, loader_getstyle, l, loader_getcmap, loader_getseg, loader_getscript,
+                     loader_hasclass };
         /* parsed without the performance's lock (the loader is called), put in place with it (states playing the
          * track move to the new data) */
         void *d = NULL;
@@ -447,13 +448,15 @@ static HRESULT WINAPI seg_clone(IDirectMusicSegment8 *i, MUSIC_TIME a, MUSIC_TIM
     dm_segment *c = s ? dm_segment_clone(s, a, b, &hr) : NULL;
     IDirectMusicGraph *gr = c ? sgm(i)->graph : NULL;
     if (gr) IDirectMusicGraph_AddRef(gr);       /* (the application's graph object: AddRef only, no call into it) */
+    IUnknown *cfg = c ? sgm(i)->apcfg : NULL;
+    if (cfg) IUnknown_AddRef(cfg);
     dm_engine_unlock();
     if (!c) { *o = NULL; return hr; }
     rm_segment *n = new_segment(c);
-    if (!n) { if (gr) IDirectMusicGraph_Release(gr); dm_engine_lock(); dm_segment_release(c); dm_engine_unlock(); *o = NULL; return E_OUTOFMEMORY; }
+    if (!n) { if (gr) IDirectMusicGraph_Release(gr); if (cfg) IUnknown_Release(cfg); dm_engine_lock(); dm_segment_release(c); dm_engine_unlock(); *o = NULL; return E_OUTOFMEMORY; }
     n->graph = gr;                              /* 77313acd: the same graph */
     n->desc = sgm(i)->desc;                     /* 77313b58: and the descriptor, as it is (loaded or not) */
-    if ((n->apcfg = sgm(i)->apcfg)) IUnknown_AddRef(n->apcfg);     /* 77313ae1: and the audiopath configuration */
+    n->apcfg = cfg;                             /* 77313ae1: and the audiopath configuration */
     n->ver = sgm(i)->ver;                       /* 77313be0 */
     *o = (IDirectMusicSegment *)&n->IDirectMusicSegment8_iface;
     return hr;

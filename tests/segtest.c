@@ -140,13 +140,20 @@ static IStream *stream_of(const buf *f)
 static const GUID UNKNOWN_CLASS = { 0x8f6d1a10, 0x1600, 0x4000, { 0x80, 0, 0, 0, 0, 0, 0, 0x77 } };
 /* the kinds of data: what = 0 header only, 1 no header, 2 an unknown form, 3 three bytes, 4 a track header with
  * neither chunk id nor type, 5 a track of an unknown class, 6 a tempo track and a name, category and version,
- * 7 nothing, 8 a track list with a short header, 9 a lyrics track with no data, 10 twelve bytes that are no form */
+ * 7 nothing, 8 a track list with a short header, 9 a lyrics track with no data, 10 twelve bytes that are no form,
+ * 11 a MIDI file (one bar of 4/4 at 96 ticks a beat, a note in it) */
 static void make(buf *f, int what)
 {
     f->n = 0;
     if (what == 3) { put(f, "RIF", 3); return; }
     if (what == 7) return;
     if (what == 10) { put(f, "abcdefghijkl", 12); return; }
+    if (what == 11) {
+        static const BYTE mid[] = { 'M','T','h','d', 0,0,0,6, 0,0, 0,1, 0,96, 'M','T','r','k', 0,0,0,13,
+                                    0x00, 0x90, 60, 100, 0x60, 0x80, 60, 0, 0x81, 0x40, 0xff, 0x2f, 0 };
+        put(f, mid, sizeof(mid));
+        return;
+    }
     DWORD r = open_ck(f, "RIFF", what == 2 ? "XXXX" : "DMSG");
     if (what != 1) segh(f, 768 * 4);
     if (what == 6) {
@@ -176,12 +183,12 @@ static void make(buf *f, int what)
 }
 static const char *const kinds[] = { "header only", "no header", "unknown form", "three bytes", "track header without ids",
                                      "unknown track class", "tempo track and descriptor", "empty", "short track header",
-                                     "lyrics track without data", "no form" };
+                                     "lyrics track without data", "no form", "a MIDI file" };
 static void load(void)
 {
     buf f;
     IUnknown *u;
-    for (int what = 0; what < 11; what++) {
+    for (int what = 0; what < 12; what++) {
         IDirectMusicSegment8 *s = newseg();
         IPersistStream *ps = NULL;
         IDirectMusicSegment8_QueryInterface(s, &IID_IPersistStream, (void **)&ps);
@@ -205,7 +212,7 @@ static void load(void)
         IDirectMusicSegment8_Release(s);
     }
     /* a graph set and a length, then a Load: what is left of them, after a good file and after a bad one */
-    for (int what = 0; what < 4; what += 3) {
+    for (int what = 0; what < 12; what += what == 3 ? 8 : 3) {
         IDirectMusicSegment8 *s = newseg();
         IDirectMusicGraph *g = NULL, *got = NULL;
         IPersistStream *ps = NULL;

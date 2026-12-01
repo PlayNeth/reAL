@@ -300,8 +300,14 @@ static HRESULT WINAPI seg_settrackcfg(IDirectMusicSegment8 *i, REFGUID g, DWORD 
 static HRESULT WINAPI seg_getapconfig(IDirectMusicSegment8 *i, IUnknown **c)
 {
     if (!c) return E_POINTER;
+    dm_engine_lock();               /* (a Load on another thread may replace it) */
     IUnknown *cfg = sgm(i)->apcfg;
-    return cfg ? IUnknown_QueryInterface(cfg, &IID_IUnknown, (void **)c) : DMUS_E_NO_AUDIOPATH_CONFIG;
+    if (cfg) IUnknown_AddRef(cfg);
+    dm_engine_unlock();
+    if (!cfg) return DMUS_E_NO_AUDIOPATH_CONFIG;
+    HRESULT hr = IUnknown_QueryInterface(cfg, &IID_IUnknown, (void **)c);
+    IUnknown_Release(cfg);
+    return hr;
 }
 static rm_segment *new_segment(dm_segment *g);
 int dmc_segment_compose(dm_segment *s);
@@ -333,7 +339,12 @@ static HRESULT WINAPI seg_compose(IDirectMusicSegment8 *i, MUSIC_TIME t, IDirect
     if (c && g) {
         rm_segment *o = new_segment(g);
         if (!o) dm_segment_release(g);  /* (under the lock, as the engine's other releases) */
-        else o->desc = s->desc;         /* (77313b58: a clone has the descriptor) */
+        else {                          /* (77313a27: a clone has the descriptor, the configuration and the graph) */
+            o->desc = s->desc;
+            o->ver = s->ver;            /* (77313be0) */
+            if ((o->apcfg = s->apcfg)) IUnknown_AddRef(o->apcfg);
+            if ((o->graph = s->graph)) IDirectMusicGraph_AddRef(o->graph);
+        }
         dm_engine_unlock();
         if (!o) return E_OUTOFMEMORY;
         HRESULT r = seg_qi(&o->IDirectMusicSegment8_iface, &IID_IDirectMusicSegment, (void **)c);
@@ -402,6 +413,14 @@ static struct dms_style *loader_getstyle(void *ctx, const dm_guid *g, const char
 static struct dmc_chordmap *loader_getcmap(void *ctx, const dm_guid *g, const char *file, const char *name);
 static dm_segment *loader_getseg(void *ctx, const dm_guid *g, const char *file, const char *name);
 static void *loader_getscript(void *ctx, const dm_guid *g, const char *file, const char *name, int32_t *hr);
+/* 77312a3e: CoCreateInstance of the track's class; reDM's own classes always can be */
+static int loader_hasclass(void *ctx, const dm_guid *g)
+{
+    IClassFactory *f = NULL;
+    if (FAILED(CoGetClassObject((REFCLSID)g, CLSCTX_INPROC_SERVER, NULL, &IID_IClassFactory, (void **)&f)) || !f) return 0;
+    IClassFactory_Release(f);
+    return 1;
+}
 static dm_segment *segment_from_data(const BYTE *b, DWORD n, IDirectMusicLoader8 *l)
 {
     if (dm_is_midi(b, n)) return dm_segment_from_midi(b, n, loader_getcoll, l);
@@ -412,7 +431,8 @@ static dm_segment *segment_from_data(const BYTE *b, DWORD n, IDirectMusicLoader8
         dm_wave_release(w);
         return g;
     }
-    dm_loadcb cb = { loader_getcoll, loader_getwave, loader_getstyle, l, loader_getcmap, loader_getseg, loader_getscript };
+    dm_loadcb cb = { loader_getcoll, loader_getwave, loader_getstyle, l, loader_getcmap, loader_getseg, loader_getscript,
+                     loader_hasclass };
     /* (without the performance's lock: the loader is called; the style tracks sort a shared style again under it,
      * through dms_resort_hook) */
     return dm_segment_load_cb(b, n, &cb);
@@ -536,6 +556,7 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
     IUnknown *cfg = NULL;
     HRESULT chr = S_OK;
     const int riff = n >= 12 && !memcmp(b, "RIFF", 4);
+    const int midi = n >= 4 && dm_is_midi(b, n);
     if (n < 4) hr = DMUS_E_CANNOTREAD;                                      /* 77314ae5 */
     else if (riff && memcmp(b + 8, "DMSG", 4) && memcmp(b + 8, "WAVE", 4) && !dm_is_midi(b, n)) hr = S_OK;
     else {
@@ -579,6 +600,11 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
     dm_engine_lock();                       /* (the old segment may be playing: its count and wrapper under the lock) */
     if (s->seg) {
         if (g->nohdr) header_keep(g, s->seg);
+        else if (midi && loaded) {      /* (a MIDI file gives the length only: segtest load) */
+            const mtime_t len = g->length;
+            header_keep(g, s->seg);
+            g->length = len;
+        }
         if (s->seg->wrapper == s) s->seg->wrapper = NULL;
         dm_segment_release(s->seg);
     }

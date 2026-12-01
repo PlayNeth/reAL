@@ -1150,7 +1150,9 @@ its name before 2.0, is still understood.
   - Fewer than 4 bytes: DMUS_E_CANNOTREAD. A RIFF form of a kind it doesn't know: S_OK, empty, marked loaded.
   - A track header naming neither a chunk nor a list (also one too short to say): DMUS_E_INVALID_TRACK_HDR.
   - A track of a class that can't be made is left out, with DMUS_S_PARTIALLOAD (reDM kept an empty track and
-    answered S_OK). The melody formulation track, dmcompos's, is still kept empty: reDM has no player for it.
+    answered S_OK). One reDM has no player for but Windows can make (dmcompos's melody formulation track, an
+    application's own) is still kept, empty.
+  - A MIDI file sets only the length: the rest of the header stays what it was.
 - ParseDescriptor (773136a4): a dwSize of 0 is filled in and one too small is E_INVALIDARG with the flags left
   alone; data it doesn't know is E_FAIL with no flags.
 - The descriptor's category chunk is 'catg' (every class's descriptor read 'cat ', so none had a category).
@@ -1191,8 +1193,9 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
   track is asked at the music time of it (7731e283); a trigger's segment plays at a reference time; a parameter
   control curve's time is made music time for an object that wants that (7732214e). An application's PlayEx with
   `DMUS_TRACKF_CLOCK` on these tracks does the same (it stamped music time).
-- The segment state's GetParam asks a track playing in clock time in clock time (77315bc6), its next time made
-  ticks from the segment's start as dmime makes it.
+- The segment state's GetParam asks a track set to play in clock time in clock time (77315bc6: any with an
+  IDirectMusicTrack8, so the style, band and composer tracks too), its next time made ticks from the segment's
+  start as dmime makes it.
 - The time signature and marker tracks have no clock time (no IDirectMusicTrack8), as dmime's.
 - Track answers: AddNotificationType / RemoveNotificationType E_NOTIMPL from the tempo, sequence, sysex, wave,
   lyrics, segment trigger and parameter control tracks (77307918; S_FALSE before); GetParam with no pointer is
@@ -1203,12 +1206,14 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
   a PChannel asked about before. A segment trigger track doesn't start its segments again in a span played again
   after a flush (773102cc).
 - A segment's audiopath configuration ('DMAP' in its file) is loaded (77312b28; its failure is the Load's), handed
-  out by GetAudioPathConfig and kept by a clone; `DMUS_SEGF_USE_AUDIOPATH` plays such a segment on a path made
-  from it, active, which the state keeps (7730d66f; reDM ignored the flag), and a segment without one as if the
-  flag weren't there.
-- InitAudio's DMUS_AUDIOPARAMS (7730f26a, 7730f5f5): the features, voices, rate (held to 11025..96000 Hz) and
-  synth class taken, and with fInitNow what was used written back once it has worked, S_FALSE when something asked
-  for wasn't (reDM wrote back the rate and voices only, and always).
+  out by GetAudioPathConfig and kept by a clone (Compose's too, with the graph); `DMUS_SEGF_USE_AUDIOPATH` plays
+  such a segment on a path made from it, active, which the state keeps (7730d66f; reDM ignored the flag), and a
+  segment without one as if the flag weren't there; a path that can't be made fails the play with
+  DMUS_E_NO_AUDIOPATH.
+- InitAudio's DMUS_AUDIOPARAMS (7730f26a, 7730f5f5): the features (dwFlags, or all, unless the parameters give
+  them), voices, rate (held to 11025..96000 Hz) and synth class taken, and with fInitNow what was used written back
+  once it has worked, S_FALSE when something asked for wasn't (reDM wrote back the rate and voices only, and
+  always).
 - An application's DMUS_PMSGT_STOP for a segment or a state stops it (7730e8db); a message with the PChannel
   DMUS_PCHANNEL_KILL_ME is freed by SendPMsg (77304ee3: reDM looked at the type).
 - A flush keeps a segment's abort notifications (7730463b). A state stopped or replaced flushes its parameter

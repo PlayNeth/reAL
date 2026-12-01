@@ -184,7 +184,7 @@ static void seq_chase_send(dm_perf *pf, dm_segstate *ss, sstrack *e, seqstate *S
     if (mute_lookup(pf, ml, cv->pch, cv->start, off, S->groupbits, &map)) return;
     dm_pmsg *m = pm_alloc(pf, 0x58);
     if (!m) return;
-    if (pf->clk) { m->c_offset = cv->off; tstamp(pf, m, start, off, PF_MUSICTIME); }      /* (77319bc7) */
+    if (pf->clk) tstamp(pf, m, cv->off + start, off, PF_MUSICTIME);   /* (77319bbd: no offset, measure, beat or grid) */
     else {
         seq_tscache(ss, e, S, cv->start);
         seq_mbg(S, cv->start, &m->c_measure, &m->c_beat, &m->c_grid, &m->c_offset, cv->off);
@@ -1031,7 +1031,7 @@ static int segtrig_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start,
         S->gen = T->gen;
     }
     /* (773102cc: a span played again after a flush doesn't start its segments again) */
-    if (flags & TF_FLUSH) { for (; x && x->logical < end; x = x->next) {} S->cur = x; return x ? DM_OK : DMUS_S_END; }
+    if (flags & TF_FLUSH) { S->cur = x; return x ? DM_OK : DMUS_S_END; }     /* (the cursor where the seek left it) */
     for (; x; x = x->next) {
         if (x->logical < start) continue;
         if (end <= x->logical) break;
@@ -1276,6 +1276,9 @@ static int track_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start, m
  * items' times taken as milliseconds too, and stamp each message in reference time after the offset (tstamp).
  * -1: not a track that plays in clock time here (the time signature and marker tracks have no PlayEx; the band,
  * script and style tracks are other DLLs', not looked at). */
+/* whether dmime's class for the kind has an IDirectMusicTrack8 (the time signature and marker tracks don't): the
+ * segment state's GetParam asks such a track in clock time when it is set to play so (77315bc6) */
+static int track_has8(int kind) { return kind != TRK_TIMESIG && kind != TRK_MARKER && kind != TRK_OTHER; }
 static int track_clock_kind(int kind)
 {
     return kind == TRK_WAVE || kind == TRK_TEMPO || kind == TRK_SEQ || kind == TRK_SYSEX || kind == TRK_LYRICS ||
@@ -1284,13 +1287,16 @@ static int track_clock_kind(int kind)
 static int track_play_clock(dm_perf *pf, dm_segstate *ss, sstrack *e, rtime_t start, rtime_t end, rtime_t off, uint32_t flags)
 {
     if (e->t->kind == TRK_WAVE) return wt_play(pf, ss, e, start, end, off, flags | TF_CLOCK, 1);
+    const int oc = pf->clk;         /* (kept for a play inside it: an effect's AddEnvelope calling PlayEx) */
+    const rtime_t oo = pf->clkoff;
     pf->clk = 1; pf->clkoff = off;
     int r = track_play(pf, ss, e, (mtime_t)(start / 10000), (mtime_t)(end / 10000), (mtime_t)(off / 10000), flags & ~(uint32_t)TF_CLOCK);
-    pf->clk = 0;
+    pf->clk = oc; pf->clkoff = oo;
     return r;
 }
 
 int dm_track_clock_kind(int kind) { return track_clock_kind(kind); }
+int dm_track_has8(int kind) { return track_has8(kind); }
 
 /* ------------------------------------------------------------------ a track played by the application itself
  * (IDirectMusicTrack::InitPlay / Play / PlayEx / EndPlay on a state of its choosing): the track's state as a segment
@@ -1335,14 +1341,17 @@ int dm_track_direct_play(dm_perf *pf, dm_segstate *ss, void *d, dm_track *t, int
     sstrack *e = d ? d : &tmp;
     if (d && !e->pf) return DM_OK;      /* (ended: its performance closed down) */
     dm_segstate *was = pf->ssplaying;
+    const int inplay = pf->inplay, apprand = pf->apprand, clk = pf->clk;   /* (kept for a play it is inside) */
     pf->ssplaying = ss;
     pf->inplay = 1;
     pf->apprand = 1;
+    pf->clk = 0;
     int r;
     if (clock && track_clock_kind(e->t->kind)) r = track_play_clock(pf, ss, e, start, end, off, flags);
     else r = track_play(pf, ss, e, (mtime_t)start, (mtime_t)end, (mtime_t)off, flags);
-    pf->inplay = 0;
-    pf->apprand = 0;
+    pf->inplay = inplay;
+    pf->apprand = apprand;
+    pf->clk = clk;
     pf->ssplaying = was;
     if (!was) script_drain(pf);
     return r;

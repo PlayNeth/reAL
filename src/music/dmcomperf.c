@@ -453,6 +453,7 @@ static HRESULT pm_from_com(rm_perf *p, const DMUS_PMSG *m, dm_pmsg *e)
     e->rt = m->rtTime; e->mt = m->mtTime; e->flags = m->dwFlags; e->pch = m->dwPChannel; e->vpch = m->dwVirtualTrackID;
     e->type = m->dwType; e->voice = m->dwVoiceID; e->group = m->dwGroupID;
     e->tool = !m->pTool ? 0 : m->pTool == &p->IDirectMusicTool_iface ? 1 : 2;
+    e->stopseg = e->stopss = NULL;
     if (m->dwType == DMUS_PMSGT_STOP && m->punkUser) {     /* (7730e8f7: what it stops) */
         rm_segment *g = unsafe_segment(m->punkUser);
         rm_state *s = g ? NULL : unsafe_state(m->punkUser);

@@ -163,6 +163,7 @@ int dm_track_isparam(const dm_track *t, int prm);
  * kind without a state) */
 void *dm_track_direct_init(dm_perf *pf, dm_segstate *ss, dm_track *t, uint32_t segflags, uint32_t id, int *hr);
 int dm_track_clock_kind(int kind);       /* whether a track of the kind has a clock-time mode (DMUS_TRACKF_CLOCK) */
+int dm_track_has8(int kind);             /* whether the kind's class has IDirectMusicTrack8 */
 int dm_track_direct_play(dm_perf *pf, dm_segstate *ss, void *d, dm_track *t, int64_t start, int64_t end, int64_t off,
                          uint32_t flags, int clock);
 /* EndPlay: on the performance InitPlay was given (the state is ended already if that one closed down) */

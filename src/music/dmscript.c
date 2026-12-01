@@ -1732,7 +1732,7 @@ static HRESULT WINAPI stp_load(IPersistStream *i, IStream *s)
     if (!a) return E_OUTOFMEMORY;
     ULONG got = 0;
     if (FAILED(hr = IStream_Read(s, a, n, &got))) { free(a); return hr; }
-    a[n] = 0;
+    a[got < n ? got : n] = 0;
     /* (0040ed1f: the ANSI text as wide characters, up to its first NUL) */
     const int wn = MultiByteToWideChar(CP_ACP, 0, a, -1, NULL, 0);
     WCHAR *w = wn > 0 ? malloc((size_t)wn * sizeof(WCHAR)) : NULL;

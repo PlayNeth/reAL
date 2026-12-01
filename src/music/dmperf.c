@@ -628,14 +628,15 @@ static int ss_getparam(dm_segstate *ss, int prm, uint32_t group, uint32_t index,
         sstrack *e = &ss->tr[i];
         if (!(e->group & group) || !(e->cfg & 8) || !track_supports(e->t, prm)) continue;
         if (index) { index--; continue; }
-        if ((e->cfg & 0x40) && ss->perf && dm_track_clock_kind(e->t->kind)) {
+        if ((e->cfg & 0x40) && ss->perf && dm_track_has8(e->t->kind)) {
             /* 77315bc6: a track playing in clock time is asked in it (GetParamEx with the clock flag: its GetParam
              * on milliseconds after the state's clock-time offset, the next as ms * 10000 in dmime's 32-bit multiply);
              * the next comes back as ticks from the segment's start, as dmime makes it */
             dm_perf *pf = ss->perf;
             const rtime_t rt = M2R(pf, ss->mtoffset + mt) - ss->rtoffset;
             mtime_t n = 0;
-            hr = track_getparam_ex(e->t, e->state, prm, e->t->kind == TRK_WAVE ? 0 : (mtime_t)(int32_t)(rt / 10000), &n, data);
+            if (e->t->kind == TRK_SEQ || e->t->kind == TRK_SYSEX) hr = DM_E_NOTIMPL;   /* (773198a3) */
+            else hr = track_getparam_ex(e->t, e->state, prm, e->t->kind == TRK_WAVE ? 0 : (mtime_t)(int32_t)(rt / 10000), &n, data);
             const rtime_t rn = e->t->kind == TRK_WAVE ? 0 : (int64_t)(int32_t)((uint32_t)n * 10000u);
             if (next) *next = rn ? R2M(pf, rn + ss->rtoffset) - ss->mtoffset : 0;
         } else hr = track_getparam_ex(e->t, e->state, prm, mt, next, data);
