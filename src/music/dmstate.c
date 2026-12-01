@@ -168,6 +168,24 @@ static dm_segstate *ss_create(dm_perf *pf, dm_segment *seg, uint32_t flags, dm_a
     ss->loopstart = seg->loopstart; ss->loopend = seg->loopend; ss->repeats = seg->repeats; ss->length = seg->length;
     ss->startpoint = seg->playstart; ss->rtlength = seg->rtlength; ss->rtloopstart = seg->rtloopstart;
     ss->rtloopend = seg->rtloopend; ss->segflags = seg->ioflags;
+    if (ss->segflags & 2) {     /* 77315437: a segment in clock time (DMUS_SEGIOF_CLOCKTIME): its loop is checked in it */
+        ss->rtstartpoint = seg->rtplaystart;
+        ss->startpoint = 0;
+        if (ss->repeats) {
+            if (!ss->rtloopend) ss->rtloopend = ss->rtlength;
+            if (ss->rtlength < ss->rtloopend) ss->rtlength = ss->rtloopend;
+            if (ss->rtloopstart < ss->rtloopend) {
+                const int64_t max = (0x03ffffffffffffffll - ss->rtlength) / (ss->rtloopend - ss->rtloopstart);
+                if (max < 0 || (max <= 0xffffffffll && (uint32_t)max < ss->repeats)) ss->repeats = (uint32_t)max;
+            } else ss->repeats = 0;
+            if (ss->rtloopend <= ss->rtstartpoint) { ss->rtloopstart = ss->rtloopend = 0; ss->repeats = 0; }
+            /* (a loop of a few 100 ns, repeated: the transport goes round once for every pass, each with its
+             * waves started again and a notification, millions a second.  Shorter than 1 ms it is not repeated) */
+            else if ((pf->fixes & DM_FIX_GUARDS) && ss->rtloopend - ss->rtloopstart < 10000) {
+                ss->rtloopstart = ss->rtloopend = 0; ss->repeats = 0;
+            }
+        }
+    }
     if (!(ss->segflags & 2) && ss->repeats) {
         if (ss->loopend == 0) ss->loopend = ss->length;
         if (ss->loopstart < ss->loopend) {
@@ -230,10 +248,104 @@ static int primary_start_after(dm_perf *pf, mtime_t pos, mtime_t *t)
     return 1;
 }
 
+/* 773164ce: play one piece of len (100 ns units) of a segment whose loop and length are in clock time
+ * (DMUS_SEGIOF_CLOCKTIME): the state's position, loop (rtloopstart to rtloopend) and length (rtlength) are all kept
+ * in clock time, and only tracks set to play in it (DMUS_TRACKCONFIG_PLAY_CLOCKTIME) play.  Of those reDM plays wave
+ * tracks; dmime calls any track's PlayEx. */
+static int ss_play_clock(dm_perf *pf, dm_segstate *ss, rtime_t len)
+{
+    if (len <= 0) return DM_E_INVALIDARG;
+    if (ss->inplay) return DM_OK;
+    ss->inplay = 1;
+    pf->ssplaying = ss;
+    int hr = DMUS_S_END;
+    rtime_t n = len;
+    mtime_t mtn;
+    if (ss->trackflags & TF_START) {
+        ss_notify(pf, ss, NOTIF_SEGSTART, ss->mtoffset);
+        const rtime_t at = M2R(pf, ss->mtoffset);
+        ss->rtend = (ss->rtloopend - ss->rtloopstart) * (rtime_t)ss->repeats + ss->rtlength + at - ss->rtstartpoint;
+        ss->rtoffset = at - ss->rtstartpoint;
+        ss->startpoint = ss->mtoffset;
+        ss->mtoffset = R2M(pf, ss->rtoffset);
+        ss->startpoint -= ss->mtoffset;
+        ss->segpos = ss->startpoint;
+        ss->rtsegpos = ss->rtlast - ss->rtoffset;
+    }
+    ss->mtend = R2M(pf, ss->rtend);
+    {
+        const rtime_t left = (ss->repeatsleft ? ss->rtloopend : ss->rtlength) - ss->rtsegpos;
+        if (left < n) n = left;
+    }
+    if (n <= 0) goto end;
+    mtn = R2M(pf, ss->rtlast + n) - ss->mtlast;
+    if (ss->ntr == 0) goto end;
+    for (;;) {
+        if (n != 0)
+            for (int i = 0; i < ss->ntr; i++) {
+                sstrack *e = &ss->tr[i];
+                pf->inplay = 1;
+                uint32_t cfg = e->cfg;
+                if (cfg & 0x30) {
+                    uint32_t f = 0;
+                    if (!(cfg & 0x20)) f |= TF_NOTIFY_OFF;
+                    if (!(cfg & 0x10)) f |= TF_PLAY_OFF;
+                    if (((ss->trackflags & TF_START) && (cfg & 0x80)) || ((ss->trackflags & TF_LOOP) && (cfg & 0x100))) f |= 0x200;
+                    if (e->rtbits & 4) { f |= TF_START; e->rtbits &= ~4u; }
+                    pf->cfgplaying = cfg;
+                    if ((cfg & 0x40) && e->t->kind == TRK_WAVE &&
+                        wt_play(pf, ss, e, ss->rtsegpos, ss->rtsegpos + n, ss->rtoffset, ss->trackflags | f | TF_CLOCK, 1) != 0)
+                        e->notok = 1;
+                }
+                pf->inplay = 0;
+            }
+        ss->trackflags = 0;
+        ss->mtlast += mtn; ss->rtlast += n;
+        ss->segpos += mtn; ss->rtsegpos += n;
+        hr = DM_OK;
+        if (ss->rtsegpos < ss->rtloopend) goto out;
+        if (ss->repeatsleft == 0) {
+            if (ss->rtsegpos != ss->rtlength) goto out;
+            hr = DMUS_S_END;
+            goto end;
+        }
+        /* repeat */
+        ss->repeatsleft--;
+        ss->trackflags = TF_SEEK | TF_LOOP;
+        for (int i = 0; i < ss->ntr; i++) ss->tr[i].notok = 0;
+        ss->rtsegpos = ss->rtloopstart;
+        ss->rtoffset += ss->rtloopend - ss->rtloopstart;
+        int more = 0;
+        if (n < len) {
+            len -= n;
+            n = len;
+            const rtime_t left = ss->repeatsleft ? ss->rtloopend - ss->rtsegpos : ss->rtend - ss->rtsegpos - ss->rtoffset;
+            if (left < n) n = left;
+            more = 1;
+        }
+        ss_notify(pf, ss, NOTIF_SEGLOOP, R2M(pf, ss->rtsegpos + ss->rtoffset));
+        mtn = R2M(pf, ss->rtlast + n) - ss->mtlast;
+        if (!more) goto out;
+    }
+end:
+    {   /* SEGEND at the end, SEGALMOSTEND now (GetTime) */
+        mtime_t now;
+        ss_notify(pf, ss, NOTIF_SEGEND, R2M(pf, ss->rtoffset + ss->rtsegpos));
+        dm_perf_get_time(pf, NULL, &now);
+        ss_notify(pf, ss, NOTIF_SEGALMOSTEND, now);
+    }
+out:
+    ss->trackflags &= ~TF_DIRTY;
+    pf->cfgplaying = 0; pf->ssplaying = NULL;
+    ss->inplay = 0;
+    return hr;
+}
+
 /* 77316a21: play one piece of len ticks through all tracks */
 static int ss_play(dm_perf *pf, dm_segstate *ss, mtime_t len)
 {
     if (len < 1) return DM_E_INVALIDARG;
+    if (ss->segflags & 2) return ss_play_clock(pf, ss, M2R(pf, ss->mtlast + len) - ss->rtlast);     /* (77316a4d) */
     if (ss->inplay) return DM_OK;
     ss->inplay = 1;
     pf->ssplaying = ss;

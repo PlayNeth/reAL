@@ -1199,6 +1199,19 @@ Smaller items still open: none.
     wave track is played in clock time, so without it the second pass was past the wave's end. `tests/waveloop.c`
     plays a 0.5 s wave with 0, 2 and endless repeats, and 3 with `SetLoopPoints`, and prints the segment's
     notifications: the same as Microsoft's (`comcmp.sh`), with the fixes and without.
+  - A segment in clock time (`DMUS_SEGIOF_CLOCKTIME` in its header: its length, loop and start are 100 ns times, as
+    DirectMusic Producer saves a wave segment set to clock time) with repeats ended as it started, until 2.2.0.
+    dmime plays such a state with a transport of its own (773164ce, from 77316a4d), which keeps the position, the
+    loop (`rtloopstart` to `rtloopend`) and the length in clock time, and checks the loop in clock time when the
+    state is made (77315437, with repeats: no loop end means the length, a loop past the length lengthens it, the
+    repeats are limited, and a start at or past the loop's end has no loop). Both are ported (`ss_play_clock`,
+    `ss_create`). With the fixes a loop shorter than 1 ms isn't repeated: the transport goes round once for every
+    pass, so a file with a loop of 100 ns would keep it busy for good (dmime's too).
+    `tests/waveloop.c clock` writes such a segment with a wave track and compares its notifications with
+    Microsoft's: no repeats, 2, 2 with a loop from 100 to 300 ms (loops at 300 and 500 ms, the end at 900) and an
+    endless loop all match, and the wave sounds through each pass as with Microsoft's. Not ported: tracks other
+    than wave tracks set to play in clock time (dmime calls any track's PlayEx and GetParamEx with clock times;
+    reDM's other tracks have no clock-time mode, so in such a segment they don't play).
   - With the fixes on, every segment of the test set plays the same as under 1.6.1 (321 runs compared).
   Build it with `-fsanitize=address` to check the reload path.
 - `tools/dmgt` drives Microsoft's dmime/dmsynth offline and logs what reaches the port.
