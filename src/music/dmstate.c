@@ -150,6 +150,39 @@ dm_segstate *dm_perf_get_segstate(dm_perf *pf, mtime_t t)
 }
 
 
+/* 77312e8c: a clock time from the segment's start as ticks, by the segment's own tempo track (120 without one).
+ * (As dmime: each stretch between tempo changes is taken at the tempo before it, the first at 120.) */
+static mtime_t seg_r2m(dm_perf *pf, dm_segment *seg, rtime_t rt)
+{
+    privtempo rec = { 120.0, 0, 0, 0 };
+    double tempo = 120.0;
+    mtime_t mt = 0, next = 0;
+    rtime_t done = 0;
+    while (seg_getparam(seg, PRM_PRIVTEMPO, 0xffffffff, 0, mt, &next, &rec) == DM_OK) {
+        const rtime_t to = ftol(FDIV(pf, ((int64_t)next * 600000000 + 384) / 768, tempo)) + done;    /* 77312d4c */
+        tempo = rec.tempo;
+        if (rec.last || to >= rt) break;
+        done = to; mt += next;
+    }
+    return (mtime_t)((ftol(FMUL(pf, (rt - done) * 768, tempo)) + 300000000) / 600000000) + mt;       /* 77312d95 */
+}
+
+/* 77312ddc: the other way, ticks from the segment's start as a clock time (each stretch at its own tempo) */
+static rtime_t seg_m2r(dm_perf *pf, dm_segment *seg, mtime_t mt)
+{
+    privtempo rec = { 120.0, 0, 0, 0 };
+    double tempo = 120.0;
+    mtime_t pos = 0, next = 0;
+    rtime_t done = 0;
+    while (seg_getparam(seg, PRM_PRIVTEMPO, 0xffffffff, 0, pos, &next, &rec) == DM_OK) {
+        tempo = rec.tempo;
+        if (rec.last || pos + next >= mt) break;
+        done += ftol(FDIV(pf, ((int64_t)next * 600000000 + 384) / 768, tempo));
+        pos += next;
+    }
+    return ftol(FDIV(pf, ((int64_t)(mt - pos) * 600000000 + 384) / 768, tempo)) + done;
+}
+
 /* 77311cea + 77315351 */
 static dm_segstate *ss_create(dm_perf *pf, dm_segment *seg, uint32_t flags, dm_audiopath *ap)
 {
@@ -167,9 +200,14 @@ static dm_segstate *ss_create(dm_perf *pf, dm_segment *seg, uint32_t flags, dm_a
     }
     ss->loopstart = seg->loopstart; ss->loopend = seg->loopend; ss->repeats = seg->repeats; ss->length = seg->length;
     ss->startpoint = seg->playstart; ss->rtlength = seg->rtlength; ss->rtloopstart = seg->rtloopstart;
-    ss->rtloopend = seg->rtloopend; ss->segflags = seg->ioflags;
+    ss->rtloopend = seg->rtloopend; ss->segflags = seg->ioflags; ss->rtstartpoint = seg->rtplaystart;
+    /* 773153e0: a segment with a length in clock time (a WAV's, or a file's whose header has one) has its length,
+     * start and loop from its clock-time ones, whatever SetLength, SetStartPoint and SetLoopPoints set */
+    if (ss->rtlength) {
+        ss->length = seg_r2m(pf, seg, ss->rtlength); ss->startpoint = seg_r2m(pf, seg, ss->rtstartpoint);
+        ss->loopstart = seg_r2m(pf, seg, ss->rtloopstart); ss->loopend = seg_r2m(pf, seg, ss->rtloopend);
+    }
     if (ss->segflags & 2) {     /* 77315437: a segment in clock time (DMUS_SEGIOF_CLOCKTIME): its loop is checked in it */
-        ss->rtstartpoint = seg->rtplaystart;
         ss->startpoint = 0;
         if (ss->repeats) {
             if (!ss->rtloopend) ss->rtloopend = ss->rtlength;
@@ -186,6 +224,7 @@ static dm_segstate *ss_create(dm_perf *pf, dm_segment *seg, uint32_t flags, dm_a
             }
         }
     }
+    if (!(ss->segflags & 2)) ss->rtstartpoint = seg_m2r(pf, seg, ss->startpoint);      /* 77315521 */
     if (!(ss->segflags & 2) && ss->repeats) {
         if (ss->loopend == 0) ss->loopend = ss->length;
         if (ss->loopstart < ss->loopend) {
@@ -196,8 +235,7 @@ static dm_segstate *ss_create(dm_perf *pf, dm_segment *seg, uint32_t flags, dm_a
         /* (a loop of a tick or a few, repeated: every pass starts its notes, bands and chords again, a thousand
          * times a second, and each chord goes through every note still sounding.  Three seconds of such a file took
          * 21 s to play.  Shorter than a 128th note (24 ticks) it is not repeated.  A segment with a length in
-         * clock time (a wave's) is left alone: its length in ticks comes later, and a short sound looped is a
-         * thing games do) */
+         * clock time (a wave's) is left alone: a short sound looped is a thing games do) */
         else if ((pf->fixes & DM_FIX_GUARDS) && !ss->rtlength && ss->loopend - ss->loopstart < 24) {
             ss->loopstart = ss->loopend = 0; ss->repeats = 0;
         }
@@ -216,9 +254,23 @@ static dm_segstate *ss_create(dm_perf *pf, dm_segment *seg, uint32_t flags, dm_a
     return ss;
 }
 
-/* 773155db: the end time (with the full repeat count) */
+/* 773155db: the end time (with the full repeat count).  A length in clock time is made ticks at the state's start
+ * first, by the performance's tempo */
 static mtime_t ss_end(dm_segstate *ss, mtime_t start)
 {
+    if (ss->rtlength && ss->perf) {
+        const mtime_t old = ss->length;
+        ss->mtend = R2M(ss->perf, ss->rtlength - ss->rtstartpoint + M2R(ss->perf, ss->mtstart));
+        ss->length = ss->mtend - ss->mtstart + ss->startpoint;
+        if (ss->loopend >= old) ss->loopend = ss->length;
+        if (ss->loopend > ss->length) {
+            ss->loopend = ss->length;
+            if (ss->startpoint >= ss->length) ss->loopstart = ss->loopend = ss->repeatsleft = ss->repeats = 0;
+        }
+        /* (as in ss_play: a slower tempo can bring the end to the loop's start or below it) */
+        if ((ss->perf->fixes & DM_FIX_GUARDS) && (ss->repeats || ss->repeatsleft) && ss->loopend <= ss->loopstart)
+            ss->loopstart = ss->loopend = ss->repeatsleft = ss->repeats = 0;
+    }
     uint32_t u = (uint32_t)((ss->loopend - ss->loopstart) * ss->repeats + ss->length);
     int64_t r = (int64_t)u - ss->startpoint + start;
     return r > 0x7fffffff ? 0x7fffffff : (mtime_t)r;
@@ -370,11 +422,11 @@ static int ss_play(dm_perf *pf, dm_segstate *ss, mtime_t len)
         if (ss->length < ss->loopend) {
             ss->loopend = ss->length;
             if (ss->loopend <= ss->startpoint) ss->loopstart = ss->loopend = ss->repeatsleft = ss->repeats = 0;
-            /* (a slower tempo can bring the end below the loop's start: the repeats would play backwards spans and
-             * the transport go round for ever) */
-            else if ((pf->fixes & DM_FIX_GUARDS) && ss->loopend <= ss->loopstart)
-                ss->loopstart = ss->loopend = ss->repeatsleft = ss->repeats = 0;
         }
+        /* (a slower tempo can bring the end to the loop's start or below it: the repeats would play backwards spans
+         * and the transport go round for ever) */
+        if ((pf->fixes & DM_FIX_GUARDS) && (ss->repeats || ss->repeatsleft) && ss->loopend <= ss->loopstart)
+            ss->loopstart = ss->loopend = ss->repeatsleft = ss->repeats = 0;
         reflen = 1;
     }
 #define LIMIT() (ss->repeatsleft ? ss->loopend : (reflen ? ss->mtend - ss->mtoffset : ss->length))
@@ -581,8 +633,8 @@ static void ss_advance(dm_perf *pf, int k, dm_segstate *ss)
             }
             for (int j = 4; j <= 5; j++)
                 for (dm_segstate *s = pf->lists[j]; s; s = s->lnext) if (s->started && s != ss) s->trackflags |= 0x80000000u;
-        }
-    } else ss->rtlast = M2R(pf, ss->mtlast);
+        } else ss->rtlast = M2R(pf, ss->mtlast);        /* (7730c8e4: only while it waits for its start) */
+    }
     if (ss->started) {
         mtime_t span = (ss->mtstop != 0 && ss->mtstop < pf->target) ? ss->mtstop - ss->mtlast : pf->target - ss->mtlast;
         while (hr == DM_OK && span > 0 && list_find(pf, ss) == k) {

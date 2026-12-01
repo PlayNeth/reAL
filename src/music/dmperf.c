@@ -2415,4 +2415,8 @@ void dm_perf_debug_tmap(dm_perf *pf)
 }
 
 dm_segstate *dm_perf_primary_at(dm_perf *pf, mtime_t t) { return primary_at(pf, t); }
-mtime_t dm_segstate_end(dm_segstate *ss) { return ss_end(ss, ss->mtstart); }
+mtime_t dm_segstate_end(dm_segstate *ss)
+{
+    if (ss->perf) ss->perf->xprec = ss->perf->appxprec;     /* (an application's call: its tempo arithmetic) */
+    return ss_end(ss, ss->mtstart);
+}

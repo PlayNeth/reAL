@@ -1212,6 +1212,19 @@ Smaller items still open: none.
     endless loop all match, and the wave sounds through each pass as with Microsoft's. Not ported: tracks other
     than wave tracks set to play in clock time (dmime calls any track's PlayEx and GetParamEx with clock times;
     reDM's other tracks have no clock-time mode, so in such a segment they don't play).
+  - A segment with a length in clock time (a WAV loaded as a segment, or a file whose header has one) played by its `SetLength`, `SetStartPoint` and `SetLoopPoints`, until 2.2.0. dmime makes such a state's length,
+    start and loop from the segment's clock-time ones when the state is made (773153e0, through 77312e8c: by the
+    segment's own tempo track, 120 without one), so what those three set doesn't count: a WAV given a length of 768
+    ticks and a loop from 192 to 384 loops whole on Microsoft's (loops at 500 and 1000 ms, the end at 1500, where
+    reDM had 300, 400 and 800), and one given a start point half way in starts at its beginning. Ported
+    (`seg_r2m`, `ss_create`), with the state's start point in clock time made from its ticks again (77315521,
+    through 77312ddc: `seg_m2r`), and the start of 773155db (`ss_end`: the length in ticks by the performance's tempo
+    at the state's start, before the end time is worked out; with the fixes a loop whose end that brings to its
+    start or below isn't repeated, as in `ss_play`). `tests/waveloop.c 2 part`, `0 start` and `2 start`
+    match Microsoft's, with the fixes and without.
+  - The transport took a playing state's clock time again from its ticks on every pass (7730c8e4 does that only
+    for a state still waiting for its start). Nothing for a state in music time; one in clock time keeps its
+    position in 100 ns, and lost up to half a tick of it at every loop.
   - With the fixes on, every segment of the test set plays the same as under 1.6.1 (321 runs compared).
   Build it with `-fsanitize=address` to check the reload path.
 - `tools/dmgt` drives Microsoft's dmime/dmsynth offline and logs what reaches the port.

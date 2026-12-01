@@ -1,6 +1,6 @@
-/* waveloop <repeats|inf> [loop] | clock [<repeats|inf> [start end]]: a 0.5 s WAV loaded as a segment and played with
- * repeats, as a game loops its music (7 Wonders of the Ancient World): the segment's notifications say when each
- * pass starts and when it ends.
+/* waveloop <repeats|inf> [loop|part|start] | clock [<repeats|inf> [start end]]: a 0.5 s WAV loaded as a segment and
+ * played with repeats, as a game loops its music (7 Wonders of the Ancient World): the segment's notifications say
+ * when each pass starts and when it ends.
  * With clock, the same wave in a segment file whose length and loop are in clock time (DMUS_SEGIOF_CLOCKTIME).
  * Compared with Microsoft's by comcmp.sh. */
 #define COBJMACROS
@@ -29,6 +29,7 @@ static void ck_close(FILE *f, long at)
 static void write_clock_segment(unsigned repeats, int loop0, int loop1)
 {
     FILE *f = fopen("wl.sgt", "wb");
+    if (!f) { printf("wl.sgt can't be written\n"); exit(1); }
     long riff = ck_open(f, "RIFF", "DMSG");
     { long c = ck_open(f, "segh", NULL);
       unsigned h[6] = { repeats, 1, 0, 0, 0, 0 }, fl[2] = { 3, 0 };
@@ -101,7 +102,14 @@ int main(int argc, char **argv)
         hr = IDirectMusicSegment8_SetRepeats(seg, want);
         printf("SetRepeats(%lx) %08lx\n", want, hr);
     }
-    if (argc > 2) { hr = IDirectMusicSegment8_SetLoopPoints(seg, 0, len); printf("SetLoopPoints(0, len) %08lx\n", hr); }
+    /* loop: the whole length as the loop.  part and start: a length of 768 ticks (the wave's 0.5 s at 120), with
+     * its second quarter as the loop, or a start point half way in.  (dmime makes a state's length, start and loop
+     * from the segment's clock-time ones when it has a clock-time length, as a WAV's has: these two show what is
+     * left of the ones set here) */
+    if (argc > 2 && !strcmp(argv[2], "loop")) { hr = IDirectMusicSegment8_SetLoopPoints(seg, 0, len); printf("SetLoopPoints(0, len) %08lx\n", hr); }
+    if (argc > 2 && (!strcmp(argv[2], "part") || !strcmp(argv[2], "start"))) { hr = IDirectMusicSegment8_SetLength(seg, 768); printf("SetLength(768) %08lx\n", hr); }
+    if (argc > 2 && !strcmp(argv[2], "part")) { hr = IDirectMusicSegment8_SetLoopPoints(seg, 192, 384); printf("SetLoopPoints(192, 384) %08lx\n", hr); }
+    if (argc > 2 && !strcmp(argv[2], "start")) { hr = IDirectMusicSegment8_SetStartPoint(seg, 384); printf("SetStartPoint(384) %08lx\n", hr); }
     IDirectMusicSegment8_GetLength(seg, &len); IDirectMusicSegment8_GetLoopPoints(seg, &ls, &le); IDirectMusicSegment8_GetRepeats(seg, &rep);
     printf("now: length %ld loop %ld..%ld repeats %lx\n", (long)len, (long)ls, (long)le, rep);
     IDirectMusicAudioPath *path = NULL;
