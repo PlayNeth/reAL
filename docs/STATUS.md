@@ -1159,6 +1159,26 @@ its name before 2.0, is still understood.
 - Not ported: 'AASE' sections and 'LPTs' templates (Interactive Music Architecture files), which dmime hands to
   converter objects of its own.
 
+**DirectMusic: playing and stopping against dmime, 2.2.0's audit** (`tests/playtest.c`, each mode through
+`tests/comcmp.sh`: before, past, reps, queue, stopdef, pathstop and pathfrom all as Microsoft's)
+- A primary segment queued (`DMUS_SEGF_QUEUE`) when the one before is all prepared but not yet over starts where
+  that one ends (7730cabe: with no primary playing, the last one finished counts). reDM started it at once, over
+  the old one's tail: a game queuing its next piece on the "almost end" notification had the two overlap.
+- Stop and StopEx with `DMUS_SEGF_DEFAULT` stop at the segment's default resolution, or the state's segment's
+  (7730e143); reDM stopped at once. dmscript's Stop asks for that by default.
+- StopEx on an audiopath stops the states on it that can be stopped and answers E_INVALIDARG when there was none
+  (77304bfb); PlaySegmentEx with an audiopath as pFrom stops them too (it had no effect).
+- The segment state's GetRepeats is the state's own count (773159da: the segment's when it was made, limited so
+  the end stays in range), not what the segment has now.
+- An automatic transition is composed from where the segment before is at that time, start point and loops
+  counted (7730d842: the state's offset, not its start time).
+- A start time in the past is DMUS_E_TIME_PAST (7730d35b; reDM answered 0x88781212), an audiopath that isn't
+  active DMUS_E_AUDIOPATH_INACTIVE (7730d8b8; DMUS_E_NOT_INIT).
+- Before Init: what needs the clock answers DMUS_E_NO_MASTER_CLOCK (GetTime, GetLatencyTime, GetQueueTime, the two
+  conversions, PlaySegment(Ex), Invalidate, IsPlaying before it looks at its pointers), Stop S_OK;
+  SetNotificationHandle, AddNotificationType and RemoveNotificationType work and are kept for Init (77305bf6,
+  7730a5d3). reDM answered DMUS_E_NOT_INIT to all and lost the handle.
+
 ## Remaining, in the agreed order
 
 1. ~~Surround / CMSS~~: speakers beyond stereo, CMSS-3D on quad/5.1/7.1, stereo speakers and headphones.

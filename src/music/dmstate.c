@@ -120,6 +120,8 @@ dm_segment *dm_segstate_segment(dm_segstate *ss) { return ss->seg; }
 
 int dm_segstate_start_time(dm_segstate *ss, mtime_t *mt) { *mt = ss->mtstart; return DM_OK; }
 mtime_t dm_segstate_seek(dm_segstate *ss) { return ss->segpos; }           /* GetSeek 77315f67 (+0x6c) */
+uint32_t dm_segstate_repeats(dm_segstate *ss) { return ss->repeats; }       /* GetRepeats 773159da (+0x44) */
+mtime_t dm_segstate_offset(dm_segstate *ss) { return ss->mtoffset; }        /* (+0x60) */
 mtime_t dm_segstate_start_point(dm_segstate *ss) { return ss->startpoint; }   /* GetStartPoint 77315e8c (+0x70) */
 
 /* 773156d6: perf time t in the state's own time, unrolling loops; nonzero when outside the segment */
@@ -782,8 +784,10 @@ static void start_primary(dm_perf *pf, dm_segstate *ss)
     ss->trackflags |= TF_DIRTY;
     if (ss->flags & SEGF_QUEUE) {
         mtime_t qend = 0;
+        /* (7730cabe: the last primary playing, or with none the last one that has finished and isn't retired yet:
+         * a segment queued once the one before is all prepared starts where that one ended) */
         dm_segstate *cur = list_last(pf, 3);
-        if (!cur) { dm_segstate *d = list_last(pf, 6); if (d) qend = d->mtlast; }
+        if (!cur) { if ((cur = list_last(pf, 6))) qend = cur->mtlast; }
         else qend = ss_end(cur, cur->mtstart);
         ss->flags &= ~SEGF_QUEUE;
         if (!cur) {
@@ -895,11 +899,11 @@ static int perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start
     if (flags & SEGF_CONTROL) flags |= SEGF_SECONDARY;
     if (start != 0 && !(flags & SEGF_ALIGN)) {
         rtime_t lat = dm_perf_latency_time(pf);
-        if (!(flags & SEGF_REFTIME)) { if ((mtime_t)start < R2M(pf, lat - 1000000)) return (int32_t)0x88781212; }
-        else if (start < lat - 1000000) return (int32_t)0x88781212;
+        if (!(flags & SEGF_REFTIME)) { if ((mtime_t)start < R2M(pf, lat - 1000000)) return (int32_t)0x88781165; }       /* 7730d35b: */
+        else if (start < lat - 1000000) return (int32_t)0x88781165;                    /* DMUS_E_TIME_PAST */
     }
     if (!ap) ap = pf->defpath;
-    if (ap && !ap->active) return DMUS_E_NOT_INIT;
+    if (ap && !ap->active) return (int32_t)0x88781229;      /* 7730d8b8: DMUS_E_AUDIOPATH_INACTIVE */
     dm_segstate *ss = ss_create(pf, seg, flags, ap);
     if (!ss) return DM_E_OUTOFMEMORY;
     ss->i64start = start; ss->flags = flags;
@@ -986,17 +990,22 @@ static void stop_state(dm_perf *pf, dm_segstate *ss, mtime_t mt, int flush)
 
 /* Stop 7730e080 (StopEx 77304b26 calls it with the segment or the state): seg and/or ss, mt 0 = as soon as possible */
 /* (7730d925: the state PlaySegmentEx just made can't be stopped while its pFrom is, which may be its own segment) */
-int dm_perf_stop_but(dm_perf *pf, dm_segment *seg, dm_segstate *ss, mtime_t mt, uint32_t flags, dm_segstate *keep)
+int dm_perf_stop_but(dm_perf *pf, dm_segment *seg, dm_segstate *ss, dm_audiopath *ap, mtime_t mt, uint32_t flags,
+                     dm_segstate *keep)
 {
     const int was = keep->canstop;
     keep->canstop = 0;
-    int hr = dm_perf_stop(pf, seg, ss, mt, flags);
+    int hr = ap ? dm_perf_stop_audiopath(pf, ap, mt, flags) : dm_perf_stop(pf, seg, ss, mt, flags);
     keep->canstop = was;
     return hr;
 }
 int dm_perf_stop(dm_perf *pf, dm_segment *seg, dm_segstate *ss, mtime_t mt, uint32_t flags)
 {
     pf->xprec = pf->appxprec;
+    if (flags & SEGF_DEFAULT) {     /* 7730e143: the segment's default resolution, or the state's segment's */
+        const dm_segment *of = seg ? seg : ss ? ss->seg : NULL;
+        flags = (flags | (of ? of->resolution : 0)) & ~(uint32_t)SEGF_DEFAULT;
+    }
     mtime_t q = R2M(pf, dm_perf_queue_time(pf));
     mtime_t t = resolve_mt(pf, mt < q ? q : mt, flags);
     if (pf->prepared < t) {
@@ -1145,15 +1154,17 @@ void dm_perf_invalidate(dm_perf *pf, mtime_t mt, uint32_t flags)
     invalidate(pf, mt, flags);
 }
 
-/* StopEx with an audiopath: every state playing on it */
+/* StopEx with an audiopath (77304bfb): every state on it that can be stopped, in all the lists; E_INVALIDARG when
+ * there was none */
 int dm_perf_stop_audiopath(dm_perf *pf, dm_audiopath *ap, mtime_t mt, uint32_t flags)
 {
+    int hr = (int32_t)0x80070057;
     /* collected first (stopping one changes the lists); every one of them, not the first 256 */
     dm_segstate *stack[256], **v = stack;
     int n = 0, cap = 256;
     for (int k = 0; k < 9; k++)
         for (dm_segstate *s = pf->lists[k]; s; s = s->lnext) {
-            if (s->audiopath != ap) continue;
+            if (s->audiopath != ap || !s->canstop) continue;
             if (n == cap) {
                 dm_segstate **nv = v == stack ? malloc((size_t)cap * 2 * sizeof(*v)) : realloc(v, (size_t)cap * 2 * sizeof(*v));
                 if (!nv) goto full;             /* (out of memory: the ones collected) */
@@ -1163,9 +1174,9 @@ int dm_perf_stop_audiopath(dm_perf *pf, dm_audiopath *ap, mtime_t mt, uint32_t f
             v[n++] = s;
         }
 full:
-    for (int i = 0; i < n; i++) dm_perf_stop(pf, NULL, v[i], mt, flags);
+    for (int i = 0; i < n; i++) hr = dm_perf_stop(pf, NULL, v[i], mt, flags);
     if (v != stack) free(v);
-    return DM_OK;
+    return hr;
 }
 
 /* ------------------------------------------------------------------ SetTrackConfig / SetPChannelsUsed */

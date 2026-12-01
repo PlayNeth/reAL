@@ -17,7 +17,10 @@ static rm_perf *perf_from_unknown(IUnknown *u)
  * DMUS_E_NO_MASTER_CLOCK, DMUS_E_NOT_INIT or DMUS_E_AUDIOPATHS_NOT_VALID (dx7test closed); reDM keeps its engine for an
  * Init again, so it answers so from p->closed */
 #define CLOSED_RET(p, hr) do { if ((p)->closed) return (hr); } while (0)
+/* before Init there is no master clock either (7730550c, 7730d549 and the rest test it first: playtest before) */
+#define NOCLOCK_RET(p) do { if (!(p)->host || (p)->closed) return DMUS_E_NO_MASTER_CLOCK; } while (0)
 
+static void notify_event(void *ctx);
 static void perf_set_ver(rm_perf *p, LONG v)
 {
     InterlockedExchange(&p->ver, v);
@@ -94,6 +97,7 @@ static void pf_teardown(rm_perf *p)
     if (p->pregraph) IDirectMusicGraph_Release(p->pregraph);
     rm_auto_free(p->autod);
     while (p->globals) { struct rm_global *e = p->globals; p->globals = e->next; free(e->data); free(e); }
+    free(p->pretypes);
     DeleteCriticalSection(&p->gcs);
     free(p);
 }
@@ -145,6 +149,13 @@ static HRESULT ensure_host(rm_perf *p, uint32_t rate, uint32_t voices, BOOL audi
     p->port = rm_port_new(p->host);
     p->slot[0] = p->port;
     p->added[0] = 1;                        /* (InitAudio's; Init's is not, until AddPort) */
+    /* the notification handle and types from before Init are kept (77305bf6, 7730a5d3: neither looks whether the
+     * performance is initialised, and Init's reset leaves them) */
+    dm_host_lock(p->host);
+    if (p->notify) dm_perf_set_notification_handle(dm_host_perf(p->host), notify_event, p, p->notify_min);
+    for (int k = 0; k < p->npretypes; k++) dm_perf_add_notification_type(dm_host_perf(p->host), (const dm_guid *)&p->pretypes[k]);
+    dm_host_unlock(p->host);
+    free(p->pretypes); p->pretypes = NULL; p->npretypes = 0;
     p->revparams.fInGain = 0; p->revparams.fReverbMix = 0; p->revparams.fReverbTime = 1000; p->revparams.fHighFreqRTRatio = 0.001f;
     dm_host_lock(p->host);
     rm_perf **q = &s_perfs;
@@ -220,6 +231,7 @@ static HRESULT WINAPI pf_stop(IDirectMusicPerformance8 *i, IDirectMusicSegment *
     rm_state *ss = unsafe_state((IUnknown *)st);
     if ((s && !g) || (st && !ss)) return E_INVALIDARG;
     if (ss && !ss->ss && !g) return S_OK;          /* (Segment::InitPlay's: never played) */
+    if (!p->host) return S_OK;                      /* (before Init: nothing to stop) */
     int hr;
     PERF_LOCKED(p, hr = dm_perf_stop(dm_host_perf(p->host), g ? g->seg : NULL, ss ? ss->ss : NULL, t, f));
     LOG_CALL("music: Performance::Stop(%p, %p, %ld) -> %08x", (void *)s, (void *)st, (long)t, hr);
@@ -262,15 +274,15 @@ static HRESULT WINAPI pf_getprepare(IDirectMusicPerformance8 *i, DWORD *ms) { if
 static HRESULT WINAPI pf_setbumper(IDirectMusicPerformance8 *i, DWORD ms) { return perf_timing(prf(i), 1, &ms, NULL); }
 static HRESULT WINAPI pf_getbumper(IDirectMusicPerformance8 *i, DWORD *ms) { if (!ms) return E_POINTER; return perf_timing(prf(i), 1, NULL, ms); }
 static HRESULT WINAPI pf_sendpmsg(IDirectMusicPerformance8 *i, DMUS_PMSG *m);
-static HRESULT WINAPI pf_m2r(IDirectMusicPerformance8 *i, MUSIC_TIME mt, REFERENCE_TIME *rt) { rm_perf *p = prf(i); if (!rt) return E_POINTER; CLOSED_RET(p, DMUS_E_NO_MASTER_CLOCK); PERF_LOCKED(p, dm_perf_m2r(dm_host_perf(p->host), mt, rt)); return S_OK; }
-static HRESULT WINAPI pf_r2m(IDirectMusicPerformance8 *i, REFERENCE_TIME rt, MUSIC_TIME *mt) { rm_perf *p = prf(i); if (!mt) return E_POINTER; CLOSED_RET(p, DMUS_E_NO_MASTER_CLOCK); PERF_LOCKED(p, dm_perf_r2m(dm_host_perf(p->host), rt, (mtime_t *)mt)); return S_OK; }
+static HRESULT WINAPI pf_m2r(IDirectMusicPerformance8 *i, MUSIC_TIME mt, REFERENCE_TIME *rt) { rm_perf *p = prf(i); if (!rt) return E_POINTER; NOCLOCK_RET(p); PERF_LOCKED(p, dm_perf_m2r(dm_host_perf(p->host), mt, rt)); return S_OK; }
+static HRESULT WINAPI pf_r2m(IDirectMusicPerformance8 *i, REFERENCE_TIME rt, MUSIC_TIME *mt) { rm_perf *p = prf(i); if (!mt) return E_POINTER; NOCLOCK_RET(p); PERF_LOCKED(p, dm_perf_r2m(dm_host_perf(p->host), rt, (mtime_t *)mt)); return S_OK; }
 static HRESULT WINAPI pf_isplaying(IDirectMusicPerformance8 *i, IDirectMusicSegment *s, IDirectMusicSegmentState *st)
 {
     rm_perf *p = prf(i);
     rm_segment *g = unsafe_segment((IUnknown *)s);
     rm_state *ss = unsafe_state((IUnknown *)st);
+    NOCLOCK_RET(p);                                 /* (7730545c: before the pointers) */
     if (!g && !ss) return s || st ? S_FALSE : E_POINTER;
-    CLOSED_RET(p, DMUS_E_NO_MASTER_CLOCK);
     if (!g && !ss->ss) return S_FALSE;              /* (Segment::InitPlay's: never played) */
     int hr;
     PERF_LOCKED(p, hr = dm_perf_is_playing(dm_host_perf(p->host), g ? g->seg : NULL, ss ? ss->ss : NULL));
@@ -279,7 +291,7 @@ static HRESULT WINAPI pf_isplaying(IDirectMusicPerformance8 *i, IDirectMusicSegm
 static HRESULT WINAPI pf_gettime(IDirectMusicPerformance8 *i, REFERENCE_TIME *rt, MUSIC_TIME *mt)
 {
     rm_perf *p = prf(i);
-    CLOSED_RET(p, DMUS_E_NO_MASTER_CLOCK);
+    NOCLOCK_RET(p);
     PERF_LOCKED(p, dm_perf_get_time(dm_host_perf(p->host), rt, (mtime_t *)mt));
     return S_OK;
 }

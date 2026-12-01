@@ -102,7 +102,8 @@ uint32_t dm_perf_pchannels(dm_perf *pf);
 uint32_t dm_perf_port_groups(dm_perf *pf);
 int dm_perf_stop(dm_perf *pf, dm_segment *seg, dm_segstate *ss, mtime_t mt, uint32_t flags);
 /* the same, leaving the state keep alone (PlaySegmentEx stops pFrom, and the state it just made isn't part of that) */
-int dm_perf_stop_but(dm_perf *pf, dm_segment *seg, dm_segstate *ss, mtime_t mt, uint32_t flags, dm_segstate *keep);
+int dm_perf_stop_but(dm_perf *pf, dm_segment *seg, dm_segstate *ss, dm_audiopath *ap, mtime_t mt, uint32_t flags,
+                     dm_segstate *keep);
 int dm_perf_is_playing(dm_perf *pf, dm_segment *seg, dm_segstate *ss);
 void dm_perf_get_time(dm_perf *pf, rtime_t *rt, mtime_t *mt);
 void dm_segstate_release(dm_segstate *ss);
@@ -114,6 +115,8 @@ void **dm_segstate_wrapper(dm_segstate *ss);
 dm_segment *dm_segstate_segment(dm_segstate *ss);   /* NULL once the state has left the performance */
 int dm_segstate_start_time(dm_segstate *ss, mtime_t *mt);
 mtime_t dm_segstate_seek(dm_segstate *ss);
+uint32_t dm_segstate_repeats(dm_segstate *ss);  /* the state's own count (the segment's when it was made, limited) */
+mtime_t dm_segstate_offset(dm_segstate *ss);    /* the time of its segment's start (moved on by each loop) */
 mtime_t dm_segstate_start_point(dm_segstate *ss);
 dm_segstate *dm_perf_get_segstate(dm_perf *pf, mtime_t t);
 dm_segstate *dm_perf_primary_at(dm_perf *pf, mtime_t t);        /* 77304c92 */

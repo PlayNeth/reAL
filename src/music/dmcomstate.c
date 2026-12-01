@@ -56,8 +56,12 @@ static ULONG WINAPI st_release(IDirectMusicSegmentState8 *i)
 static HRESULT WINAPI st_getrepeats(IDirectMusicSegmentState8 *i, DWORD *r)
 {
     if (!r) return E_POINTER;
+    rm_state *s = sst(i);           /* 773159da: the state's own count, not what the segment has now */
     *r = 0;
-    if (sst(i)->seg) SEG_GET(&sst(i)->seg->IDirectMusicSegment8_iface, repeats, *r);
+    if (!s->ss) return S_OK;
+    if (s->perf->host) dm_host_lock(s->perf->host);
+    *r = dm_segstate_repeats(s->ss);
+    if (s->perf->host) dm_host_unlock(s->perf->host);
     return S_OK;
 }
 static HRESULT WINAPI st_getsegment(IDirectMusicSegmentState8 *i, IDirectMusicSegment **s)

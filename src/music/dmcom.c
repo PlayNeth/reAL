@@ -133,6 +133,8 @@ struct rm_perf {
     IDirectMusicGraph *pregraph;            /* SetGraph's before Init (a reference; the engine's from Init on) */
     DWORD prepare_ms, bumper_ms;            /* Set{PrepareTime,BumperLength}'s before Init */
     HANDLE notify;
+    REFERENCE_TIME notify_min;              /* SetNotificationHandle's time, and the types added, from before Init */
+    GUID *pretypes; int npretypes;
     IDispatch *autod;                       /* its automation (dmscript's, aggregated: made on first QueryInterface) */
     struct rm_global { struct rm_global *next; GUID g; DWORD size; BYTE *data; } *globals;   /* +0x104 */
     CRITICAL_SECTION gcs;
