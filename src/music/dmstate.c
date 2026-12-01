@@ -300,10 +300,17 @@ static int ss_play(dm_perf *pf, dm_segstate *ss, mtime_t len)
             }
         ss->mtlast += n; ss->rtlast += rtdelta; ss->trackflags = 0;
         ss->segpos += n; ss->rtsegpos += rtdelta; hr = DM_OK;
+        /* (77316e4e: where the loop starts in clock time, once the first pass is past it; rtd8 is where the pass
+         * being played began) */
+        if (ss->repeats && ss->repeats == ss->repeatsleft && ss->loopstart <= ss->segpos && !ss->rtd0) {
+            ss->rtd0 = M2R(pf, ss->startpoint + ss->mtoffset + ss->loopstart) - ss->rtstartpoint;
+            ss->rtd8 = ss->rtd0;
+        }
         /* (a file's loop end past its length with no repeats: the end is never seen here, and the transport, which
          * gives a state at its length nothing more to play, goes round for ever) */
         if (ss->segpos < ss->loopend &&
             !((pf->fixes & DM_FIX_GUARDS) && ss->repeatsleft == 0 && ss->segpos == ss->length)) goto out;
+        ss->rte0 = M2R(pf, ss->startpoint + ss->loopend + ss->mtoffset) - ss->rtstartpoint;    /* (77316eb4) */
         if (ss->repeatsleft == 0) {
             if (ss->segpos != ss->length) goto out;
             hr = DMUS_S_END;
@@ -315,6 +322,14 @@ static int ss_play(dm_perf *pf, dm_segstate *ss, mtime_t len)
         for (int i = 0; i < ss->ntr; i++) ss->tr[i].notok = 0;
         ss->mtoffset += ss->loopend - ss->loopstart;
         ss->segpos = ss->loopstart;
+        {   /* (77316f0e: and in clock time, by what the pass took: a track played in it, a wave's, starts over at the
+             * loop's start, and the state's end moves on with it) */
+            const rtime_t d = ss->rte0 - ss->rtd8;
+            ss->rtoffset += d; ss->rtd0 += d;
+            ss->rtsegpos = ss->rtd0 - ss->rtoffset;
+            ss->rtend += d;
+            ss->rtd8 = ss->rte0;
+        }
         int more = 0;
         if (n < len) {
             len -= n;

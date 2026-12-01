@@ -1192,6 +1192,13 @@ Smaller items still open: none.
     with the square of the passes. A 1-tick loop took 21 s to play 3 s of music (2 ticks 1.6 s, 4 ticks 0.3 s, 24
     ticks nothing to speak of). Under DM_FIX_GUARDS a loop shorter than a 128th note (24 ticks) is not repeated.
     A segment with a length in clock time (a wave file's) is left alone: a short sound looped is a thing games do.
+  - A wave file played with repeats (`SetRepeats`; 7 Wonders of the Ancient World loops its music so) played once,
+    until 2.2.0: the transport's repeat step moved the state back to the loop's start in music time only. dmime's
+    (77316e4e, 77316eb4, 77316f0e) also keeps where the loop starts, where it ends and where the pass began in
+    clock time, and on each repeat moves the state's clock-time offset, position and end on by what the pass took; a
+    wave track is played in clock time, so without it the second pass was past the wave's end. `tests/waveloop.c`
+    plays a 0.5 s wave with 0, 2 and endless repeats, and 3 with `SetLoopPoints`, and prints the segment's
+    notifications: the same as Microsoft's (`comcmp.sh`), with the fixes and without.
   - With the fixes on, every segment of the test set plays the same as under 1.6.1 (321 runs compared).
   Build it with `-fsanitize=address` to check the reload path.
 - `tools/dmgt` drives Microsoft's dmime/dmsynth offline and logs what reaches the port.
