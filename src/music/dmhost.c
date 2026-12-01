@@ -115,6 +115,7 @@ struct dm_host {
     rl_device *dev;
     rl_buffer *dry, *wet;
     int interp;                         /* 1 + RL_INTERP_*: the sink buffers' resampler (dm_host_set_interp), or 0 */
+    int unlimited;                      /* the sink buffers go round the device's limiter (dm_host_set_unlimited) */
     int64_t lead;                       /* frames dm_host_midi stamps further ahead (dm_host_set_xp) */
     hbuf hb[MAXHB];
     uint32_t nextbus, nextseq;
@@ -374,6 +375,7 @@ static rl_buffer *make_buffer_ex(dm_host *h, int nch, DWORD flags, const GUID *a
     rl_buffer *b = NULL;
     if (FAILED(rl_buffer_create(h->dev, NULL, &d, &b))) return NULL;
     if (h->interp) rl_buffer_set_interp(b, h->interp - 1);
+    if (h->unlimited) rl_buffer_set_unlimited(b, TRUE);
     return b;
 }
 static rl_buffer *make_buffer(dm_host *h) { return make_buffer_ex(h, 2, DSBCAPS_GLOBALFOCUS | DSBCAPS_CTRLVOLUME, NULL); }
@@ -1103,14 +1105,30 @@ void dm_host_set_reverb(dm_host *h, int on)
     host_leave(h);
 }
 
+/* the sink's buffers, those made later too (make_buffer_ex): their resampler, and whether they go round the limiter */
+static void host_buffers_set(dm_host *h)
+{
+    rl_buffer *done[2] = { h->dry, h->wet };
+    for (int i = -2; i < MAXHB; i++) {
+        rl_buffer *b = i < 0 ? done[i + 2] : h->hb[i].b;
+        if (!b || (i >= 0 && (b == h->dry || b == h->wet))) continue;
+        if (h->interp) rl_buffer_set_interp(b, h->interp - 1);
+        rl_buffer_set_unlimited(b, h->unlimited);
+    }
+}
 void dm_host_set_interp(dm_host *h, int interp)
 {
     host_enter(h);
     h->interp = 1 + interp;
-    rl_buffer_set_interp(h->dry, interp);
-    rl_buffer_set_interp(h->wet, interp);
-    for (int i = 0; i < MAXHB; i++)
-        if (h->hb[i].b && h->hb[i].b != h->dry && h->hb[i].b != h->wet) rl_buffer_set_interp(h->hb[i].b, interp);
+    host_buffers_set(h);
+    host_leave(h);
+}
+/* XP's MIDI: not through ALchemy's limiter, only clipped with everything else (rl_buffer_set_unlimited) */
+void dm_host_set_unlimited(dm_host *h, int on)
+{
+    host_enter(h);
+    h->unlimited = on != 0;
+    host_buffers_set(h);
     host_leave(h);
 }
 

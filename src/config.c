@@ -265,7 +265,8 @@ void rl_config_load(void)
         LOG_INFO("  cmss=on cmssintensity=%d", g_cfg.cmss_intensity);
     LOG_INFO("  redm=%d (set by %s) gmdls=%s", g_cfg.music, s_music_from, g_cfg.gm_dls[0] ? g_cfg.gm_dls : "(system gm.dls)");
     if (g_cfg.midi || g_cfg.midi_trace)
-        LOG_INFO("  midi=%d midisynth=%s midirate=%s%.0d midireverb=%d%s miditrace=%d", g_cfg.midi,
-                 g_cfg.midi_xp ? "xp" : "vista", g_cfg.midi_rate ? "" : "auto", g_cfg.midi_rate, g_cfg.midi_reverb,
+        LOG_INFO("  midi=%d midisynth=%s%s midirate=%s%.0d midireverb=%d%s miditrace=%d", g_cfg.midi,
+                 g_cfg.midi_xp ? "xp" : "vista", g_cfg.midi_xp && !g_cfg.fixes ? " (not limited: clips as XP's)" : "",
+                 g_cfg.midi_rate ? "" : "auto", g_cfg.midi_rate, g_cfg.midi_reverb,
                  g_cfg.midi_xp && g_cfg.midi_reverb ? " (none: XP's synth has none)" : "", g_cfg.midi_trace);
 }

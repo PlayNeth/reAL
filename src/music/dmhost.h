@@ -62,6 +62,7 @@ void dm_host_set_reverb(dm_host *h, int on);
 void dm_host_set_xp(dm_host *h, int on);
 /* the sink buffers' resampler (RL_INTERP_*), these and those made after, instead of resampler= */
 void dm_host_set_interp(dm_host *h, int interp);
+void dm_host_set_unlimited(dm_host *h, int on);
 /* audiopath buffers (see dmhost.c) */
 void dm_host_path_close(dm_host *h, const int *idx, int nidx);
 HRESULT dm_host_buffer_query(dm_host *h, int idx, REFIID iid, void **out);

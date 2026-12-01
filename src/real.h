@@ -121,6 +121,7 @@ typedef struct rl_device {
     BOOL        primary_playing;
     LONG        primary_volume;
     float       *mixbuf;          /* the mix: out_channels interleaved */
+    float       *postbuf;         /* as mixbuf: the buffers mixed in after the limiter (rl_buffer_set_unlimited) */
     rl_limiter  limiter;          /* ALchemy's output limiter, the mix's last stage (mixer thread) */
     UINT32      limiter_rate;     /* the rate it was set up for (0: not yet) */
     UINT32      limiter_frames;   /* frames mixed since the log last said what it did */
@@ -212,6 +213,7 @@ struct rl_buffer {
     int           id;
     rl_device    *dev;
     BOOL          is_primary;
+    BOOL          unlimited;      /* mixed in after the device's limiter: rl_buffer_set_unlimited */
     DSBUFFERDESC  desc;
     WAVEFORMATEXTENSIBLE fmt;
     rl_shared_data *shared;
@@ -276,6 +278,7 @@ HRESULT rl_buffer_create(rl_device *dev, rl_dsound *owner, LPCDSBUFFERDESC desc,
 void rl_buffer_set_sink(rl_buffer *b, DWORD caps);
 int32_t rl_buffer_sink_cents(rl_buffer *b);
 void rl_buffer_set_interp(rl_buffer *b, int interp);
+void rl_buffer_set_unlimited(rl_buffer *b, BOOL on);
 /* where the buffer's mix is (bytes): its play cursor is up to the resampler's taps behind it (rl_voice_cursor_bytes) */
 DWORD rl_buffer_position_bytes(rl_buffer *b);
 HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl_buffer **out);

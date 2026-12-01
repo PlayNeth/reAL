@@ -78,12 +78,14 @@ static void need_program(dm_host *h, uint32_t prog)
 static uint32_t midi_voices(void) { return g_cfg.midi_xp ? 48 : 32; }
 
 /* a new synth as midisynth= has it: no reverb on XP's, which has none; resampled as that Windows' audio engine does
- * (resampler= is ALchemy's way with DirectSound buffers, which never played this) */
+ * (resampler= is ALchemy's way with DirectSound buffers, which never played this); and XP's goes round the limiter,
+ * to be cut off at full scale as XP's kmixer cut it (its loud music clips: with the fixes it's limited instead) */
 static void host_setup(dm_host *h)
 {
     dm_host_set_reverb(h, g_cfg.midi_reverb && !g_cfg.midi_xp);
     dm_host_set_xp(h, g_cfg.midi_xp);
     dm_host_set_interp(h, g_cfg.midi_xp ? RL_INTERP_SINC_XP : RL_INTERP_SINC);
+    dm_host_set_unlimited(h, g_cfg.midi_xp && !g_cfg.fixes);
 }
 
 static dm_host *midi_host(void)

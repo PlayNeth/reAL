@@ -223,17 +223,20 @@ static void mix(rl_device *dev, UINT32 frames)
 {
     if (frames > dev->mixbuf_frames) {
         HeapFree(GetProcessHeap(), 0, dev->mixbuf);
+        HeapFree(GetProcessHeap(), 0, dev->postbuf);
         HeapFree(GetProcessHeap(), 0, dev->sendbuf);
         HeapFree(GetProcessHeap(), 0, dev->fxtmp);
         dev->mixbuf_frames = frames * 2;
         dev->mixbuf = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * RL_MAXOUT * sizeof(float));
+        dev->postbuf = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * RL_MAXOUT * sizeof(float));
         dev->sendbuf = HeapAlloc(GetProcessHeap(), 0, RL_SENDS * dev->mixbuf_frames * sizeof(float));
         dev->fxtmp = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * 2 * sizeof(float));
-        if (!dev->mixbuf || !dev->sendbuf || !dev->fxtmp) {
+        if (!dev->mixbuf || !dev->postbuf || !dev->sendbuf || !dev->fxtmp) {
             HeapFree(GetProcessHeap(), 0, dev->mixbuf);
+            HeapFree(GetProcessHeap(), 0, dev->postbuf);
             HeapFree(GetProcessHeap(), 0, dev->sendbuf);
             HeapFree(GetProcessHeap(), 0, dev->fxtmp);
-            dev->mixbuf = dev->sendbuf = dev->fxtmp = NULL;
+            dev->mixbuf = dev->postbuf = dev->sendbuf = dev->fxtmp = NULL;
             dev->mixbuf_frames = 0;
             return;
         }
@@ -286,12 +289,18 @@ static void mix(rl_device *dev, UINT32 frames)
     for (int k = 0; k < RL_SENDS; k++) if (bus[k]) memset(bus[k], 0, frames * sizeof(float));
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
+    BOOL post = FALSE;                  /* something went into postbuf */
     rl_buffer *b = dev->playing;
     while (b) {
         rl_buffer *next = b->next_playing;
         const uint32_t from = b->is_primary ? rl_voice_cursor_bytes(&b->voice) : 0;
         if (b->fx) rl_buffer_fx_run(b, frames, dev->out_rate);
-        if (rl_voice_mix_n(&b->voice, dev->mixbuf, nch, nbus ? bus : NULL, frames, dev->out_rate, rl_signal_event))
+        float *to = dev->mixbuf;
+        if (b->unlimited) {
+            if (!post) { memset(dev->postbuf, 0, frames * nch * sizeof(float)); post = TRUE; }
+            to = dev->postbuf;
+        }
+        if (rl_voice_mix_n(&b->voice, to, nch, nbus ? bus : NULL, frames, dev->out_rate, rl_signal_event))
             rl_device_stop_voice(dev, b);
         else if (!b->voice.playing)
             rl_device_stop_voice(dev, b);
@@ -348,6 +357,13 @@ static void mix(rl_device *dev, UINT32 frames)
                      -20.0 * log10(dev->limiter.lowest > 1e-6f ? dev->limiter.lowest : 1e-6f));
         dev->limiter.limited = 0; dev->limiter.lowest = 1.0f;
         dev->limiter_frames = 0;
+    }
+    /* what the limiter doesn't see (rl_buffer_set_unlimited): added to what it let through, and the sum cut off at
+     * 16 bits' full scale here, as XP's kmixer cut it.  (Not left to write_out: ALchemy's 32-bit conversion wraps a
+     * sample of exactly 1.0, which the limiter kept rare.)  The limiter holds the rest 3 ms back; these aren't. */
+    if (post) for (UINT32 i = 0; i < frames * nch; i++) {
+        float v = dev->mixbuf[i] + dev->postbuf[i] * master;
+        dev->mixbuf[i] = v > 32767.0f / 32768.0f ? 32767.0f / 32768.0f : v < -1.0f ? -1.0f : v;
     }
 }
 
@@ -851,6 +867,7 @@ HRESULT rl_device_acquire(rl_device **out)
         CloseHandle(dev->quit_event);
         DeleteCriticalSection(&dev->lock);
         HeapFree(GetProcessHeap(), 0, dev->mixbuf);
+        HeapFree(GetProcessHeap(), 0, dev->postbuf);
         HeapFree(GetProcessHeap(), 0, dev->sendbuf);
         HeapFree(GetProcessHeap(), 0, dev->fxtmp);
         rl_reverb_free(&dev->reverb);
@@ -933,6 +950,7 @@ void rl_device_release(rl_device *dev)
     CloseHandle(dev->quit_event);
     DeleteCriticalSection(&dev->lock);
     HeapFree(GetProcessHeap(), 0, dev->mixbuf);
+    HeapFree(GetProcessHeap(), 0, dev->postbuf);
     HeapFree(GetProcessHeap(), 0, dev->sendbuf);
     HeapFree(GetProcessHeap(), 0, dev->fxtmp);
     rl_reverb_free(&dev->reverb);

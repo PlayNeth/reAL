@@ -524,6 +524,15 @@ void rl_buffer_set_interp(rl_buffer *b, int interp)
     b->voice.interp = interp;
     LeaveCriticalSection(&b->dev->lock);
 }
+/* mixed in after the device's limiter, so only clipped with the rest as the mix is converted: midisynth=xp's music
+ * without the fixes.  Windows XP's MIDI never went through ALchemy: kmixer added it to the other sound and cut the
+ * sum off at 16 bits */
+void rl_buffer_set_unlimited(rl_buffer *b, BOOL on)
+{
+    rl_buffer_lock(b);
+    b->unlimited = on;
+    LeaveCriticalSection(&b->dev->lock);
+}
 DWORD rl_buffer_position_bytes(rl_buffer *b)
 {
     rl_buffer_lock(b);

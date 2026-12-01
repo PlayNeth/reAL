@@ -629,6 +629,18 @@ its name before 2.0, is still understood.
   sinc fitted to kmixer's filter within 0.3 dB, not its table). The tester heard that 1 to 7 dB at 9 to 11 kHz as
   "less bright". Vista's and later's audio engine is duller still there (Windows 7 and 10: −4 dB at 9 to 10 kHz,
   −11 at 10 to 10.5), so `vista` keeps reAL's.
+- With `midisynth=xp` and `fixes=false` the `midi=true` music isn't limited: its buffers are mixed in after the output
+  limiter (`rl_buffer_set_unlimited`, `postbuf` in `mix()`), and the sum is cut off there at 16 bits' full scale.
+  XP's MIDI never went through ALchemy: swmidi's mix saturates at 16 bits, kmixer's resampler overshoots the flattened
+  tops, and kmixer cuts its 16-bit output off. The tester's XP takes of Pacmania 2's song (at the synth's digital
+  scale, within 0.1 dB of the offline render) sit at full scale for 7,200 to 8,000 samples in 34 s; reAL through the
+  limiter did for 130 to 180, 0.4 dB lower. Not limited, reAL's does for 15,700 at XP's level (+0.05 dB): about twice
+  XP's, most of it in the song's first three seconds, at the same RMS level. Why isn't known. It isn't XP's messages
+  coming a fraction of a millisecond apart where reAL's land on one sample: with the drums struck together spread
+  over 0 to 6 samples, the offline render clips as much (16,400 to 21,000). XP's own takes differ by half as much
+  again from second to second.
+  With the fixes the music stays limited, as does `vista`'s (Vista's and later's audio engine has a limiter of its
+  own). The limiter holds the rest of the mix 3 ms back; the music isn't.
 - `midisynth=xp` (`msynth_set_xp`): the GM synth as Windows XP's (swmidi.sys, 5.1.2600.5512) instead of DirectMusic's
   and Vista's and later's (wdmaud.drv's, the same DLS synth msynth ports), where swmidi's code differs:
   - every voice starts 1200 mB up (StartVoice: `+ 0x4b0` after the velocity term), still limited to 0 dB, and the mix

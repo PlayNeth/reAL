@@ -107,7 +107,8 @@ logeax=false
 ; MIDI / MCI call the game makes.
 ; midisynth=xp makes it sound as Windows XP's synth (6 dB louder, no reverb even with midireverb=true; a
 ; note released at once rings on, copies of a note struck together overlap; resampled as XP did it; 46 ms
-; later) instead of Windows Vista's and later's (midisynth=vista, the default).
+; later; with fixes=false loud music clips as XP's did, not limited) instead of Windows Vista's and later's
+; (midisynth=vista, the default).
 ;midi=true
 ;midisynth=xp
 ;midireverb=true
