@@ -667,7 +667,9 @@ BOOL rm_read_form(IStream *s, BYTE **data, DWORD *size)
     if (FAILED(IStream_Seek(s, z, STREAM_SEEK_CUR, &start)) || !read_all(s, h, 8)) return FALSE;
     DWORD n = *(DWORD *)(h + 4);
     if (!memcmp(h, "RIFF", 4) || !memcmp(h, "LIST", 4)) {
-        /* a short form: what there is (as a stream reader would get); its size cut to the stream before allocating */
+        /* a short form: what there is (as a stream reader would get); its size cut to the stream before allocating.
+         * Its type is read whatever the size says (a descend reads it: dmime's RMID with a size of 0 is one) */
+        if (n < 4) n = 4;
         ULONGLONG len;
         if (stream_size(s, start.QuadPart + 8, &len) && len >= start.QuadPart + 8 && n > len - start.QuadPart - 8)
             n = (DWORD)(len - start.QuadPart - 8);

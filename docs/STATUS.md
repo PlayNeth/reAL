@@ -1221,8 +1221,13 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
 - A PChannel block starts with dmime's controller values (7730a7d9: volume -415, reverb -87, chorus and the mod
   wheel -127 for the mergers' bases, where reDM had 0 until the first full stop), AssignPChannelBlock on a block
   there already starts it afresh, and AssignPChannel resets the PChannel's transposition (7730b064).
-- Not done: an RMID file's own collection ('DLS ' in it: dmime connects the segment to it), the zombie state of an
-  object let go by the loader, and the neighbours of a PChannel assigned alone (dmime plays them on port 0, group 0).
+- An RMID file's own collection (77314430): a 'DLS ' form in it, RIFF or LIST, before or after the MIDI data,
+  becomes a collection the segment connects to (GUID_ConnectToDLSCollection, group 0xffffffff), so its instruments
+  are downloaded from it (reDM skipped the chunk); with two, the last. One that can't be read fails the Load with
+  DMUS_E_DESCEND_CHUNK_FAIL, the MIDI data loaded before it kept. An RMID with no MIDI file in its 'data' loads
+  empty, S_OK (reDM failed it). `tests/rmidtest.c`, beside bells.dls in a prefix with no gm.dls.
+- Not done: the zombie state of an object let go by the loader, and the neighbours of a PChannel assigned alone
+  (dmime plays them on port 0, group 0).
 
 ## Remaining, in the agreed order
 

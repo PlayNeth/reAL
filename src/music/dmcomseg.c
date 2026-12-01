@@ -421,8 +421,80 @@ static int loader_hasclass(void *ctx, const dm_guid *g)
     IClassFactory_Release(f);
     return 1;
 }
+/* a RIFF or LIST's chunks, all the way down: whether any runs past `end` (dmusic's collection reads each by its own
+ * size, so one that does fails to descend: DMUS_E_DESCEND_CHUNK_FAIL) */
+static int chunks_overrun(const BYTE *p, const BYTE *e, const BYTE *end, int depth)
+{
+    while (p + 8 <= e) {
+        uint32_t sz; memcpy(&sz, p + 4, 4);
+        if (sz > (size_t)(end - p) - 8) return 1;
+        if (depth < 8 && sz >= 4 && (!memcmp(p, "LIST", 4) || !memcmp(p, "RIFF", 4)) && chunks_overrun(p + 12, p + 8 + sz, end, depth + 1))
+            return 1;
+        p += 8 + sz + (sz & 1);
+    }
+    return 0;
+}
+/* 77314430: an RMID file, chunk by chunk. A 'data' chunk holding a MIDI file is loaded (each one that does, the
+ * last winning); a 'DLS ' form, RIFF or LIST, becomes a collection (Microsoft's dmusic reads either header; the last
+ * one wins), which the segment then connects to as GUID_ConnectToDLSCollection, group 0xffffffff. A collection that
+ * doesn't load fails the Load with the collection's error, keeping what was loaded before it. No MIDI file in it: the
+ * segment loads empty. */
+static dm_segment *segment_from_rmid(const BYTE *b, DWORD n, IDirectMusicLoader8 *l)
+{
+    uint32_t left; memcpy(&left, b + 4, 4);
+    if (left > n - 8) left = n - 8;
+    left = left > 4 ? left - 4 : 0;                 /* (past 'RMID') */
+    const BYTE *q = b + 12;
+    dm_segment *g = NULL;
+    dm_collection *c = NULL;
+    int32_t err = 0;
+    while (left > 8 && (size_t)(b + n - q) >= 8) {
+        uint32_t sz; memcpy(&sz, q + 4, 4);
+        left -= 8;
+        const BYTE *d = q + 8;
+        const size_t have = (size_t)(b + n - d);
+        if (!memcmp(q, "data", 4) && have >= 4 && !memcmp(d, "MThd", 4)) {
+            dm_segment *m = dm_segment_from_midi(d, sz < have ? sz : have, loader_getcoll, l);
+            if (!m) { err = DMUS_E_UNSUPPORTED_STREAM; break; }
+            if (g) { dm_engine_lock(); dm_segment_release(g); dm_engine_unlock(); }
+            g = m;
+        } else if ((!memcmp(q, "RIFF", 4) || !memcmp(q, "LIST", 4)) && have >= 4 && !memcmp(d, "DLS ", 4)) {
+            if (sz > have || chunks_overrun(d + 4, d + sz, b + n, 0)) { err = DMUS_E_DESCEND_CHUNK_FAIL; break; }
+            const size_t len = sz;
+            BYTE *f = malloc(len + 8);              /* (dls_load reads a RIFF form: a LIST's header made one) */
+            dm_collection *k = NULL;
+            if (!f) { err = E_OUTOFMEMORY; break; }
+            memcpy(f, "RIFF", 4); memcpy(f + 4, &sz, 4); memcpy(f + 8, d, len);
+            if (!(k = dls_load_owned(f, len + 8, 0))) { err = DMUS_E_NOTADLSCOL; break; }
+            dls_release(c);
+            c = k;
+        }
+        if (sz >= left || sz >= have) break;        /* (the last, or one running past the file) */
+        if (sz & 1) sz++;
+        if (sz >= left) break;
+        left -= sz;
+        q = d + sz;
+    }
+    if (err) {                                      /* (what loaded before it stays, as in dmime) */
+        dls_release(c);
+        if (!g && (g = dm_segment_new())) g->nohdr = 1;
+        if (g) g->loaderr = err;
+        return g;
+    }
+    if (!g) {
+        dls_release(c);
+        if ((g = dm_segment_new())) g->nohdr = 1;
+        return g;
+    }
+    if (c) {
+        dm_segment_setparam(g, PRM_CONNECTDLS, 0xffffffff, 0, 0, c);
+        dls_release(c);
+    }
+    return g;
+}
 static dm_segment *segment_from_data(const BYTE *b, DWORD n, IDirectMusicLoader8 *l)
 {
+    if (n >= 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "RMID", 4)) return segment_from_rmid(b, n, l);
     if (dm_is_midi(b, n)) return dm_segment_from_midi(b, n, loader_getcoll, l);
     if (n >= 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WAVE", 4)) {      /* a wave as a segment */
         dm_wave *w = dm_wave_load(b, n);
@@ -580,7 +652,9 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
             gr = NULL;
             if (cfg) IUnknown_Release(cfg);
             cfg = NULL;
-            if (g) {                        /* (what it had read of the header by then stays) */
+            const int rmid = n >= 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "RMID", 4);
+            if (g && !rmid) {               /* (what it had read of the header by then stays; an RMID keeps it all,
+                                             * its MIDI data loaded before the collection that failed) */
                 dm_segment *e = dm_segment_new();
                 if (e) { header_keep(e, g); e->nohdr = g->nohdr; }
                 dm_engine_lock(); dm_segment_release(g); dm_engine_unlock();

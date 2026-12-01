@@ -187,6 +187,7 @@ $CC -O1 -DNO_DSOUND -o build/dmplay_nods.exe tests/dmplay.c -lole32 -luuid -ldxg
 $CC -O1 -o build/waveloop.exe tests/waveloop.c -ldsound -lole32 -luuid -ldxguid -ladvapi32
 $CC -O1 -Wno-format -o build/segtest.exe tests/segtest.c -lole32 -luuid -ldxguid
 $CC -O1 -Wno-format -o build/playtest.exe tests/playtest.c -ldsound -lole32 -luuid -ldxguid
+$CC -O1 -Wno-format -o build/rmidtest.exe tests/rmidtest.c -lole32 -luuid -ldxguid
 $CC -O1 -Wno-format -o build/clocktest.exe tests/clocktest.c -ldsound -lole32 -luuid -ldxguid
 $CC -O1 -o build/notiftest.exe tests/notiftest.c -ldsound -lole32 -luuid -ldxguid
 $CC -O1 -o build/aptest.exe tests/aptest.c -ldsound -lole32 -luuid -ldxguid
