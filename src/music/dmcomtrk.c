@@ -443,6 +443,7 @@ static HRESULT WINAPI seg_clone(IDirectMusicSegment8 *i, MUSIC_TIME a, MUSIC_TIM
     rm_segment *n = new_segment(c);
     if (!n) { if (gr) IDirectMusicGraph_Release(gr); dm_engine_lock(); dm_segment_release(c); dm_engine_unlock(); *o = NULL; return E_OUTOFMEMORY; }
     n->graph = gr;                              /* 77313acd: the same graph */
+    n->desc = sgm(i)->desc;                     /* 77313b58: and the descriptor, as it is (loaded or not) */
     n->ver = sgm(i)->ver;                       /* 77313be0 */
     *o = (IDirectMusicSegment *)&n->IDirectMusicSegment8_iface;
     return hr;

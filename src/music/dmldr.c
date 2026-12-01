@@ -770,7 +770,7 @@ void rm_desc_from_form(const BYTE *p, DWORD n, DMUS_OBJECTDESC *d)
             }
         } else if (id == FCC('g','u','i','d') && cn >= 16) { memcpy(&d->guidObject, c, 16); d->dwValidData |= DMUS_OBJ_OBJECT; }
         else if (id == FCC('d','a','t','e') && cn >= 8) { memcpy(&d->ftDate, c, 8); d->dwValidData |= DMUS_OBJ_DATE; }
-        else if (id == FCC('c','a','t',' ')) {
+        else if (id == FCC('c','a','t','g')) {
             DWORD m = cn < 0x80 ? cn : 0x80;
             memset(d->wszCategory, 0, sizeof(d->wszCategory));
             memcpy(d->wszCategory, c, m);

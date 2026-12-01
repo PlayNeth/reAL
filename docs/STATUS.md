@@ -1136,6 +1136,29 @@ its name before 2.0, is still understood.
   comptest.exe` with the templates (c1..c9, t1..t6) and the modes shape, change, trans, join, recomp, align and pattrack (`cases.py` align, pattrack), and
   `cmapcom.exe` and `theorytest.exe`, all match.
 
+**DirectMusic: the segment object against dmime, 2.2.0's audit** (`tests/segtest.c`, each mode through
+`tests/comcmp.sh`: set 30 lines, clone 11, load 97, desc 22, all as Microsoft's)
+- SetLength fails with DMUS_E_OUT_OF_RANGE at or below the start point and below the loop's end (77311636).
+  SetLoopPoints takes a start equal to its end (773127da: only a start below 0, an end past the length and a start
+  past the end fail).
+- Clone gives the clone the segment's descriptor as it is (77313b58), loaded or not; Compose's clone too.
+- GetAudioPathConfig: E_POINTER for no pointer, and the pointer is left alone when there is no configuration.
+- Load (77314212) empties the segment first (77312fe5: tracks and graph), so after a Load that fails it has
+  neither, and a graph set with SetGraph doesn't outlast a Load. The header (length, repeats, start, loop,
+  resolution) is only written from a 'segh': without one it stays what it was (1 tick for a new segment), and a
+  Load that fails after it keeps what it read.
+  - Fewer than 4 bytes: DMUS_E_CANNOTREAD. A RIFF form of a kind it doesn't know: S_OK, empty, marked loaded.
+  - A track header naming neither a chunk nor a list (also one too short to say): DMUS_E_INVALID_TRACK_HDR.
+  - A track of a class that can't be made is left out, with DMUS_S_PARTIALLOAD (reDM kept an empty track and
+    answered S_OK). The melody formulation track, dmcompos's, is still kept empty: reDM has no player for it.
+- ParseDescriptor (773136a4): a dwSize of 0 is filled in and one too small is E_INVALIDARG with the flags left
+  alone; data it doesn't know is E_FAIL with no flags.
+- The descriptor's category chunk is 'catg' (every class's descriptor read 'cat ', so none had a category).
+- dmime's GetDescriptor copies the name, category and file name whatever the flags say, so a new object shows
+  what its memory held before; not emulated.
+- Not ported: 'AASE' sections and 'LPTs' templates (Interactive Music Architecture files), which dmime hands to
+  converter objects of its own.
+
 ## Remaining, in the agreed order
 
 1. ~~Surround / CMSS~~: speakers beyond stereo, CMSS-3D on quad/5.1/7.1, stereo speakers and headphones.

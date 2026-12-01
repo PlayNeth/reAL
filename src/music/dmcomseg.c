@@ -46,7 +46,17 @@ static ULONG WINAPI seg_release(IDirectMusicSegment8 *i)
 #define SEG_GET(i, field, out) do { dm_engine_lock(); dm_segment *g_ = sgm(i)->seg; (out) = g_ ? g_->field : 0; dm_engine_unlock(); } while (0)
 #define SEG_SET(i, field, v) do { dm_engine_lock(); dm_segment *g_ = sgm(i)->seg; if (g_) g_->field = (v); dm_engine_unlock(); } while (0)
 static HRESULT WINAPI seg_getlength(IDirectMusicSegment8 *i, MUSIC_TIME *t) { if (!t) return E_POINTER; SEG_GET(i, length, *t); return S_OK; }
-static HRESULT WINAPI seg_setlength(IDirectMusicSegment8 *i, MUSIC_TIME t) { if (t <= 0) return E_INVALIDARG; SEG_SET(i, length, t); return S_OK; }
+/* 77311636: not at or before the start point, nor before the loop's end */
+static HRESULT WINAPI seg_setlength(IDirectMusicSegment8 *i, MUSIC_TIME t)
+{
+    if (t <= 0) return E_INVALIDARG;
+    HRESULT hr = S_OK;
+    dm_engine_lock();
+    dm_segment *g = sgm(i)->seg;
+    if (g) { if (t <= g->playstart || t < g->loopend) hr = DMUS_E_OUT_OF_RANGE; else g->length = t; }
+    dm_engine_unlock();
+    return hr;
+}
 static HRESULT WINAPI seg_getrepeats(IDirectMusicSegment8 *i, DWORD *r) { if (!r) return E_POINTER; SEG_GET(i, repeats, *r); return S_OK; }
 static HRESULT WINAPI seg_setrepeats(IDirectMusicSegment8 *i, DWORD r) { SEG_SET(i, repeats, r); return S_OK; }
 static HRESULT WINAPI seg_getres(IDirectMusicSegment8 *i, DWORD *r) { if (!r) return E_POINTER; SEG_GET(i, resolution, *r); return S_OK; }
@@ -254,7 +264,7 @@ static HRESULT WINAPI seg_setloop(IDirectMusicSegment8 *i, MUSIC_TIME a, MUSIC_T
     dm_engine_lock();
     dm_segment *s = sgm(i)->seg;
     if (!s) hr = E_FAIL;
-    else if ((a || b) && (a < 0 || b > s->length || a >= b)) hr = DMUS_E_OUT_OF_RANGE;
+    else if (a < 0 || b > s->length || a > b) hr = DMUS_E_OUT_OF_RANGE;      /* 773127da */
     else { s->loopstart = a; s->loopend = b; }
     dm_engine_unlock();
     return hr;
@@ -285,7 +295,7 @@ static HRESULT WINAPI seg_settrackcfg(IDirectMusicSegment8 *i, REFGUID g, DWORD 
     dm_engine_unlock();
     return hr;
 }
-static HRESULT WINAPI seg_getapconfig(IDirectMusicSegment8 *i, IUnknown **c) { if (c) *c = NULL; return DMUS_E_NO_AUDIOPATH_CONFIG; }
+static HRESULT WINAPI seg_getapconfig(IDirectMusicSegment8 *i, IUnknown **c) { return c ? DMUS_E_NO_AUDIOPATH_CONFIG : E_POINTER; }     /* 77312572 */
 static rm_segment *new_segment(dm_segment *g);
 int dmc_segment_compose(dm_segment *s);
 /* 773150d0: the composing tracks composed (into a clone of the segment when one is asked for) */
@@ -316,6 +326,7 @@ static HRESULT WINAPI seg_compose(IDirectMusicSegment8 *i, MUSIC_TIME t, IDirect
     if (c && g) {
         rm_segment *o = new_segment(g);
         if (!o) dm_segment_release(g);  /* (under the lock, as the engine's other releases) */
+        else o->desc = s->desc;         /* (77313b58: a clone has the descriptor) */
         dm_engine_unlock();
         if (!o) return E_OUTOFMEMORY;
         HRESULT r = seg_qi(&o->IDirectMusicSegment8_iface, &IID_IDirectMusicSegment, (void **)c);
@@ -360,14 +371,16 @@ static void wave_desc_of(const BYTE *b, DWORD n, DMUS_OBJECTDESC *d);
 static HRESULT WINAPI sgo_parse(IDirectMusicObject *i, LPSTREAM s, LPDMUS_OBJECTDESC d)
 {
     if (!s || !d) return E_POINTER;
+    if (!d->dwSize) d->dwSize = sizeof(DMUS_OBJECTDESC);                    /* 77313700 */
+    else if (d->dwSize < sizeof(DMUS_OBJECTDESC)) return E_INVALIDARG;
     BYTE *b; DWORD n;
-    if (!read_stream(s, &b, &n)) return DMUS_E_CHUNKNOTFOUND;
-    HRESULT hr = S_OK;
     d->dwValidData = 0;
+    if (!read_stream(s, &b, &n)) return E_FAIL;
+    HRESULT hr = S_OK;
     if (n >= 12 && !memcmp(b, "RIFF", 4) && (!memcmp(b + 8, "DMSG", 4) || !memcmp(b + 8, "AASE", 4)))
         rm_desc_from_form(b + 12, n - 12, d);
     else if (n >= 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WAVE", 4)) wave_desc_of(b, n, d);
-    else if (!dm_is_midi(b, n)) hr = DMUS_E_CHUNKNOTFOUND;
+    else if (!dm_is_midi(b, n)) hr = E_FAIL;                                /* 7731375a */
     free(b);
     if (FAILED(hr)) return hr;
     d->dwValidData |= DMUS_OBJ_CLASS;
@@ -464,40 +477,79 @@ static int segment_containers(IStream *st, ULONGLONG at, const BYTE *b, DWORD n,
     }
     return k;
 }
+/* 77314212. The segment is emptied first (77312fe5: its tracks, graph, notification types and PChannels), so a Load
+ * that fails leaves it so; its header (length, repeats, start, loop, resolution) is written only from a 'segh', so
+ * without one, or after a failure, it stays what it was. A RIFF form of no kind it knows loads as nothing, S_OK. */
+static void header_keep(dm_segment *to, const dm_segment *from)
+{
+    to->repeats = from->repeats; to->length = from->length; to->playstart = from->playstart;
+    to->loopstart = from->loopstart; to->loopend = from->loopend; to->resolution = from->resolution;
+    to->rtlength = from->rtlength; to->ioflags = from->ioflags; to->rtloopstart = from->rtloopstart;
+    to->rtloopend = from->rtloopend; to->rtplaystart = from->rtplaystart;
+}
 static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
 {
     rm_segment *s = sgp(i);
-    BYTE *b; DWORD n;
+    BYTE *b = NULL; DWORD n = 0;
     LARGE_INTEGER z = { { 0, 0 } };
     ULARGE_INTEGER at;
     if (!st) return E_POINTER;
-    if (FAILED(IStream_Seek(st, z, STREAM_SEEK_CUR, &at)) || !read_stream(st, &b, &n)) return E_FAIL;
-    IDirectMusicLoader8 *l = rm_stream_loader(st);
-    IDirectMusicObject **cont;
-    int ncont = segment_containers(st, at.QuadPart, b, n, l, &cont);
-    dm_segment *g = segment_from_data(b, n, l);
-    HRESULT ghr;
-    IDirectMusicGraph *gr = g ? segment_graph_from_data(b, n, &ghr) : NULL;
-    if (g && n >= 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "DMSG", 4)) rm_desc_from_form(b + 12, n - 12, &s->desc);
-    else if (g && n >= 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WAVE", 4)) wave_desc_of(b, n, &s->desc);
-    free(b);
-    for (int k = 0; k < ncont; k++) {
-        IDirectMusicLoader8_ReleaseObject(l, cont[k]);
-        IDirectMusicObject_Release(cont[k]);
+    if (FAILED(IStream_Seek(st, z, STREAM_SEEK_CUR, &at)) || !read_stream(st, &b, &n)) { b = NULL; n = 0; }
+    HRESULT hr = S_OK, ghr = S_OK;
+    dm_segment *g = NULL;
+    IDirectMusicGraph *gr = NULL;
+    const int riff = n >= 12 && !memcmp(b, "RIFF", 4);
+    if (n < 4) hr = DMUS_E_CANNOTREAD;                                      /* 77314ae5 */
+    else if (riff && memcmp(b + 8, "DMSG", 4) && memcmp(b + 8, "WAVE", 4) && !dm_is_midi(b, n)) hr = S_OK;
+    else {
+        IDirectMusicLoader8 *l = rm_stream_loader(st);
+        IDirectMusicObject **cont;
+        int ncont = segment_containers(st, at.QuadPart, b, n, l, &cont);
+        g = segment_from_data(b, n, l);
+        gr = g ? segment_graph_from_data(b, n, &ghr) : NULL;
+        for (int k = 0; k < ncont; k++) {
+            IDirectMusicLoader8_ReleaseObject(l, cont[k]);
+            IDirectMusicObject_Release(cont[k]);
+        }
+        free(cont);
+        if (!g) hr = DMUS_E_UNSUPPORTED_STREAM;
+        else if (g->loaderr) hr = g->loaderr;
+        else if (gr && FAILED(ghr)) hr = ghr;
+        if (FAILED(hr)) {
+            if (gr) IDirectMusicGraph_Release(gr);
+            gr = NULL;
+            if (g) {                        /* (what it had read of the header by then stays) */
+                dm_segment *e = dm_segment_new();
+                if (e) { header_keep(e, g); e->nohdr = g->nohdr; }
+                dm_engine_lock(); dm_segment_release(g); dm_engine_unlock();
+                g = e;
+            }
+        }
     }
-    free(cont);
-    if (!g) return DMUS_E_UNSUPPORTED_STREAM;
-    if (gr && FAILED(ghr)) { IDirectMusicGraph_Release(gr); dm_segment_release(g); return ghr; }
+    const int loaded = SUCCEEDED(hr);
+    const int partial = g && g->partial;
+    if (g && loaded && riff && !memcmp(b + 8, "DMSG", 4)) rm_desc_from_form(b + 12, n - 12, &s->desc);
+    else if (g && loaded && riff && !memcmp(b + 8, "WAVE", 4)) wave_desc_of(b, n, &s->desc);
+    free(b);
+    if (!g) {                               /* (nothing loaded: the segment emptied) */
+        if (!(g = dm_segment_new())) return E_OUTOFMEMORY;
+        g->nohdr = 1;
+    }
     dm_engine_lock();                       /* (the old segment may be playing: its count and wrapper under the lock) */
-    if (s->seg) { if (s->seg->wrapper == s) s->seg->wrapper = NULL; dm_segment_release(s->seg); }
+    if (s->seg) {
+        if (g->nohdr) header_keep(g, s->seg);
+        if (s->seg->wrapper == s) s->seg->wrapper = NULL;
+        dm_segment_release(s->seg);
+    }
+    g->nohdr = 0;
     s->seg = g;
     g->wrapper = s;
-    IDirectMusicGraph *og = NULL;
-    if (gr) { og = s->graph; s->graph = gr; }
+    IDirectMusicGraph *og = s->graph;
+    s->graph = gr;
     dm_engine_unlock();
     if (og) IDirectMusicGraph_Release(og);
-    s->desc.dwValidData |= DMUS_OBJ_LOADED;
-    return g->partial ? DMUS_S_PARTIALLOAD : S_OK;
+    if (loaded) s->desc.dwValidData |= DMUS_OBJ_LOADED;
+    return FAILED(hr) ? hr : partial ? DMUS_S_PARTIALLOAD : S_OK;
 }
 static HRESULT WINAPI sgp_save(IPersistStream *i, IStream *s, BOOL c) { return rm_notimpl(__func__); }
 static HRESULT WINAPI sgp_getsize(IPersistStream *i, ULARGE_INTEGER *s) { return rm_notimpl(__func__); }

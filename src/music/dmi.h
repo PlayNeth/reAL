@@ -373,6 +373,8 @@ typedef struct dm_segment {
     dm_ntype *ntypes; int nntypes;
     void *wrapper;          /* the COM object (weak) */
     int partial;            /* a track failed to load and was left out (DMUS_S_PARTIALLOAD) */
+    int nohdr;              /* loaded from a form without 'segh': the header is the segment's from before */
+    int32_t loaderr;        /* what failed the Load (a track header naming neither a chunk nor a list) */
 } dm_segment;
 
 /* notification types (dmusici.h) */

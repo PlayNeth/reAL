@@ -1,0 +1,282 @@
+/* segtest: the segment object's setters, Clone, descriptor and Load on small files made here, printed for
+ * tests/comcmp.sh to compare with Microsoft's dmime:
+ *   segtest set       SetLength, SetStartPoint and SetLoopPoints against each other
+ *   segtest clone     what a clone keeps of the descriptor
+ *   segtest load      Load of forms with and without a header, an unknown form, a short stream, bad track headers,
+ *                     an unknown track class; a graph set before a Load; GetAudioPathConfig
+ *   segtest desc      ParseDescriptor of the same kinds of data */
+#define COBJMACROS
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <dmusici.h>
+#include <dmusicf.h>
+
+static IDirectMusicSegment8 *newseg(void)
+{
+    IDirectMusicSegment8 *s = NULL;
+    CoCreateInstance(&CLSID_DirectMusicSegment, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicSegment8, (void **)&s);
+    return s;
+}
+static void show(IDirectMusicSegment8 *s, const char *what)
+{
+    MUSIC_TIME len = -1, st = -1, a = -1, b = -1;
+    DWORD rep = 99;
+    IDirectMusicSegment8_GetLength(s, &len); IDirectMusicSegment8_GetStartPoint(s, &st);
+    IDirectMusicSegment8_GetLoopPoints(s, &a, &b); IDirectMusicSegment8_GetRepeats(s, &rep);
+    printf("  %s: length %ld start %ld loop %ld..%ld repeats %lu\n", what, len, st, a, b, rep);
+}
+static void set(void)
+{
+    IDirectMusicSegment8 *s = newseg();
+    show(s, "new");
+    static const MUSIC_TIME lens[] = { 0, -5, 100 };
+    for (int k = 0; k < 3; k++) printf("SetLength(%ld) %08lx\n", lens[k], IDirectMusicSegment8_SetLength(s, lens[k]));
+    static const MUSIC_TIME sp[] = { -1, 100, 99, 50 };
+    for (int k = 0; k < 4; k++) printf("SetStartPoint(%ld) %08lx\n", sp[k], IDirectMusicSegment8_SetStartPoint(s, sp[k]));
+    static const MUSIC_TIME l2[] = { 49, 50, 51, 100 };
+    for (int k = 0; k < 4; k++) printf("SetLength(%ld) with start 50 %08lx\n", l2[k], IDirectMusicSegment8_SetLength(s, l2[k]));
+    show(s, "now");
+    static const MUSIC_TIME lp[][2] = { { 60, 80 }, { 30, 30 }, { 0, 0 }, { 80, 60 }, { -1, 50 }, { 10, 101 }, { 0, 100 }, { 100, 100 }, { 60, 80 } };
+    for (int k = 0; k < 9; k++) printf("SetLoopPoints(%ld, %ld) %08lx\n", lp[k][0], lp[k][1], IDirectMusicSegment8_SetLoopPoints(s, lp[k][0], lp[k][1]));
+    static const MUSIC_TIME l3[] = { 79, 80, 81 };
+    for (int k = 0; k < 3; k++) printf("SetLength(%ld) with loop 60..80 %08lx\n", l3[k], IDirectMusicSegment8_SetLength(s, l3[k]));
+    show(s, "end");
+    printf("SetRepeats %08lx\n", IDirectMusicSegment8_SetRepeats(s, 3));
+    printf("SetStartPoint(80) with loop 60..80 %08lx\n", IDirectMusicSegment8_SetStartPoint(s, 80));
+    show(s, "end");
+    IDirectMusicSegment8_Release(s);
+}
+static void pdesc(IUnknown *u, const char *what)
+{
+    IDirectMusicObject *o = NULL;
+    DMUS_OBJECTDESC d;
+    IUnknown_QueryInterface(u, &IID_IDirectMusicObject, (void **)&o);
+    memset(&d, 0, sizeof(d)); d.dwSize = sizeof(d);
+    HRESULT hr = IDirectMusicObject_GetDescriptor(o, &d);
+    /* (only what the flags say is there: dmime's GetDescriptor copies the rest too, whatever its memory held) */
+    printf("  %s: desc %08lx valid %lx name '%ls' category '%ls' file '%ls' version %lx.%lx guid %08lx\n", what, hr, d.dwValidData,
+           d.dwValidData & DMUS_OBJ_NAME ? d.wszName : L"", d.dwValidData & DMUS_OBJ_CATEGORY ? d.wszCategory : L"",
+           d.dwValidData & DMUS_OBJ_FILENAME ? d.wszFileName : L"", d.dwValidData & DMUS_OBJ_VERSION ? d.vVersion.dwVersionMS : 0,
+           d.dwValidData & DMUS_OBJ_VERSION ? d.vVersion.dwVersionLS : 0, d.dwValidData & DMUS_OBJ_OBJECT ? d.guidObject.Data1 : 0);
+    IDirectMusicObject_Release(o);
+}
+static void clone(void)
+{
+    IDirectMusicSegment8 *s = newseg(), *c = NULL;
+    IDirectMusicObject *o = NULL;
+    DMUS_OBJECTDESC d;
+    pdesc((IUnknown *)s, "new");
+    HRESULT hr = IDirectMusicSegment8_Clone(s, 0, 0, (IDirectMusicSegment **)&c);
+    printf("clone of a new one %08lx\n", hr);
+    if (c) { pdesc((IUnknown *)c, "clone"); IDirectMusicSegment8_Release(c); c = NULL; }
+    IDirectMusicSegment8_QueryInterface(s, &IID_IDirectMusicObject, (void **)&o);
+    memset(&d, 0, sizeof(d)); d.dwSize = sizeof(d);
+    d.dwValidData = DMUS_OBJ_NAME | DMUS_OBJ_OBJECT | DMUS_OBJ_VERSION | DMUS_OBJ_CATEGORY | DMUS_OBJ_FILENAME;
+    wcscpy(d.wszName, L"a name"); wcscpy(d.wszCategory, L"a category"); wcscpy(d.wszFileName, L"file.sgt");
+    d.guidObject.Data1 = 0x12345678; d.vVersion.dwVersionMS = 3; d.vVersion.dwVersionLS = 4;
+    printf("SetDescriptor %08lx\n", IDirectMusicObject_SetDescriptor(o, &d));
+    IDirectMusicObject_Release(o);
+    pdesc((IUnknown *)s, "set");
+    IDirectMusicSegment8_SetLength(s, 1000); IDirectMusicSegment8_SetRepeats(s, 2); IDirectMusicSegment8_SetLoopPoints(s, 100, 600);
+    IDirectMusicSegment8_SetStartPoint(s, 50); IDirectMusicSegment8_SetDefaultResolution(s, DMUS_SEGF_BEAT);
+    hr = IDirectMusicSegment8_Clone(s, 0, 0, (IDirectMusicSegment **)&c);
+    printf("clone %08lx\n", hr);
+    if (c) { pdesc((IUnknown *)c, "clone"); show(c, "clone"); IDirectMusicSegment8_Release(c); c = NULL; }
+    hr = IDirectMusicSegment8_Clone(s, 200, 400, (IDirectMusicSegment **)&c);
+    printf("clone 200..400 %08lx\n", hr);
+    if (c) { show(c, "clone"); IDirectMusicSegment8_Release(c); c = NULL; }
+    IDirectMusicSegment8_Release(s);
+}
+
+/* ---------------------------------------------------------------- files made here */
+typedef struct { BYTE b[4096]; DWORD n; } buf;
+static void put(buf *f, const void *p, DWORD n) { memcpy(f->b + f->n, p, n); f->n += n; }
+static DWORD open_ck(buf *f, const char *id, const char *type)
+{
+    DWORD z = 0;
+    put(f, id, 4); put(f, &z, 4);
+    if (type) put(f, type, 4);
+    return f->n;
+}
+static void close_ck(buf *f, DWORD at)
+{
+    const DWORD type = !memcmp(f->b + at - 12, "RIFF", 4) || !memcmp(f->b + at - 12, "LIST", 4) ? 4 : 0;
+    DWORD start = at - type, n = f->n - start;
+    if (!type) start = at;
+    n = f->n - start;
+    memcpy(f->b + start - 4, &n, 4);
+    if (n & 1) { BYTE z = 0; put(f, &z, 1); }
+}
+static void ck(buf *f, const char *id, const void *p, DWORD n) { DWORD a = open_ck(f, id, NULL); put(f, p, n); close_ck(f, a); }
+static void segh(buf *f, DWORD len)
+{
+    DMUS_IO_SEGMENT_HEADER h;
+    memset(&h, 0, sizeof(h));
+    h.dwRepeats = 1; h.mtLength = (MUSIC_TIME)len; h.mtLoopEnd = 0;
+    ck(f, "segh", &h, sizeof(h));
+}
+static void track(buf *f, const GUID *cls, DWORD ckid, DWORD type, const char *dataid)
+{
+    DMUS_IO_TRACK_HEADER h;
+    memset(&h, 0, sizeof(h));
+    h.guidClassID = *cls; h.dwGroup = 1; h.ckid = ckid; h.fccType = type;
+    DWORD t = open_ck(f, "RIFF", "DMTK");
+    ck(f, "trkh", &h, sizeof(h));
+    if (dataid) { DWORD z[2] = { 8, 0 }; ck(f, dataid, z, 8); }
+    close_ck(f, t);
+}
+static IStream *stream_of(const buf *f)
+{
+    IStream *st = NULL;
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, f->n ? f->n : 1);
+    memcpy(GlobalLock(g), f->b, f->n); GlobalUnlock(g);
+    CreateStreamOnHGlobal(g, TRUE, &st);
+    ULARGE_INTEGER sz; sz.QuadPart = f->n;
+    IStream_SetSize(st, sz);
+    return st;
+}
+static const GUID UNKNOWN_CLASS = { 0x8f6d1a10, 0x1600, 0x4000, { 0x80, 0, 0, 0, 0, 0, 0, 0x77 } };
+/* the kinds of data: what = 0 header only, 1 no header, 2 an unknown form, 3 three bytes, 4 a track header with
+ * neither chunk id nor type, 5 a track of an unknown class, 6 a tempo track and a name, category and version,
+ * 7 nothing, 8 a track list with a short header, 9 a lyrics track with no data, 10 twelve bytes that are no form */
+static void make(buf *f, int what)
+{
+    f->n = 0;
+    if (what == 3) { put(f, "RIF", 3); return; }
+    if (what == 7) return;
+    if (what == 10) { put(f, "abcdefghijkl", 12); return; }
+    DWORD r = open_ck(f, "RIFF", what == 2 ? "XXXX" : "DMSG");
+    if (what != 1) segh(f, 768 * 4);
+    if (what == 6) {
+        DWORD v[2] = { 0x00010002, 0x00030004 };
+        static const GUID g = { 0xabcdef01, 2, 3, { 4, 5, 6, 7, 8, 9, 10, 11 } };
+        ck(f, "guid", &g, 16);
+        ck(f, "vers", v, 8);
+        ck(f, "catg", L"cat", 8);
+        DWORD u = open_ck(f, "LIST", "UNFO");
+        ck(f, "UNAM", L"named", 12);
+        close_ck(f, u);
+    }
+    if (what >= 4 && what != 7) {
+        DWORD l = open_ck(f, "LIST", "trkl");
+        if (what == 4) track(f, &CLSID_DirectMusicTempoTrack, 0, 0, "tetr");
+        if (what == 5) track(f, &UNKNOWN_CLASS, mmioFOURCC('z', 'z', 'z', 'z'), 0, "zzzz");
+        if (what == 5 || what == 6) track(f, &CLSID_DirectMusicTempoTrack, mmioFOURCC('t', 'e', 't', 'r'), 0, "tetr");
+        if (what == 8) {
+            DWORD t = open_ck(f, "RIFF", "DMTK");
+            ck(f, "trkh", &CLSID_DirectMusicTempoTrack, 16);
+            close_ck(f, t);
+        }
+        if (what == 9) track(f, &CLSID_DirectMusicLyricsTrack, 0, mmioFOURCC('l', 'y', 'r', 't'), NULL);
+        close_ck(f, l);
+    }
+    close_ck(f, r);
+}
+static const char *const kinds[] = { "header only", "no header", "unknown form", "three bytes", "track header without ids",
+                                     "unknown track class", "tempo track and descriptor", "empty", "short track header",
+                                     "lyrics track without data", "no form" };
+static void load(void)
+{
+    buf f;
+    IUnknown *u;
+    for (int what = 0; what < 11; what++) {
+        IDirectMusicSegment8 *s = newseg();
+        IPersistStream *ps = NULL;
+        IDirectMusicSegment8_QueryInterface(s, &IID_IPersistStream, (void **)&ps);
+        make(&f, what);
+        IStream *st = stream_of(&f);
+        HRESULT hr = IPersistStream_Load(ps, st);
+        printf("load %s: %08lx\n", kinds[what], hr);
+        show(s, "after");
+        pdesc((IUnknown *)s, "after");
+        for (DWORD k = 0; k < 3; k++) {
+            IDirectMusicTrack *t = NULL;
+            hr = IDirectMusicSegment8_GetTrack(s, &GUID_NULL, 0xffffffff, k, &t);
+            printf("  track %lu %08lx\n", k, hr);
+            if (t) IDirectMusicTrack_Release(t);
+        }
+        u = (IUnknown *)0x1;
+        hr = IDirectMusicSegment8_GetAudioPathConfig(s, &u);
+        printf("  GetAudioPathConfig %08lx %s\n", hr, !u ? "null" : u == (IUnknown *)0x1 ? "untouched" : "object");
+        IStream_Release(st);
+        IPersistStream_Release(ps);
+        IDirectMusicSegment8_Release(s);
+    }
+    /* a graph set and a length, then a Load: what is left of them, after a good file and after a bad one */
+    for (int what = 0; what < 4; what += 3) {
+        IDirectMusicSegment8 *s = newseg();
+        IDirectMusicGraph *g = NULL, *got = NULL;
+        IPersistStream *ps = NULL;
+        CoCreateInstance(&CLSID_DirectMusicGraph, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicGraph, (void **)&g);
+        printf("SetGraph %08lx\n", IDirectMusicSegment8_SetGraph(s, g));
+        IDirectMusicSegment8_SetLength(s, 5000); IDirectMusicSegment8_SetRepeats(s, 7);
+        make(&f, 6);
+        IStream *st = stream_of(&f);
+        IDirectMusicSegment8_QueryInterface(s, &IID_IPersistStream, (void **)&ps);
+        printf("load a good file %08lx\n", IPersistStream_Load(ps, st));
+        IStream_Release(st);
+        HRESULT hr = IDirectMusicSegment8_GetGraph(s, &got);
+        printf("  GetGraph %08lx %s\n", hr, got ? "object" : "null");
+        if (got) { IDirectMusicGraph_Release(got); got = NULL; }
+        printf("SetGraph %08lx\n", IDirectMusicSegment8_SetGraph(s, g));
+        make(&f, what);
+        st = stream_of(&f);
+        printf("then load %s %08lx\n", kinds[what], IPersistStream_Load(ps, st));
+        IStream_Release(st);
+        hr = IDirectMusicSegment8_GetGraph(s, &got);
+        printf("  GetGraph %08lx %s\n", hr, got ? "object" : "null");
+        if (got) IDirectMusicGraph_Release(got);
+        show(s, "after");
+        pdesc((IUnknown *)s, "after");
+        IDirectMusicTrack *t = NULL;
+        hr = IDirectMusicSegment8_GetTrack(s, &GUID_NULL, 0xffffffff, 0, &t);
+        printf("  track 0 %08lx\n", hr);
+        if (t) IDirectMusicTrack_Release(t);
+        IPersistStream_Release(ps);
+        IDirectMusicGraph_Release(g);
+        IDirectMusicSegment8_Release(s);
+    }
+    IDirectMusicSegment8 *s = newseg();
+    printf("GetAudioPathConfig(NULL) %08lx\n", IDirectMusicSegment8_GetAudioPathConfig(s, NULL));
+    IDirectMusicSegment8_Release(s);
+}
+static void desc(void)
+{
+    buf f;
+    for (int what = 0; what < 11; what++) {
+        if (what == 4 || what == 5 || what == 8 || what == 9) continue;
+        IDirectMusicSegment8 *s = newseg();
+        IDirectMusicObject *o = NULL;
+        IDirectMusicSegment8_QueryInterface(s, &IID_IDirectMusicObject, (void **)&o);
+        make(&f, what);
+        for (int size = 0; size < 3; size++) {
+            DMUS_OBJECTDESC d;
+            IStream *st = stream_of(&f);
+            memset(&d, 0, sizeof(d));
+            d.dwSize = size == 0 ? sizeof(d) : size == 1 ? 0 : 100;
+            d.dwValidData = DMUS_OBJ_URL;
+            HRESULT hr = IDirectMusicObject_ParseDescriptor(o, st, &d);
+            printf("parse %s, dwSize %s: %08lx size %lu valid %lx name '%ls' category '%ls' version %lx.%lx guid %08lx class %08lx\n", kinds[what],
+                   size == 0 ? "right" : size == 1 ? "0" : "100", hr, d.dwSize, d.dwValidData, d.wszName, d.wszCategory,
+                   d.vVersion.dwVersionMS, d.vVersion.dwVersionLS, d.guidObject.Data1, d.guidClass.Data1);
+            IStream_Release(st);
+        }
+        IDirectMusicObject_Release(o);
+        IDirectMusicSegment8_Release(s);
+    }
+}
+int main(int argc, char **argv)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+    LoadLibraryA("dsound.dll");     /* (reAL's takes DirectMusic's classes over when it is loaded) */
+    CoInitialize(NULL);
+    if (argc < 2) { printf("segtest set|clone|load|desc\n"); return 1; }
+    if (!strcmp(argv[1], "set")) set();
+    else if (!strcmp(argv[1], "clone")) clone();
+    else if (!strcmp(argv[1], "load")) load();
+    else if (!strcmp(argv[1], "desc")) desc();
+    printf("done\n");
+    return 0;
+}

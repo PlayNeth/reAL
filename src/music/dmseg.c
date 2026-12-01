@@ -36,6 +36,7 @@ static const dm_guid CLSID_BandTrack    = { 0xd2ac2894, 0xb39b, 0x11d1, { 0x87, 
 static const dm_guid CLSID_ChordTrack   = { 0xd2ac288b, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const dm_guid CLSID_CommandTrack = { 0xd2ac288c, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const dm_guid CLSID_PatternTrack = { 0xd2ac2897, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+static const dm_guid CLSID_MelodyTrack  = { 0xb0684266, 0xb57f, 0x11d2, { 0x97, 0xf9, 0x00, 0xc0, 0x4f, 0xa3, 0x6e, 0x58 } };
 static const dm_guid CLSID_MotifTrack   = { 0xd2ac288e, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const dm_guid CLSID_StyleTrack   = { 0xd2ac288d, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const dm_guid CLSID_MuteTrack    = { 0xd2ac2898, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
@@ -1053,9 +1054,16 @@ static void load_track(dm_segment *s, rd r, const dm_loadcb *cb)
     int have_hdr = 0;
     rd c;
     while (next_chunk(&r, &id, &c, &type)) {
-        if (id == FCC('t','r','k','h') && c.e - c.p >= 32) {
-            get_guid(&t.clsid, c.p);
-            t.position = u32(c.p + 16); t.group = u32(c.p + 20); ckid = u32(c.p + 24); fcc = u32(c.p + 28);
+        if (id == FCC('t','r','k','h')) {         /* (7731df88: what is there of it, the rest zero) */
+            uint8_t h[32] = { 0 };
+            memcpy(h, c.p, (size_t)(c.e - c.p) < sizeof(h) ? (size_t)(c.e - c.p) : sizeof(h));
+            get_guid(&t.clsid, h);
+            t.position = u32(h + 16); t.group = u32(h + 20); ckid = u32(h + 24); fcc = u32(h + 28);
+            /* 77313379: a header naming neither a chunk nor a list fails the Load (DMUS_E_INVALID_TRACK_HDR) */
+            if (!ckid && !fcc) { s->loaderr = (int32_t)0x88781157; return; }
+            /* 77312a3e: a class that can't be made: the track is left out (DMUS_S_PARTIALLOAD) */
+            /* (the melody formulation track is dmcompos's, which reDM has no player for: kept as it was, empty) */
+            if (dm_track_class_kind(&t.clsid) < 0 && !guid_eq(&t.clsid, &CLSID_MelodyTrack)) { s->partial = 1; return; }
             have_hdr = 1;
         } else if (id == FCC('t','r','k','x') && c.e - c.p >= 8) {
             t.config = u32(c.p); t.priority = u32(c.p + 4);
@@ -1298,10 +1306,13 @@ dm_segment *dm_segment_load_cb(const void *data, size_t size, const dm_loadcb *c
     dm_segment *s = calloc(1, sizeof(*s));
     if (!s) return NULL;
     s->refs = 1;
+    s->length = 1;              /* (773113aa: the constructor's; Load writes the header only from a 'segh') */
+    s->nohdr = 1;
     rd c;
     while (next_chunk(&r, &id, &c, &type)) {
         if (id == FCC('s','e','g','h')) {
             uint8_t h[0x40] = { 0 };
+            s->nohdr = 0;
             memcpy(h, c.p, (size_t)(c.e - c.p) < sizeof(h) ? (size_t)(c.e - c.p) : sizeof(h));
             s->repeats = u32(h); s->length = (int32_t)u32(h + 4); s->playstart = (int32_t)u32(h + 8);
             s->loopstart = (int32_t)u32(h + 12); s->loopend = (int32_t)u32(h + 16); s->resolution = u32(h + 20);
