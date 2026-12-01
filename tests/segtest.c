@@ -4,7 +4,9 @@
  *   segtest clone     what a clone keeps of the descriptor
  *   segtest load      Load of forms with and without a header, an unknown form, a short stream, bad track headers,
  *                     an unknown track class; a graph set before a Load; GetAudioPathConfig
- *   segtest desc      ParseDescriptor of the same kinds of data */
+ *   segtest desc      ParseDescriptor of the same kinds of data
+ *   segtest zombie <dir>  two segments referring to each other (cases.py zombie), let go of by the loader and
+ *                     collected, then zombied as the loader does it: what each method answers (77313061) */
 #define COBJMACROS
 #include <windows.h>
 #include <stdio.h>
@@ -274,16 +276,101 @@ static void desc(void)
         IDirectMusicSegment8_Release(s);
     }
 }
+static void zombie(const char *dir)
+{
+    IDirectMusicLoader8 *l = NULL;
+    IDirectMusicSegment8 *a = NULL, *b = NULL;
+    WCHAR d[MAX_PATH];
+    MultiByteToWideChar(CP_ACP, 0, dir, -1, d, MAX_PATH);
+    CoCreateInstance(&CLSID_DirectMusicLoader, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicLoader8, (void **)&l);
+    IDirectMusicLoader8_SetSearchDirectory(l, &GUID_DirectMusicAllTypes, d, FALSE);
+    printf("load zA %08lx\n", IDirectMusicLoader8_LoadObjectFromFile(l, &CLSID_DirectMusicSegment, &IID_IDirectMusicSegment8, L"zA.sgt", (void **)&a));
+    printf("load zB %08lx\n", IDirectMusicLoader8_LoadObjectFromFile(l, &CLSID_DirectMusicSegment, &IID_IDirectMusicSegment8, L"zB.sgt", (void **)&b));
+    if (!a || !b) return;
+    show(b, "zB before");
+    printf("ReleaseObjectByUnknown(zA) %08lx\n", IDirectMusicLoader8_ReleaseObjectByUnknown(l, (IUnknown *)a));
+    IDirectMusicSegment8_Release(a); a = NULL;
+    /* (zB's track loaded zA again while zA was still loading: the cache holds that one) */
+    printf("load zA again %08lx\n", IDirectMusicLoader8_LoadObjectFromFile(l, &CLSID_DirectMusicSegment, &IID_IDirectMusicSegment8, L"zA.sgt", (void **)&a));
+    if (a) {
+        printf("ReleaseObjectByUnknown(zA) %08lx\n", IDirectMusicLoader8_ReleaseObjectByUnknown(l, (IUnknown *)a));
+        IDirectMusicSegment8_Release(a);
+    }
+    printf("ReleaseObjectByUnknown(zB) %08lx\n", IDirectMusicLoader8_ReleaseObjectByUnknown(l, (IUnknown *)b));
+    IDirectMusicLoader8_CollectGarbage(l);
+    printf("collected\n");
+    /* (the collection leaves zB alone: the cache's second zA still reaches it.  The loader's call, made directly:
+     * IDirectMusicObjectP::Zombie, its fourth method) */
+    static const GUID objp = { 0x6a20c217, 0xeb3e, 0x40ec, { 0x9f, 0x3a, 0x92, 0x05, 0x08, 0x70, 0x2b, 0x5e } };
+    IUnknown *zp = NULL;
+    printf("QueryInterface(IDirectMusicObjectP) %08lx\n", IDirectMusicSegment8_QueryInterface(b, &objp, (void **)&zp));
+    if (zp) {
+        ((void (WINAPI *)(IUnknown *))(*(void ***)zp)[3])(zp);
+        printf("Zombie\n");
+        IUnknown_Release(zp);
+    }
+    MUSIC_TIME t = 5, u = 6; DWORD v = 7;
+    IDirectMusicTrack *tr = NULL; IDirectMusicGraph *g = NULL; IUnknown *c = NULL; IDirectMusicSegment *cl = NULL;
+    printf("GetLength %08lx\n", IDirectMusicSegment8_GetLength(b, &t));
+    printf("SetLength %08lx\n", IDirectMusicSegment8_SetLength(b, 100));
+    printf("GetRepeats %08lx\n", IDirectMusicSegment8_GetRepeats(b, &v));
+    printf("SetRepeats %08lx\n", IDirectMusicSegment8_SetRepeats(b, 1));
+    printf("GetDefaultResolution %08lx\n", IDirectMusicSegment8_GetDefaultResolution(b, &v));
+    printf("SetDefaultResolution %08lx\n", IDirectMusicSegment8_SetDefaultResolution(b, 0));
+    printf("GetTrack %08lx\n", IDirectMusicSegment8_GetTrack(b, &GUID_NULL, 0xffffffff, 0, &tr));
+    if (tr) IDirectMusicTrack_Release(tr), tr = NULL;
+    printf("GetGraph %08lx\n", IDirectMusicSegment8_GetGraph(b, &g));
+    if (g) IDirectMusicGraph_Release(g), g = NULL;
+    printf("SetGraph %08lx\n", IDirectMusicSegment8_SetGraph(b, NULL));
+    printf("AddNotificationType %08lx\n", IDirectMusicSegment8_AddNotificationType(b, &GUID_NOTIFICATION_SEGMENT));
+    printf("RemoveNotificationType %08lx\n", IDirectMusicSegment8_RemoveNotificationType(b, &GUID_NOTIFICATION_SEGMENT));
+    DMUS_TEMPO_PARAM tp;
+    printf("GetParam %08lx\n", IDirectMusicSegment8_GetParam(b, &GUID_TempoParam, 0xffffffff, 0, 0, NULL, &tp));
+    printf("SetParam %08lx\n", IDirectMusicSegment8_SetParam(b, &GUID_EnableTempo, 0xffffffff, 0, 0, NULL));
+    printf("Clone %08lx\n", IDirectMusicSegment8_Clone(b, 0, 0, &cl));
+    if (cl) IDirectMusicSegment_Release(cl);
+    printf("SetStartPoint %08lx\n", IDirectMusicSegment8_SetStartPoint(b, 0));
+    printf("GetStartPoint %08lx\n", IDirectMusicSegment8_GetStartPoint(b, &t));
+    printf("SetLoopPoints %08lx\n", IDirectMusicSegment8_SetLoopPoints(b, 0, 0));
+    printf("GetLoopPoints %08lx\n", IDirectMusicSegment8_GetLoopPoints(b, &t, &u));
+    DWORD pch[1] = { 0 };
+    printf("SetPChannelsUsed %08lx\n", IDirectMusicSegment8_SetPChannelsUsed(b, 1, pch));
+    printf("SetTrackConfig %08lx\n", IDirectMusicSegment8_SetTrackConfig(b, &GUID_NULL, 0xffffffff, 0, 0, 0));
+    printf("GetAudioPathConfig %08lx\n", IDirectMusicSegment8_GetAudioPathConfig(b, &c));
+    if (c) IUnknown_Release(c);
+    IDirectMusicObject *o = NULL;
+    IPersistStream *ps = NULL;
+    printf("QueryInterface(object) %08lx\n", IDirectMusicSegment8_QueryInterface(b, &IID_IDirectMusicObject, (void **)&o));
+    if (o) {
+        DMUS_OBJECTDESC desc;
+        memset(&desc, 0, sizeof(desc)); desc.dwSize = sizeof(desc);
+        printf("GetDescriptor %08lx\n", IDirectMusicObject_GetDescriptor(o, &desc));
+        printf("SetDescriptor %08lx\n", IDirectMusicObject_SetDescriptor(o, &desc));
+        IDirectMusicObject_Release(o);
+    }
+    printf("QueryInterface(persist) %08lx\n", IDirectMusicSegment8_QueryInterface(b, &IID_IPersistStream, (void **)&ps));
+    if (ps) {
+        CLSID cls;
+        ULARGE_INTEGER sz;
+        printf("GetClassID %08lx\n", IPersistStream_GetClassID(ps, &cls));
+        printf("IsDirty %08lx\n", IPersistStream_IsDirty(ps));
+        printf("GetSizeMax %08lx\n", IPersistStream_GetSizeMax(ps, &sz));
+        IPersistStream_Release(ps);
+    }
+    IDirectMusicSegment8_Release(b);
+    IDirectMusicLoader8_Release(l);
+}
 int main(int argc, char **argv)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     LoadLibraryA("dsound.dll");     /* (reAL's takes DirectMusic's classes over when it is loaded) */
     CoInitialize(NULL);
-    if (argc < 2) { printf("segtest set|clone|load|desc\n"); return 1; }
+    if (argc < 2) { printf("segtest set|clone|load|desc|zombie <dir>\n"); return 1; }
     if (!strcmp(argv[1], "set")) set();
     else if (!strcmp(argv[1], "clone")) clone();
     else if (!strcmp(argv[1], "load")) load();
     else if (!strcmp(argv[1], "desc")) desc();
+    else if (!strcmp(argv[1], "zombie")) zombie(argc > 2 ? argv[2] : ".");
     printf("done\n");
     return 0;
 }

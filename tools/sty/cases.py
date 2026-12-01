@@ -910,7 +910,20 @@ def case_toolgraph(out):
     seg.extra = [graph]
     return {'tgraph.sgt': seg.build()}
 
-CASES = {'toolgraph': case_toolgraph, 'segpath': case_segpath, 'clocktracks': case_clocktracks, 'scripttrack': case_scripttrack, 'scriptref': case_scriptref, 'scriptauto': case_scriptauto, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
+def case_zombie(out):
+    """two segments whose segment trigger tracks refer to each other by file (tests/segtest.c zombie): a cycle the
+    loader's garbage collection breaks by zombieing both"""
+    SEG = CLSID['segment']
+    def seg(name, guid, other):
+        g = Segment(guid, name, BAR)
+        g.tempo([(0, 120.0)])
+        g.seq([(0, 200, 0, 0x90, 60, 100)])
+        g.segtrigger([(768, 768, 0x80, 0, objref(SEG, file=other))])
+        return g.build()
+    return {'zA.sgt': seg('zA', '8f6d1a10-1500-4000-8000-000000000001', 'zB.sgt'),
+            'zB.sgt': seg('zB', '8f6d1a10-1500-4000-8000-000000000002', 'zA.sgt')}
+
+CASES = {'zombie': case_zombie, 'toolgraph': case_toolgraph, 'segpath': case_segpath, 'clocktracks': case_clocktracks, 'scripttrack': case_scripttrack, 'scriptref': case_scriptref, 'scriptauto': case_scriptauto, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
          'wavemute': case_wavemute, 'seqmute': case_seqmute, 'comstyle': case_comstyle, 'loop': case_loop, 'markers': case_markers, 'dx7': case_dx7, 'twostyles': case_twostyles, 'twots': case_twots, 'mute': case_mute, 'long': case_long,
 'basic': case_basic, 'params': case_params, 'mix1': lambda o: case_mix(o, 1), 'mix2': lambda o: case_mix(o, 2),
          'mix3': lambda o: case_mix(o, 3)}

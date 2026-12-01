@@ -371,6 +371,7 @@ static IPersistStreamVtbl trp_vtbl = { trp_qi, trp_addref, trp_release, trp_getc
 /* 77313113 GetTrack: the index-th track of the class (GUID_NULL: any) in the group */
 static HRESULT WINAPI seg_gettrack(IDirectMusicSegment8 *i, REFGUID g, DWORD gb, DWORD n, IDirectMusicTrack **t)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!t || IsBadWritePtr(t, sizeof(*t))) return E_POINTER;
     if (!g) return DMUS_E_NOT_FOUND;
     HRESULT hr = DMUS_E_NOT_FOUND;
@@ -391,6 +392,7 @@ static HRESULT WINAPI seg_gettrack(IDirectMusicSegment8 *i, REFGUID g, DWORD gb,
 /* 773119c5 GetTrackGroup */
 static HRESULT WINAPI seg_gettrackgroup(IDirectMusicSegment8 *i, IDirectMusicTrack *t, DWORD *g)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!t || !g || IsBadWritePtr(g, sizeof(*g))) return E_POINTER;
     rm_track *r = unsafe_track((IUnknown *)t);
     if (!r) return DMUS_E_NOT_FOUND;
@@ -405,6 +407,7 @@ static HRESULT WINAPI seg_gettrackgroup(IDirectMusicSegment8 *i, IDirectMusicTra
  * takes the segment's notification types.  Only reDM's own tracks can go in. */
 static HRESULT WINAPI seg_inserttrack(IDirectMusicSegment8 *i, IDirectMusicTrack *t, DWORD g)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!t || IsBadReadPtr(t, sizeof(void *))) return E_POINTER;
     if (!g) return E_INVALIDARG;
     rm_track *r = unsafe_track((IUnknown *)t);
@@ -420,6 +423,7 @@ static HRESULT WINAPI seg_inserttrack(IDirectMusicSegment8 *i, IDirectMusicTrack
 /* 77311c54 RemoveTrack: S_FALSE when the track is not in the segment */
 static HRESULT WINAPI seg_removetrack(IDirectMusicSegment8 *i, IDirectMusicTrack *t)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!t || IsBadReadPtr(t, sizeof(void *))) return E_POINTER;
     rm_track *r = unsafe_track((IUnknown *)t);
     if (!r) return S_FALSE;
@@ -441,6 +445,7 @@ static HRESULT WINAPI seg_removetrack(IDirectMusicSegment8 *i, IDirectMusicTrack
 /* 77313a27 Clone */
 static HRESULT WINAPI seg_clone(IDirectMusicSegment8 *i, MUSIC_TIME a, MUSIC_TIME b, IDirectMusicSegment **o)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!o || IsBadWritePtr(o, sizeof(*o))) return E_POINTER;
     int hr = E_FAIL;
     dm_engine_lock();

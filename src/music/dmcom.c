@@ -60,7 +60,9 @@ typedef struct {
     IDirectMusicSegment8 IDirectMusicSegment8_iface;
     IDirectMusicObject IDirectMusicObject_iface;
     IPersistStream IPersistStream_iface;
+    IUnknown IDirectMusicObjectP_iface;     /* the loader's Zombie */
     LONG ref;
+    BOOL zombie;                            /* +0x3b0: let go of by the loader's garbage collection (77313061) */
     dm_segment *seg;
     DMUS_OBJECTDESC desc;
     IDirectMusicGraph *graph;               /* +0x44 SetGraph (a segment state starts with a clone of it) */

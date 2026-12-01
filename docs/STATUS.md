@@ -1226,8 +1226,11 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
   are downloaded from it (reDM skipped the chunk); with two, the last. One that can't be read fails the Load with
   DMUS_E_DESCEND_CHUNK_FAIL, the MIDI data loaded before it kept. An RMID with no MIDI file in its 'data' loads
   empty, S_OK (reDM failed it). `tests/rmidtest.c`, beside bells.dls in a prefix with no gm.dls.
-- Not done: the zombie state of an object let go by the loader, and the neighbours of a PChannel assigned alone
-  (dmime plays them on port 0, group 0).
+- A segment's zombie state (IDirectMusicObjectP::Zombie, 77313061, from the loader's garbage collection): its
+  tracks, audiopath configuration and graph let go, and from then every method but InitPlay, Save and GetSizeMax
+  answers DMUS_S_GARBAGE_COLLECTED (SetTrackConfig after its GUID tests). reDM had it for scripts only.
+  (segtest zombie: the loader's call made directly.)
+- Not done: the neighbours of a PChannel assigned alone (dmime plays them on port 0, group 0).
 
 ## Remaining, in the agreed order
 

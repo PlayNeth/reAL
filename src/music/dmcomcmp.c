@@ -13,6 +13,8 @@ typedef struct rm_chordmap {
     LONG ref;
     dmc_chordmap *m;
 } rm_chordmap;
+/* a success that wrote its output: not a zombie segment's DMUS_S_GARBAGE_COLLECTED (it writes nothing) */
+static BOOL LIVE_OK(HRESULT hr) { return SUCCEEDED(hr) && hr != (HRESULT)0x08781216; }
 static rm_chordmap *cmp(IDirectMusicChordMap *i) { return impl_from(i, rm_chordmap, IDirectMusicChordMap_iface); }
 static rm_chordmap *cmo(IDirectMusicObject *i) { return impl_from(i, rm_chordmap, IDirectMusicObject_iface); }
 static rm_chordmap *cms(IPersistStream *i) { return impl_from(i, rm_chordmap, IPersistStream_iface); }
@@ -425,7 +427,7 @@ static HRESULT WINAPI cpo_autotransition(IDirectMusicComposer *i, IDirectMusicPe
             return hr;
         }
         MUSIC_TIME len;
-        if ((fl & 0x400) && SUCCEEDED(IDirectMusicSegment_GetLength(fromseg, &len))) { mt = len - 1; start = 0; }
+        if ((fl & 0x400) && LIVE_OK(IDirectMusicSegment_GetLength(fromseg, &len))) { mt = len - 1; start = 0; }
     } else st = NULL;
     IDirectMusicStyle *style = NULL;
     if (FAILED(IDirectMusicPerformance8_GetParam(pf, &GUID_IDirectMusicStyle, 0xffffffff, DMUS_SEG_ANYTRACK, mt, NULL, &style))) style = NULL;
@@ -446,7 +448,7 @@ static HRESULT WINAPI cpo_autotransition(IDirectMusicComposer *i, IDirectMusicPe
     dm_chord_key fk, tk;
     if (FAILED(IDirectMusicPerformance8_GetParam(pf, &GUID_ChordParam, 0xffffffff, DMUS_SEG_ANYTRACK, mt, NULL, (DMUS_CHORD_KEY *)&fk))) key_m7(&fk);
     IDirectMusicSegment *tks = (((fl & 0x1000) || isintro) && to) ? to : fromseg;
-    if (!tks || FAILED(IDirectMusicSegment_GetParam(tks, &GUID_ChordParam, 0xffffffff, DMUS_SEG_ANYTRACK, 0, NULL, (DMUS_CHORD_KEY *)&tk))) key_default(&tk);
+    if (!tks || !LIVE_OK(IDirectMusicSegment_GetParam(tks, &GUID_ChordParam, 0xffffffff, DMUS_SEG_ANYTRACK, 0, NULL, (DMUS_CHORD_KEY *)&tk))) key_default(&tk);
     struct dms_style *sx = style ? style_hold_of(style) : NULL;
     if (!sx || (fl & 0x400)) {
         hr = cpo_transition(i, st ? fromseg : NULL, to, st ? mt - start : 0, cmd, fl, cm, trans);
@@ -482,10 +484,10 @@ static HRESULT WINAPI cpo_autotransition(IDirectMusicComposer *i, IDirectMusicPe
     if (SUCCEEDED(hr)) {
         if (*trans && to) {
             DMUS_COMMAND_PARAM_2 nx;
-            if (SUCCEEDED(IDirectMusicSegment_GetParam(to, &GUID_CommandParam2, 0xffffffff, DMUS_SEG_ANYTRACK, 0, NULL, &nx)))
+            if (LIVE_OK(IDirectMusicSegment_GetParam(to, &GUID_CommandParam2, 0xffffffff, DMUS_SEG_ANYTRACK, 0, NULL, &nx)))
                 IDirectMusicSegment_SetParam(*trans, &GUID_CommandParamNext, 0xffffffff, 0, 0, &nx);
             DWORD res;
-            if (SUCCEEDED(IDirectMusicSegment_GetDefaultResolution(to, &res))) IDirectMusicSegment_SetDefaultResolution(*trans, res);
+            if (LIVE_OK(IDirectMusicSegment_GetDefaultResolution(to, &res))) IDirectMusicSegment_SetDefaultResolution(*trans, res);
         }
         if (fl & 0x400) segf |= 0x800000;
         if (fl & 0x800) segf |= 0x1000000;

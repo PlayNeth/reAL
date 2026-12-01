@@ -8,6 +8,9 @@ static rm_segment *unsafe_segment(IUnknown *u)
     return s ? sgm(s) : NULL;
 }
 
+#define S_ZOMBIE_SEG ((HRESULT)0x08781216)     /* DMUS_S_GARBAGE_COLLECTED: every method but these, InitPlay and
+                                                 * IPersistStream's Save and GetSizeMax */
+static const GUID G_SegObjectP = { 0x6a20c217, 0xeb3e, 0x40ec, { 0x9f, 0x3a, 0x92, 0x05, 0x08, 0x70, 0x2b, 0x5e } };
 static HRESULT WINAPI seg_qi(IDirectMusicSegment8 *i, REFIID riid, void **out)
 {
     rm_segment *s = sgm(i);
@@ -16,6 +19,7 @@ static HRESULT WINAPI seg_qi(IDirectMusicSegment8 *i, REFIID riid, void **out)
     else if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDirectMusicSegment)) *out = &s->IDirectMusicSegment8_iface;
     else if (IsEqualIID(riid, &IID_IDirectMusicObject)) *out = &s->IDirectMusicObject_iface;
     else if (IsEqualIID(riid, &IID_IPersistStream) || IsEqualIID(riid, &IID_IPersist)) *out = &s->IPersistStream_iface;
+    else if (IsEqualIID(riid, &G_SegObjectP)) *out = &s->IDirectMusicObjectP_iface;
     else if (IsEqualIID(riid, &IID_IDispatch)) {
         if (!s->autod && !(s->autod = rm_auto_new((IUnknown *)&s->IDirectMusicSegment8_iface, RM_AUTO_SEGMENT))) { *out = NULL; return E_OUTOFMEMORY; }
         *out = s->autod;
@@ -46,10 +50,11 @@ static ULONG WINAPI seg_release(IDirectMusicSegment8 *i)
 /* reAL: the engine segment read with the engine lock held: a Load on another thread replaces (and may free) it */
 #define SEG_GET(i, field, out) do { dm_engine_lock(); dm_segment *g_ = sgm(i)->seg; (out) = g_ ? g_->field : 0; dm_engine_unlock(); } while (0)
 #define SEG_SET(i, field, v) do { dm_engine_lock(); dm_segment *g_ = sgm(i)->seg; if (g_) g_->field = (v); dm_engine_unlock(); } while (0)
-static HRESULT WINAPI seg_getlength(IDirectMusicSegment8 *i, MUSIC_TIME *t) { if (!t) return E_POINTER; SEG_GET(i, length, *t); return S_OK; }
+static HRESULT WINAPI seg_getlength(IDirectMusicSegment8 *i, MUSIC_TIME *t) { if (sgm(i)->zombie) return S_ZOMBIE_SEG; if (!t) return E_POINTER; SEG_GET(i, length, *t); return S_OK; }
 /* 77311636: not at or before the start point, nor before the loop's end */
 static HRESULT WINAPI seg_setlength(IDirectMusicSegment8 *i, MUSIC_TIME t)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (t <= 0) return E_INVALIDARG;
     HRESULT hr = S_OK;
     dm_engine_lock();
@@ -58,10 +63,10 @@ static HRESULT WINAPI seg_setlength(IDirectMusicSegment8 *i, MUSIC_TIME t)
     dm_engine_unlock();
     return hr;
 }
-static HRESULT WINAPI seg_getrepeats(IDirectMusicSegment8 *i, DWORD *r) { if (!r) return E_POINTER; SEG_GET(i, repeats, *r); return S_OK; }
-static HRESULT WINAPI seg_setrepeats(IDirectMusicSegment8 *i, DWORD r) { SEG_SET(i, repeats, r); return S_OK; }
-static HRESULT WINAPI seg_getres(IDirectMusicSegment8 *i, DWORD *r) { if (!r) return E_POINTER; SEG_GET(i, resolution, *r); return S_OK; }
-static HRESULT WINAPI seg_setres(IDirectMusicSegment8 *i, DWORD r) { SEG_SET(i, resolution, r); return S_OK; }
+static HRESULT WINAPI seg_getrepeats(IDirectMusicSegment8 *i, DWORD *r) { if (sgm(i)->zombie) return S_ZOMBIE_SEG; if (!r) return E_POINTER; SEG_GET(i, repeats, *r); return S_OK; }
+static HRESULT WINAPI seg_setrepeats(IDirectMusicSegment8 *i, DWORD r) { if (sgm(i)->zombie) return S_ZOMBIE_SEG; SEG_SET(i, repeats, r); return S_OK; }
+static HRESULT WINAPI seg_getres(IDirectMusicSegment8 *i, DWORD *r) { if (sgm(i)->zombie) return S_ZOMBIE_SEG; if (!r) return E_POINTER; SEG_GET(i, resolution, *r); return S_OK; }
+static HRESULT WINAPI seg_setres(IDirectMusicSegment8 *i, DWORD r) { if (sgm(i)->zombie) return S_ZOMBIE_SEG; SEG_SET(i, resolution, r); return S_OK; }
 static HRESULT WINAPI seg_gettrack(IDirectMusicSegment8 *i, REFGUID g, DWORD gb, DWORD n, IDirectMusicTrack **t);
 static HRESULT WINAPI seg_gettrackgroup(IDirectMusicSegment8 *i, IDirectMusicTrack *t, DWORD *g);
 static HRESULT WINAPI seg_inserttrack(IDirectMusicSegment8 *i, IDirectMusicTrack *t, DWORD g);
@@ -70,6 +75,7 @@ static HRESULT WINAPI seg_initplay(IDirectMusicSegment8 *i, IDirectMusicSegmentS
 /* 77311edc GetGraph, 77311f48 SetGraph: a segment state starts with a clone of the graph (tops_state_graph) */
 static HRESULT WINAPI seg_getgraph(IDirectMusicSegment8 *i, IDirectMusicGraph **g)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (IsBadWritePtr(g, sizeof(*g))) return E_POINTER;
     rm_segment *s = sgm(i);
     dm_engine_lock();
@@ -80,6 +86,7 @@ static HRESULT WINAPI seg_getgraph(IDirectMusicSegment8 *i, IDirectMusicGraph **
 }
 static HRESULT WINAPI seg_setgraph(IDirectMusicSegment8 *i, IDirectMusicGraph *g)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (g && (IsBadReadPtr(g, 4) || IsBadReadPtr(*(void **)g, 4) || IsBadCodePtr(**(FARPROC **)g))) return E_POINTER;
     rm_segment *s = sgm(i);
     if (g) IDirectMusicGraph_AddRef(g);
@@ -101,8 +108,8 @@ static HRESULT seg_notif(IDirectMusicSegment8 *i, REFGUID g, int add)
     dm_engine_unlock();
     return hr;
 }
-static HRESULT WINAPI seg_addnotif(IDirectMusicSegment8 *i, REFGUID g) { return seg_notif(i, g, 1); }
-static HRESULT WINAPI seg_remnotif(IDirectMusicSegment8 *i, REFGUID g) { return seg_notif(i, g, 0); }
+static HRESULT WINAPI seg_addnotif(IDirectMusicSegment8 *i, REFGUID g) { if (sgm(i)->zombie) return S_ZOMBIE_SEG; return seg_notif(i, g, 1); }
+static HRESULT WINAPI seg_remnotif(IDirectMusicSegment8 *i, REFGUID g) { if (sgm(i)->zombie) return S_ZOMBIE_SEG; return seg_notif(i, g, 0); }
 /* ------------------------------------------------------------------ Get/SetParam */
 #define DMG(n, a, b, c, d0, d1, d2, d3, d4, d5, d6, d7) static const GUID n = { a, b, c, { d0, d1, d2, d3, d4, d5, d6, d7 } }
 DMG(G_TempoParam, 0xd2ac28a5, 0xb39b, 0x11d1, 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd);
@@ -215,6 +222,7 @@ static void prm_drop(int prm, dm_dltarget *dt, void *data)
 
 static HRESULT WINAPI seg_getparam(IDirectMusicSegment8 *i, REFGUID g, DWORD gb, DWORD n, MUSIC_TIME t, MUSIC_TIME *nx, void *p)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     char b[64];
     if (!g || IsBadReadPtr(g, sizeof(GUID))) return E_POINTER;
     if (!sgm(i)->seg) return DMUS_E_TRACK_NOT_FOUND;
@@ -231,6 +239,7 @@ static HRESULT WINAPI seg_getparam(IDirectMusicSegment8 *i, REFGUID g, DWORD gb,
 }
 static HRESULT WINAPI seg_setparam(IDirectMusicSegment8 *i, REFGUID g, DWORD gb, DWORD n, MUSIC_TIME t, void *p)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     char b[64];
     if (!g || IsBadReadPtr(g, sizeof(GUID))) return E_POINTER;
     if (!sgm(i)->seg) return DMUS_E_TRACK_NOT_FOUND;
@@ -249,6 +258,7 @@ static HRESULT WINAPI seg_setparam(IDirectMusicSegment8 *i, REFGUID g, DWORD gb,
 static HRESULT WINAPI seg_clone(IDirectMusicSegment8 *i, MUSIC_TIME a, MUSIC_TIME b, IDirectMusicSegment **o);
 static HRESULT WINAPI seg_setstart(IDirectMusicSegment8 *i, MUSIC_TIME t)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     HRESULT hr = S_OK;
     dm_engine_lock();
     dm_segment *s = sgm(i)->seg;
@@ -258,9 +268,10 @@ static HRESULT WINAPI seg_setstart(IDirectMusicSegment8 *i, MUSIC_TIME t)
     dm_engine_unlock();
     return hr;
 }
-static HRESULT WINAPI seg_getstart(IDirectMusicSegment8 *i, MUSIC_TIME *t) { if (!t) return E_POINTER; SEG_GET(i, playstart, *t); return S_OK; }
+static HRESULT WINAPI seg_getstart(IDirectMusicSegment8 *i, MUSIC_TIME *t) { if (sgm(i)->zombie) return S_ZOMBIE_SEG; if (!t) return E_POINTER; SEG_GET(i, playstart, *t); return S_OK; }
 static HRESULT WINAPI seg_setloop(IDirectMusicSegment8 *i, MUSIC_TIME a, MUSIC_TIME b)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     HRESULT hr = S_OK;
     dm_engine_lock();
     dm_segment *s = sgm(i)->seg;
@@ -272,12 +283,14 @@ static HRESULT WINAPI seg_setloop(IDirectMusicSegment8 *i, MUSIC_TIME a, MUSIC_T
 }
 static HRESULT WINAPI seg_getloop(IDirectMusicSegment8 *i, MUSIC_TIME *a, MUSIC_TIME *b)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!a || !b) return E_POINTER;
     SEG_GET(i, loopstart, *a); SEG_GET(i, loopend, *b);
     return S_OK;
 }
 static HRESULT WINAPI seg_setpch(IDirectMusicSegment8 *i, DWORD n, DWORD *p)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!n) return S_OK;
     if (!p) return E_INVALIDARG;
     if (n > 0x3fffffff || IsBadReadPtr(p, n * sizeof(DWORD))) return E_POINTER;    /* (a count whose size wraps) */
@@ -290,6 +303,8 @@ static HRESULT WINAPI seg_setpch(IDirectMusicSegment8 *i, DWORD n, DWORD *p)
 static HRESULT WINAPI seg_settrackcfg(IDirectMusicSegment8 *i, REFGUID g, DWORD gb, DWORD n, DWORD on, DWORD off)
 {
     if (!g || IsBadReadPtr(g, sizeof(GUID))) return E_POINTER;
+    if (IsEqualGUID(g, &GUID_NULL)) return E_INVALIDARG;       /* (7731245b: both before the zombie test) */
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!sgm(i)->seg) return DMUS_E_TRACK_NOT_FOUND;
     dm_engine_lock();
     HRESULT hr = dm_segment_set_trackconfig(sgm(i)->seg, (const dm_guid *)g, gb, n, on, off);
@@ -299,6 +314,7 @@ static HRESULT WINAPI seg_settrackcfg(IDirectMusicSegment8 *i, REFGUID g, DWORD 
 /* 77312572 */
 static HRESULT WINAPI seg_getapconfig(IDirectMusicSegment8 *i, IUnknown **c)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!c) return E_POINTER;
     dm_engine_lock();               /* (a Load on another thread may replace it) */
     IUnknown *cfg = sgm(i)->apcfg;
@@ -324,6 +340,7 @@ HRESULT rm_segment_recompose(IUnknown *u)
 }
 static HRESULT WINAPI seg_compose(IDirectMusicSegment8 *i, MUSIC_TIME t, IDirectMusicSegment *a, IDirectMusicSegment *b, IDirectMusicSegment **c)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if ((a && (IsBadReadPtr(a, 4) || IsBadReadPtr(*(void **)a, 4))) || (b && (IsBadReadPtr(b, 4) || IsBadReadPtr(*(void **)b, 4))) ||
         (c && IsBadWritePtr(c, 4)))
         return E_POINTER;
@@ -360,6 +377,7 @@ static rm_path *unsafe_path(IUnknown *u);
  * without such tracks succeeds */
 static HRESULT WINAPI seg_download(IDirectMusicSegment8 *i, IUnknown *target)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!target) return E_POINTER;
     HRESULT hr = seg_setparam(i, &G_DownloadToAudioPath, 0xffffffff, DM_SEG_ALLTRACKS, 0, target);
     if (hr == DMUS_E_TRACK_NOT_FOUND) hr = S_OK;
@@ -368,10 +386,33 @@ static HRESULT WINAPI seg_download(IDirectMusicSegment8 *i, IUnknown *target)
 }
 static HRESULT WINAPI seg_unload(IDirectMusicSegment8 *i, IUnknown *target)
 {
+    if (sgm(i)->zombie) return S_ZOMBIE_SEG;
     if (!target) return E_POINTER;
     HRESULT hr = seg_setparam(i, &G_UnloadFromAudioPath, 0xffffffff, DM_SEG_ALLTRACKS, 0, target);
     return hr == DMUS_E_TRACK_NOT_FOUND ? S_OK : hr;
 }
+/* IDirectMusicObjectP: the loader's Zombie, 77313061 -> 77312fe5(1): the tracks, the audiopath configuration and the
+ * graph let go of (what kept a cycle of objects alive), and every method answering DMUS_S_GARBAGE_COLLECTED from then */
+static rm_segment *sgz(IUnknown *i) { return impl_from(i, rm_segment, IDirectMusicObjectP_iface); }
+static HRESULT WINAPI sgz_qi(IUnknown *i, REFIID r, void **o) { return seg_qi(&sgz(i)->IDirectMusicSegment8_iface, r, o); }
+static ULONG WINAPI sgz_addref(IUnknown *i) { return seg_addref(&sgz(i)->IDirectMusicSegment8_iface); }
+static ULONG WINAPI sgz_release(IUnknown *i) { return seg_release(&sgz(i)->IDirectMusicSegment8_iface); }
+static void WINAPI sgz_zombie(IUnknown *i)
+{
+    rm_segment *s = sgz(i);
+    dm_engine_lock();                   /* (as RemoveTrack lets go of a track) */
+    dm_segment *g = s->seg;
+    while (g && g->ntracks) dm_track_release(g->tracks[--g->ntracks].t);
+    IUnknown *cfg = s->apcfg;
+    IDirectMusicGraph *gr = s->graph;
+    s->apcfg = NULL; s->graph = NULL;
+    s->zombie = TRUE;
+    dm_engine_unlock();
+    if (cfg) IUnknown_Release(cfg);
+    if (gr) IDirectMusicGraph_Release(gr);
+}
+static const struct { void *qi, *addref, *release, *zombie; } sgz_vtbl = { sgz_qi, sgz_addref, sgz_release, sgz_zombie };
+
 static IDirectMusicSegment8Vtbl seg_vtbl = { seg_qi, seg_addref, seg_release, seg_getlength, seg_setlength, seg_getrepeats,
     seg_setrepeats, seg_getres, seg_setres, seg_gettrack, seg_gettrackgroup, seg_inserttrack, seg_removetrack, seg_initplay,
     seg_getgraph, seg_setgraph, seg_addnotif, seg_remnotif, seg_getparam, seg_setparam, seg_clone, seg_setstart, seg_getstart,
@@ -381,13 +422,14 @@ static rm_segment *sgo(IDirectMusicObject *i) { return impl_from(i, rm_segment, 
 static HRESULT WINAPI sgo_qi(IDirectMusicObject *i, REFIID r, void **o) { return seg_qi(&sgo(i)->IDirectMusicSegment8_iface, r, o); }
 static ULONG WINAPI sgo_addref(IDirectMusicObject *i) { return seg_addref(&sgo(i)->IDirectMusicSegment8_iface); }
 static ULONG WINAPI sgo_release(IDirectMusicObject *i) { return seg_release(&sgo(i)->IDirectMusicSegment8_iface); }
-static HRESULT WINAPI sgo_getdesc(IDirectMusicObject *i, LPDMUS_OBJECTDESC d) { return rm_desc_get(&sgo(i)->desc, &CLSID_DirectMusicSegment, d); }
-static HRESULT WINAPI sgo_setdesc(IDirectMusicObject *i, LPDMUS_OBJECTDESC d) { return rm_desc_set(&sgo(i)->desc, d, TRUE); }
+static HRESULT WINAPI sgo_getdesc(IDirectMusicObject *i, LPDMUS_OBJECTDESC d) { if (sgo(i)->zombie) return S_ZOMBIE_SEG; return rm_desc_get(&sgo(i)->desc, &CLSID_DirectMusicSegment, d); }
+static HRESULT WINAPI sgo_setdesc(IDirectMusicObject *i, LPDMUS_OBJECTDESC d) { if (sgo(i)->zombie) return S_ZOMBIE_SEG; return rm_desc_set(&sgo(i)->desc, d, TRUE); }
 /* 773136a4: a segment form's descriptor ('DMSG' or 'AASE' chunks), a wave's (what the wave class says of it), a MIDI
  * file's (the class only); the flags start from none */
 static void wave_desc_of(const BYTE *b, DWORD n, DMUS_OBJECTDESC *d);
 static HRESULT WINAPI sgo_parse(IDirectMusicObject *i, LPSTREAM s, LPDMUS_OBJECTDESC d)
 {
+    if (sgo(i)->zombie) return S_ZOMBIE_SEG;
     if (!s || !d) return E_POINTER;
     if (!d->dwSize) d->dwSize = sizeof(DMUS_OBJECTDESC);                    /* 77313700 */
     else if (d->dwSize < sizeof(DMUS_OBJECTDESC)) return E_INVALIDARG;
@@ -513,8 +555,8 @@ static rm_segment *sgp(IPersistStream *i) { return impl_from(i, rm_segment, IPer
 static HRESULT WINAPI sgp_qi(IPersistStream *i, REFIID r, void **o) { return seg_qi(&sgp(i)->IDirectMusicSegment8_iface, r, o); }
 static ULONG WINAPI sgp_addref(IPersistStream *i) { return seg_addref(&sgp(i)->IDirectMusicSegment8_iface); }
 static ULONG WINAPI sgp_release(IPersistStream *i) { return seg_release(&sgp(i)->IDirectMusicSegment8_iface); }
-static HRESULT WINAPI sgp_getclass(IPersistStream *i, CLSID *c) { if (!c) return E_POINTER; *c = CLSID_DirectMusicSegment; return S_OK; }
-static HRESULT WINAPI sgp_isdirty(IPersistStream *i) { return S_FALSE; }
+static HRESULT WINAPI sgp_getclass(IPersistStream *i, CLSID *c) { if (sgp(i)->zombie) return S_ZOMBIE_SEG; if (!c) return E_POINTER; *c = CLSID_DirectMusicSegment; return S_OK; }
+static HRESULT WINAPI sgp_isdirty(IPersistStream *i) { return sgp(i)->zombie ? S_ZOMBIE_SEG : S_FALSE; }   /* 773129ea */
 /* 77314148 / 77312ab9: a segment file's tool graph (a 'DMTG' form in the 'DMSG' form): a new graph loads it (its
  * tools are created by class, so they must be registered) and becomes the segment's; if it fails, so does the
  * segment's Load */
@@ -616,6 +658,7 @@ static void header_keep(dm_segment *to, const dm_segment *from)
 }
 static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
 {
+    if (sgp(i)->zombie) return S_ZOMBIE_SEG;
     rm_segment *s = sgp(i);
     BYTE *b = NULL; DWORD n = 0;
     LARGE_INTEGER z = { { 0, 0 } };
@@ -707,6 +750,7 @@ static rm_segment *new_segment(dm_segment *g)
     s->IDirectMusicSegment8_iface.lpVtbl = &seg_vtbl;
     s->IDirectMusicObject_iface.lpVtbl = &sgo_vtbl;
     s->IPersistStream_iface.lpVtbl = &sgp_vtbl;
+    s->IDirectMusicObjectP_iface.lpVtbl = (IUnknownVtbl *)&sgz_vtbl;
     s->ref = 1;
     s->seg = g;
     if (g) g->wrapper = s;
