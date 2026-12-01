@@ -445,6 +445,7 @@ HRESULT rm_create(REFCLSID clsid, REFIID riid, void **out)
     }
     if (IsEqualCLSID(clsid, &CLSID_DirectMusicAudioPathConfig)) return rm_apcfg_create(riid, out);
     if (IsEqualCLSID(clsid, &CLSID_DirectMusicScript)) return rm_script_create(riid, out);
+    if (IsEqualCLSID(clsid, &RM_CLSID_ScriptSourceCodeLoader)) return rm_script_source_create(riid, out);
     if (IsEqualCLSID(clsid, &CLSID_DirectMusic)) {
         IDirectMusic8 *d = new_dmusic();
         if (!d) return E_OUTOFMEMORY;
@@ -464,5 +465,6 @@ BOOL rm_handles(REFCLSID clsid)
            IsEqualCLSID(clsid, &CLSID_DirectMusicGraph) || IsEqualCLSID(clsid, &CLSID_DirectMusicAudioPathConfig) ||
            IsEqualCLSID(clsid, &RM_CLSID_DirectSoundWave) || IsEqualCLSID(clsid, &RM_CLSID_DirectMusicStyle) ||
            IsEqualCLSID(clsid, &RM_CLSID_DirectMusicBand) || IsEqualCLSID(clsid, &CLSID_DirectMusicScript) ||
-           IsEqualCLSID(clsid, &RM_CLSID_DirectMusicChordMap) || IsEqualCLSID(clsid, &RM_CLSID_DirectMusicComposer);
+           IsEqualCLSID(clsid, &RM_CLSID_DirectMusicChordMap) || IsEqualCLSID(clsid, &RM_CLSID_DirectMusicComposer) ||
+           IsEqualCLSID(clsid, &RM_CLSID_ScriptSourceCodeLoader);
 }

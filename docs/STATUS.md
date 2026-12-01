@@ -939,7 +939,14 @@ its name before 2.0, is still understood.
   VBScript file (stage 4).
 - dmscript loses a syntax error inside a call's arguments in an expression (its error code is overwritten) and
   then crashes running the routine; reDM reports the error. GetVariableObject of a variable holding Nothing
-  crashes in dmscript as in reDM. Script source by reference (a DMRF list) is not supported.
+  crashes in dmscript as in reDM.
+- Script source by reference (a DMRF list in place of 'scsr'; not supported until 2.2.0): dmscript takes a reference
+  with a class of GUID_NULL and neither an object GUID nor a name (anything else is DMUS_E_SCRIPT_INVALID_FILE),
+  has the loader make its source loader for it (CLSID_DirectMusicScriptSourceCodeLoader, uncached), which reads the
+  file as ANSI text from where the stream stands to its end, and takes the text from that (00409359, 0040f145,
+  0040f4d4). reDM has that object too (`rm_script_source_create`). `tests/comcmp.sh scrtest.exe <dir> ref`
+  (`cases.py scriptref`: a reference that loads and runs, ones with a name, a GUID and a class, a missing file and
+  no file name) matches.
   (`files` matched in full once stage 4 brought VBScript.)
 
 **DirectMusic: scripts, stage 3** (`src/music/dmscript.c`: dmscript's CAutDirectMusic* classes)

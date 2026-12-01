@@ -9,6 +9,10 @@
 #include <dmusici.h>
 
 HRESULT rm_script_create(REFIID riid, void **out);
+/* dmscript's source text loader (CLSID_DirectMusicScriptSourceCodeLoader): a text file, for a script whose source
+ * is a reference to one */
+extern const CLSID RM_CLSID_ScriptSourceCodeLoader;
+HRESULT rm_script_source_create(REFIID riid, void **out);
 
 /* an object's IDispatch, delegating its IUnknown to the object (`outer`, not referenced) */
 enum { RM_AUTO_PERFORMANCE, RM_AUTO_SEGMENT, RM_AUTO_SEGMENTSTATE, RM_AUTO_AUDIOPATH, RM_AUTO_CONFIG };

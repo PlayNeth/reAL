@@ -2,6 +2,7 @@
  *   scrtest <dir> lang     scripts made here from source snippets: syntax errors, routines, variables, runtime
  *                          errors, the "DirectMusic" item's constants and performance methods (the messages they
  *                          send, seen by an application tool)
+ *   scrtest <dir> ref      scripts whose source is a reference to a text file (cases.py's 'scriptref' case)
  *   scrtest <dir> files    the script files of tools/sty/cases.py's 'script' case: content, file names in errors
  *   scrtest <dir> auto     the 'scriptauto' case: scripts driving segments, states and audiopaths
  *   scrtest <dir> ole      VBScript and JScript
@@ -620,6 +621,27 @@ static IDirectMusicScript *load_file(const WCHAR *name, HRESULT *hr)
     *hr = IDirectMusicLoader8_LoadObjectFromFile(loader, &CLSID_DirectMusicScript, &IID_IDirectMusicScript, (WCHAR *)name, (void **)&s);
     return s;
 }
+/* a script's source by reference: which references dmscript takes, and that the text is the file's */
+static void refs(void)
+{
+    static const WCHAR *const names[] = { L"refok.spt", L"refname.spt", L"refguid.spt", L"refclass.spt", L"refmiss.spt",
+                                          L"refnofile.spt" };
+    DMUS_SCRIPT_ERRORINFO e;
+    HRESULT hr;
+    for (size_t k = 0; k < sizeof(names) / sizeof(*names); k++) {
+        printf("== %ls\n", names[k]);
+        IDirectMusicScript *s = load_file(names[k], &hr);
+        printf("  load %08lx\n", hr);
+        if (!s) continue;
+        einit(&e);
+        hr = IDirectMusicScript_Init(s, (IDirectMusicPerformance *)perf, &e);
+        printf("  init %08lx\n", hr);
+        perr(&e);
+        call(s, "X");
+        getvar(s, "V");
+        IDirectMusicScript_Release(s);
+    }
+}
 static void files(void)
 {
     static const WCHAR *const names[] = { L"synerr.spt", L"rterr.spt", L"nosrc.spt", L"vbs.spt", L"nolang.spt",
@@ -988,6 +1010,7 @@ int main(int argc, char **argv)
     IDirectMusicLoader8_SetSearchDirectory(loader, &GUID_DirectMusicAllTypes, dir, FALSE);
     if (!strcmp(argv[2], "lang")) lang();
     else if (!strcmp(argv[2], "files")) files();
+    else if (!strcmp(argv[2], "ref")) refs();
     else if (!strcmp(argv[2], "auto")) autotest();
     else if (!strcmp(argv[2], "ole")) oletest();
     else if (!strcmp(argv[2], "track")) tracktest();

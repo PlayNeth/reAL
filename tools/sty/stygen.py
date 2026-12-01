@@ -438,7 +438,7 @@ def container(guid, name, items, flags=0):
 
 def script(guid, name, source, items=(), flags=0, lang='AudioVBScript', version=(0x00080000, 0)):
     """a script ('DMSC'): DMUS_SCRIPTIOF_* flags, its content (container items, as container() takes them), the
-    language and the source text (lines ended by CRLF)"""
+    language and the source text (lines ended by CRLF), or as bytes a DMRF reference to a text file in its place"""
     body = [chunk('schd', struct.pack('<I', flags))]
     if guid: body.append(chunk('guid', guid_bytes(guid)))
     body.append(chunk('vers', struct.pack('<II', 0x00010000, 2)))
@@ -446,5 +446,6 @@ def script(guid, name, source, items=(), flags=0, lang='AudioVBScript', version=
     body.append(chunk('scve', struct.pack('<II', *version)))
     body.append(container(None, None, list(items)))
     body.append(chunk('scla', wstr(lang)))
-    if source is not None: body.append(chunk('scsr', wstr(source.replace('\r\n', '\n').replace('\n', '\r\n'))))
+    if isinstance(source, bytes): body.append(source)
+    elif source is not None: body.append(chunk('scsr', wstr(source.replace('\r\n', '\n').replace('\n', '\r\n'))))
     return RIFF('DMSC', *body)

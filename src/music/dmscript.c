@@ -1660,6 +1660,105 @@ static HRESULT WINAPI so_setdesc(IDirectMusicObject *i, DMUS_OBJECTDESC *d)
     return v != d->dwValidData ? S_FALSE : S_OK;
 }
 
+/* ---------------------------------------------------------------- the source text loader
+ * 0040f5fc: the object the loader makes for a script's source file (CLSID_DirectMusicScriptSourceCodeLoader). Its
+ * Load reads the stream from where it stands to its end as ANSI text (0040f4d4); the script asks it for the text's
+ * length with its end (0040f5b4) and for the text (0040f5c5). Its descriptor is empty (0040f62e, 0040f63b). */
+const CLSID RM_CLSID_ScriptSourceCodeLoader = { 0xc70eb77f, 0xefd4, 0x4678, { 0xa2, 0x7b, 0xbf, 0x16, 0x48, 0xf3, 0x0d, 0x04 } };
+static const GUID G_IidScriptSource = { 0xa384ffed, 0xa708, 0x48de, { 0x85, 0x5b, 0x90, 0x63, 0x8b, 0xa5, 0xc0, 0xac } };
+typedef struct rm_srctext rm_srctext;
+typedef struct {
+    HRESULT (WINAPI *qi)(rm_srctext *, REFIID, void **);
+    ULONG (WINAPI *addref)(rm_srctext *);
+    ULONG (WINAPI *release)(rm_srctext *);
+    HRESULT (WINAPI *length)(rm_srctext *, DWORD *);
+    void (WINAPI *text)(rm_srctext *, WCHAR *);
+} srctext_vtbl;
+struct rm_srctext {
+    const srctext_vtbl *vtbl;
+    IDirectMusicObject IDirectMusicObject_iface;
+    IPersistStream IPersistStream_iface;
+    LONG ref;
+    WCHAR *text;
+    DWORD len;
+};
+static HRESULT WINAPI st_qi(rm_srctext *t, REFIID riid, void **out)
+{
+    if (!out) return E_POINTER;
+    if (IsEqualGUID(riid, &IID_IUnknown) || IsEqualGUID(riid, &G_IidScriptSource)) *out = t;
+    else if (IsEqualGUID(riid, &IID_IDirectMusicObject)) *out = &t->IDirectMusicObject_iface;
+    else if (IsEqualGUID(riid, &IID_IPersistStream) || IsEqualGUID(riid, &IID_IPersist)) *out = &t->IPersistStream_iface;
+    else { *out = NULL; return E_NOINTERFACE; }
+    InterlockedIncrement(&t->ref);
+    return S_OK;
+}
+static ULONG WINAPI st_addref(rm_srctext *t) { return InterlockedIncrement(&t->ref); }
+static ULONG WINAPI st_release(rm_srctext *t)
+{
+    ULONG r = InterlockedDecrement(&t->ref);
+    if (!r) { free(t->text); free(t); }
+    return r;
+}
+static HRESULT WINAPI st_length(rm_srctext *t, DWORD *n) { *n = t->len + 1; return S_OK; }
+static void WINAPI st_text(rm_srctext *t, WCHAR *out) { if (t->text) wcscpy(out, t->text); else *out = 0; }
+static const srctext_vtbl st_vtbl = { st_qi, st_addref, st_release, st_length, st_text };
+static rm_srctext *sto(IDirectMusicObject *i) { return CONTAINING_RECORD(i, rm_srctext, IDirectMusicObject_iface); }
+static rm_srctext *stp(IPersistStream *i) { return CONTAINING_RECORD(i, rm_srctext, IPersistStream_iface); }
+static HRESULT WINAPI sto_qi(IDirectMusicObject *i, REFIID r, void **o) { return st_qi(sto(i), r, o); }
+static ULONG WINAPI sto_addref(IDirectMusicObject *i) { return st_addref(sto(i)); }
+static ULONG WINAPI sto_release(IDirectMusicObject *i) { return st_release(sto(i)); }
+static HRESULT WINAPI sto_desc(IDirectMusicObject *i, DMUS_OBJECTDESC *d) { d->dwValidData = 0; return S_OK; }
+static HRESULT WINAPI sto_parse(IDirectMusicObject *i, IStream *s, DMUS_OBJECTDESC *d) { d->dwValidData = 0; return S_OK; }
+static const IDirectMusicObjectVtbl sto_vtbl = { sto_qi, sto_addref, sto_release, sto_desc, sto_desc, sto_parse };
+static HRESULT WINAPI stp_qi(IPersistStream *i, REFIID r, void **o) { return st_qi(stp(i), r, o); }
+static ULONG WINAPI stp_addref(IPersistStream *i) { return st_addref(stp(i)); }
+static ULONG WINAPI stp_release(IPersistStream *i) { return st_release(stp(i)); }
+static HRESULT WINAPI stp_classid(IPersistStream *i, CLSID *c) { return E_NOTIMPL; }
+static HRESULT WINAPI stp_isdirty(IPersistStream *i) { return S_FALSE; }
+static HRESULT WINAPI stp_load(IPersistStream *i, IStream *s)
+{
+    rm_srctext *t = stp(i);
+    if (!s) return E_POINTER;
+    LARGE_INTEGER zero, back;
+    ULARGE_INTEGER at, end;
+    zero.QuadPart = 0;
+    HRESULT hr = IStream_Seek(s, zero, STREAM_SEEK_CUR, &at);
+    if (FAILED(hr)) return hr;
+    if (FAILED(hr = IStream_Seek(s, zero, STREAM_SEEK_END, &end))) return hr;
+    back.QuadPart = (LONGLONG)at.QuadPart;
+    if (FAILED(hr = IStream_Seek(s, back, STREAM_SEEK_SET, NULL))) return hr;
+    const DWORD n = end.u.LowPart - at.u.LowPart;
+    char *a = malloc((size_t)n + 1);
+    if (!a) return E_OUTOFMEMORY;
+    ULONG got = 0;
+    if (FAILED(hr = IStream_Read(s, a, n, &got))) { free(a); return hr; }
+    a[n] = 0;
+    /* (0040ed1f: the ANSI text as wide characters, up to its first NUL) */
+    const int wn = MultiByteToWideChar(CP_ACP, 0, a, -1, NULL, 0);
+    WCHAR *w = wn > 0 ? malloc((size_t)wn * sizeof(WCHAR)) : NULL;
+    if (w) MultiByteToWideChar(CP_ACP, 0, a, -1, w, wn);
+    free(a);
+    if (!w) return E_OUTOFMEMORY;
+    free(t->text);
+    t->text = w; t->len = (DWORD)wcslen(w);
+    return S_OK;
+}
+static HRESULT WINAPI stp_save(IPersistStream *i, IStream *s, BOOL c) { return E_NOTIMPL; }
+static HRESULT WINAPI stp_sizemax(IPersistStream *i, ULARGE_INTEGER *n) { return E_NOTIMPL; }
+static const IPersistStreamVtbl stp_vtbl = { stp_qi, stp_addref, stp_release, stp_classid, stp_isdirty, stp_load, stp_save, stp_sizemax };
+HRESULT rm_script_source_create(REFIID riid, void **out)
+{
+    rm_srctext *t = calloc(1, sizeof(*t));
+    if (!t) return E_OUTOFMEMORY;
+    t->vtbl = &st_vtbl;
+    t->IDirectMusicObject_iface.lpVtbl = (IDirectMusicObjectVtbl *)&sto_vtbl;
+    t->IPersistStream_iface.lpVtbl = (IPersistStreamVtbl *)&stp_vtbl;
+    t->ref = 1;
+    HRESULT hr = st_qi(t, riid, out);
+    st_release(t);
+    return hr;
+}
+
 /* ---------------------------------------------------------------- the file */
 typedef struct { const BYTE *p; DWORD n; } span;
 typedef struct { int type; DWORD id; span data; DWORD off; } chunk;    /* type 0 RIFF, 1 LIST, 2 a chunk */
@@ -1705,6 +1804,34 @@ static WCHAR *chunk_string(const chunk *c)      /* 0040ef33 */
     memcpy(w, c->data.p, c->data.n);
     w[c->data.n / 2] = 0;
     return w;
+}
+/* 0040f145: a DMRF reference's chunks as a descriptor ('refh' the class and its flags; a chunk too short is
+ * passed over) */
+static void ref_desc(span l, DMUS_OBJECTDESC *d)
+{
+    chunk c;
+    memset(d, 0, sizeof(*d));
+    d->dwSize = sizeof(*d);
+    for (DWORD off = 0; chunk_at(l, off, &c); off = chunk_next(&c, l)) {
+        if (c.type != 2) continue;
+        if (c.id == mmioFOURCC('r', 'e', 'f', 'h') && c.data.n >= 20) {
+            memcpy(&d->guidClass, c.data.p, 16);
+            d->dwValidData |= *(const DWORD *)(c.data.p + 16) | DMUS_OBJ_CLASS;
+        } else if (c.id == mmioFOURCC('g', 'u', 'i', 'd') && c.data.n >= 16) {
+            memcpy(&d->guidObject, c.data.p, 16); d->dwValidData |= DMUS_OBJ_OBJECT;
+        } else if (c.id == mmioFOURCC('d', 'a', 't', 'e') && c.data.n >= 8) {
+            memcpy(&d->ftDate, c.data.p, 8); d->dwValidData |= DMUS_OBJ_DATE;
+        } else if (c.id == mmioFOURCC('v', 'e', 'r', 's') && c.data.n >= 8) {
+            memcpy(&d->vVersion, c.data.p, 8); d->dwValidData |= DMUS_OBJ_VERSION;
+        } else if (c.id == mmioFOURCC('n', 'a', 'm', 'e') || c.id == mmioFOURCC('c', 'a', 't', 'g') || c.id == mmioFOURCC('f', 'i', 'l', 'e')) {
+            WCHAR *to = c.id == mmioFOURCC('n', 'a', 'm', 'e') ? d->wszName : c.id == mmioFOURCC('c', 'a', 't', 'g') ? d->wszCategory : d->wszFileName;
+            const DWORD cap = c.id == mmioFOURCC('f', 'i', 'l', 'e') ? DMUS_MAX_FILENAME : c.id == mmioFOURCC('n', 'a', 'm', 'e') ? DMUS_MAX_NAME : DMUS_MAX_CATEGORY;
+            DWORD n = c.data.n / 2;
+            if (n > cap - 1) n = cap - 1;
+            memcpy(to, c.data.p, n * 2); to[n] = 0;
+            d->dwValidData |= c.id == mmioFOURCC('n', 'a', 'm', 'e') ? DMUS_OBJ_NAME : c.id == mmioFOURCC('c', 'a', 't', 'g') ? DMUS_OBJ_CATEGORY : DMUS_OBJ_FILENAME;
+        }
+    }
 }
 /* 0040f2eb: the descriptor's chunks up to 'scve' (the object GUID, version and UNFO's name) into the script's
  * own descriptor; E_FAIL without 'scve' */
@@ -1868,14 +1995,26 @@ static HRESULT WINAPI sp_load(IPersistStream *i, IStream *st)
     if (!chunk_find(f, &off, 2, mmioFOURCC('s', 'c', 'l', 'a'), &c)) goto out;
     if (!(s->lang = chunk_string(&c))) { hr = c.data.n & 1 ? E_FAIL : E_OUTOFMEMORY; goto out; }
     hr = E_BADFILE;                         /* (no source) */
-    /* the source: the first plain chunk or list after the language ('scsr' its text; a DMRF reference to a
-     * source file is not supported) */
+    /* the source: the first plain chunk or list after the language: 'scsr' its text, or a DMRF reference to a text
+     * file (00409359: it must give a class, GUID_NULL, and no object GUID or name; the loader makes dmscript's
+     * source loader for it, uncached, which reads the file) */
     for (off = chunk_next(&c, f); chunk_at(f, off, &c); off = chunk_next(&c, f)) {
         if (c.type == 0) continue;
         if (c.type == 2 && c.id == mmioFOURCC('s', 'c', 's', 'r') && !(src = chunk_string(&c))) { hr = c.data.n & 1 ? E_FAIL : E_OUTOFMEMORY; break; }
         if (c.type == 1 && c.id == mmioFOURCC('D', 'M', 'R', 'F')) {
-            LOG_INFO("music: script source by reference (DMRF) not supported");
-            break;
+            DMUS_OBJECTDESC d;
+            rm_srctext *text = NULL;
+            ref_desc(c.data, &d);
+            if ((d.dwValidData & (DMUS_OBJ_OBJECT | DMUS_OBJ_NAME)) || !(d.dwValidData & DMUS_OBJ_CLASS)) break;
+            if (!IsEqualGUID(&d.guidClass, &GUID_NULL)) break;      /* (00409493: DMUS_E_SCRIPT_INVALID_FILE too) */
+            d.guidClass = RM_CLSID_ScriptSourceCodeLoader;
+            if (FAILED(hr = IDirectMusicLoader8_EnableCache(ldr, &RM_CLSID_ScriptSourceCodeLoader, FALSE))) break;
+            if (FAILED(hr = IDirectMusicLoader8_GetObject(ldr, &d, &G_IidScriptSource, (void **)&text))) break;
+            DWORD len = 0;
+            text->vtbl->length(text, &len);
+            if (!(src = malloc((size_t)len * sizeof(WCHAR) + sizeof(WCHAR)))) { text->vtbl->release(text); hr = E_OUTOFMEMORY; break; }
+            text->vtbl->text(text, src);
+            text->vtbl->release(text);
         }
         s->loaded = TRUE;
         hr = S_OK;

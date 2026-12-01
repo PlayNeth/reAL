@@ -677,6 +677,20 @@ End Sub
     files['nolang.spt'] = script(None, 'nolang', "Sub X\nEnd Sub\n", lang='NoSuchLanguage')
     return files
 
+def case_scriptref(out):
+    """scripts whose source is a reference to a text file (tests/scrtest.c ref): dmscript takes one with a class of
+    GUID_NULL and neither an object GUID nor a name"""
+    NUL, SCR = '00000000-0000-0000-0000-000000000000', '810b5013-e88d-11d2-8bc1-00600893b1b6'
+    files = {}
+    files['refsrc.txt'] = b"Dim V\r\nSub X\r\n  V = 7\r\nEnd Sub\r\n"
+    files['refok.spt'] = script(None, 'refok', objref(NUL, file='refsrc.txt'))
+    files['refname.spt'] = script(None, 'refname', objref(NUL, name='refsrc', file='refsrc.txt'))
+    files['refguid.spt'] = script(None, 'refguid', objref(NUL, guid='8f6d1a10-1500-4000-8000-000000000040', file='refsrc.txt'))
+    files['refclass.spt'] = script(None, 'refclass', objref(SCR, file='refsrc.txt'))
+    files['refmiss.spt'] = script(None, 'refmiss', objref(NUL, file='nosuch.txt'))
+    files['refnofile.spt'] = script(None, 'refnofile', objref(NUL))
+    return files
+
 def case_scripttrack(out):
     """segments with a script track (tests/scrtest.c track)"""
     SEG = CLSID['segment']
@@ -861,7 +875,7 @@ def case_toolgraph(out):
     seg.extra = [graph]
     return {'tgraph.sgt': seg.build()}
 
-CASES = {'toolgraph': case_toolgraph, 'scripttrack': case_scripttrack, 'scriptauto': case_scriptauto, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
+CASES = {'toolgraph': case_toolgraph, 'scripttrack': case_scripttrack, 'scriptref': case_scriptref, 'scriptauto': case_scriptauto, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
          'wavemute': case_wavemute, 'seqmute': case_seqmute, 'comstyle': case_comstyle, 'loop': case_loop, 'markers': case_markers, 'dx7': case_dx7, 'twostyles': case_twostyles, 'twots': case_twots, 'mute': case_mute, 'long': case_long,
 'basic': case_basic, 'params': case_params, 'mix1': lambda o: case_mix(o, 1), 'mix2': lambda o: case_mix(o, 2),
          'mix3': lambda o: case_mix(o, 3)}
