@@ -20,6 +20,24 @@ static int pc_init(dm_perf *pf, dm_segstate *ss, const dm_paramtrack *T, pcstate
 
 #include "dmstytrack.c"
 
+/* A track's message stamped: in music time at t + off; for a track playing in clock time (dmime's play routines run
+ * on milliseconds then) at t ms after the clock-time offset, in reference time and held to it (flags 0x41). The
+ * multiply is dmime's 32-bit one (imul eax,eax,0x2710; cdq), so an item past 214 s wraps as its does. */
+static void tstamp(dm_perf *pf, dm_pmsg *m, int32_t t, mtime_t off, uint32_t flags)
+{
+    if (pf->clk) {
+        m->rt = (int64_t)(int32_t)((uint32_t)t * 10000u) + pf->clkoff;
+        m->flags = (flags & ~(uint32_t)PF_MUSICTIME) | PF_REFTIME | PF_LOCKTOREFTIME;
+    } else { m->mt = t + off; m->flags = flags; }
+}
+
+/* 7731e1e1: the mute track asked again for every PChannel (after a seek, a loop, a flush or a control segment's
+ * start: what it answered may no longer hold) */
+static void mutes_reset(dm_mutenode *n)
+{
+    for (; n; n = n->link) { n->next = -1; n->mute = 0; n->map = n->pch; }
+}
+
 /* 7731e1ff: a PChannel muted or remapped by the mute track at t (GUID_MuteParam), the answer kept in the track until
  * t reaches its *next (which the original keeps relative: an earlier lookup only asks again) */
 static int32_t mute_lookup(dm_perf *pf, dm_mutenode **list, uint32_t pch, mtime_t t, mtime_t off, uint32_t group,
@@ -36,7 +54,13 @@ static int32_t mute_lookup(dm_perf *pf, dm_mutenode **list, uint32_t pch, mtime_
     if (!(t < n->next)) {
         mtime_t nx = 0;
         dms_muteparam mp = { pch, 0, 0 };
-        if (perf_getparam(pf, PRM_MUTE, group, 0, t + off, &nx, &mp) < 0) n->next = 0x7fffffff;
+        if (pf->clk) {              /* 7731e283: in clock time, asked at the music time of it, the next back as ms */
+            const rtime_t rt = (int64_t)(int32_t)((uint32_t)(t + off) * 10000u);
+            const mtime_t mt = R2M(pf, rt);
+            if (perf_getparam(pf, PRM_MUTE, group, 0, mt, &nx, &mp) < 0) n->next = 0x7fffffff;
+            else { n->next = (mtime_t)((M2R(pf, nx + mt) - rt) / 10000); n->map = mp.map; n->mute = mp.mute; }
+        }
+        else if (perf_getparam(pf, PRM_MUTE, group, 0, t + off, &nx, &mp) < 0) n->next = 0x7fffffff;
         else { n->next = nx; n->map = mp.map; n->mute = mp.mute; }
     }
     *map = n->map;
@@ -100,10 +124,12 @@ static void seq_emit_curve(dm_perf *pf, dm_segstate *ss, sstrack *e, seqstate *S
     if (mute_lookup(pf, &((dm_seqtrack *)e->t->data)->mutes, c->pch, c->start, off, S->groupbits, &map)) return;
     dm_pmsg *m = pm_alloc(pf, 0x58);
     if (!m) return;
-    seq_tscache(ss, e, S, c->start);
-    seq_mbg(S, c->start, &m->c_measure, &m->c_beat, &m->c_grid, &m->c_offset, c->off);
-    m->mt = c->start + off + c->off;
-    m->flags = PF_MUSICTIME | PF_DX8;
+    if (pf->clk) m->c_offset = c->off;      /* (7731a24f: no time signature in clock time: measure, beat, grid 0) */
+    else {
+        seq_tscache(ss, e, S, c->start);
+        seq_mbg(S, c->start, &m->c_measure, &m->c_beat, &m->c_grid, &m->c_offset, c->off);
+    }
+    tstamp(pf, m, c->start + c->off, off, PF_MUSICTIME | PF_DX8);
     m->type = PT_CURVE;
     m->c_dur = c->dur; m->c_resetdur = c->resetdur; m->c_origstart = 0;
     m->c_start = c->sval; m->c_end = c->eval; m->c_reset = c->rval; m->c_type = c->type; m->c_shape = c->shape;
@@ -120,17 +146,18 @@ static void seq_emit_event(dm_perf *pf, dm_segstate *ss, sstrack *e, seqstate *S
         if (!m) return;
         m->n_flags = NOTEF_NOTEON; m->n_dur = it->dur; m->n_midival = it->b1; m->n_vel = it->b2;
         m->type = PT_NOTE; m->n_playmode = 0; m->n_musicval = it->b1; m->n_subchord = 0;
-        m->mt = (int32_t)it->off + it->mt + off;
-        seq_tscache(ss, e, S, it->mt);
-        m->flags = PF_MUSICTIME;
-        seq_mbg(S, it->mt, &m->n_measure, &m->n_beat, &m->n_grid, &m->n_offset, it->off);
+        tstamp(pf, m, (int32_t)it->off + it->mt, off, PF_MUSICTIME);
+        if (pf->clk) m->n_offset = it->off; /* (7731a4af) */
+        else {
+            seq_tscache(ss, e, S, it->mt);
+            seq_mbg(S, it->mt, &m->n_measure, &m->n_beat, &m->n_grid, &m->n_offset, it->off);
+        }
         seq_common(pf, ss, m, map, e->vid, S);
     } else {
         dm_pmsg *m = pm_alloc(pf, 0x40);
         if (!m) return;
         m->m_status = it->status & 0xf0; m->m_b1 = it->b1; m->m_b2 = it->b2; m->type = PT_MIDI;
-        m->mt = it->mt + off;
-        m->flags |= PF_MUSICTIME;
+        tstamp(pf, m, it->mt, off, m->flags | PF_MUSICTIME);
         seq_common(pf, ss, m, map, e->vid, S);
     }
 }
@@ -148,7 +175,7 @@ static void seq_chase_send(dm_perf *pf, dm_segstate *ss, sstrack *e, seqstate *S
             dm_pmsg *m = pm_alloc(pf, 0x40);
             if (!m) return;
             m->m_status = ev->status & 0xf0; m->m_b1 = ev->b1; m->m_b2 = ev->b2; m->type = PT_MIDI;
-            m->mt = start + off; m->flags |= PF_MUSICTIME;
+            tstamp(pf, m, start, off, m->flags | PF_MUSICTIME);
             seq_common(pf, ss, m, map, e->vid, S);
             return;
         }
@@ -157,10 +184,13 @@ static void seq_chase_send(dm_perf *pf, dm_segstate *ss, sstrack *e, seqstate *S
     if (mute_lookup(pf, ml, cv->pch, cv->start, off, S->groupbits, &map)) return;
     dm_pmsg *m = pm_alloc(pf, 0x58);
     if (!m) return;
-    seq_tscache(ss, e, S, cv->start);
-    seq_mbg(S, cv->start, &m->c_measure, &m->c_beat, &m->c_grid, &m->c_offset, cv->off);
-    m->mt = cv->off + start + off;
-    m->flags = PF_MUSICTIME;
+    if (pf->clk) { m->c_offset = cv->off; tstamp(pf, m, start, off, PF_MUSICTIME); }      /* (77319bc7) */
+    else {
+        seq_tscache(ss, e, S, cv->start);
+        seq_mbg(S, cv->start, &m->c_measure, &m->c_beat, &m->c_grid, &m->c_offset, cv->off);
+        m->mt = cv->off + start + off;
+        m->flags = PF_MUSICTIME;
+    }
     m->type = PT_CURVE; m->c_type = cv->type; m->c_cc = cv->cc; m->c_flags = cv->flags;
     m->c_start = cv->sval; m->c_end = cv->eval; m->c_reset = cv->rval;
     if (start < cv->start + cv->dur) {
@@ -226,6 +256,7 @@ static int seq_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start, mti
     const dm_seqtrack *T = e->t->data;
     seqstate *S = e->state;
     if (!S || (flags & TF_PLAY_OFF)) return DM_OK;
+    if (flags & (TF_SEEK | TF_LOOP | TF_FLUSH | TF_DIRTY)) mutes_reset(((dm_seqtrack *)e->t->data)->mutes);    /* 7731a0dc */
     if (flags & TF_SEEK) {
         if (!(flags & TF_START)) {
             for (int i = 0; i < T->nparts; i++) {
@@ -287,8 +318,7 @@ static int tempo_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start, m
         if ((start <= p->mt || (!(flags & TF_FLUSH) && ((flags & TF_START) || seek))) && S->active) {
             dm_pmsg *m = pm_alloc(pf, 0x40);
             if (m) {
-                m->mt = (p->mt < start ? start : p->mt) + off;
-                m->flags = PF_MUSICTIME;
+                tstamp(pf, m, p->mt < start ? start : p->mt, off, PF_MUSICTIME);
                 m->tempo = p->tempo; m->vpch = e->vid; m->type = PT_TEMPO; m->group = 0xffffffff; m->pch = 0;
                 stamp_send(pf, ss, m);
             }
@@ -421,7 +451,7 @@ static int sysex_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start, m
         m->sx_data = malloc(it->len ? it->len : 1);
         if (m->sx_data) memcpy(m->sx_data, it->data, it->len);
         m->sx_len = it->len;
-        m->mt = it->mt + off; m->flags = PF_MUSICTIME; m->pch = 0; m->vpch = e->vid; m->type = PT_SYSEX; m->group = 0xffffffff;
+        tstamp(pf, m, it->mt, off, PF_MUSICTIME); m->pch = 0; m->vpch = e->vid; m->type = PT_SYSEX; m->group = 0xffffffff;
         stamp_send(pf, ss, m);
         S->cur = S->cur + 1 < T->n ? S->cur + 1 : -1;
     }
@@ -956,7 +986,7 @@ static int lyrics_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start, 
         if (!m) continue;
         m->sx_data = malloc(bytes);
         if (m->sx_data) { memcpy(m->sx_data, x->text, bytes); m->sx_len = bytes; }
-        m->mt = x->physical + off; m->flags = x->timing | PF_MUSICTIME;
+        tstamp(pf, m, x->physical, off, x->timing | PF_MUSICTIME);
         m->vpch = e->vid; m->type = PT_LYRIC; m->group = 0xffffffff;
         stamp_send(pf, ss, m);
     }
@@ -1000,10 +1030,15 @@ static int segtrig_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start,
         for (x = T->items; x && x->logical < start; x = x->next) {}
         S->gen = T->gen;
     }
+    /* (773102cc: a span played again after a flush doesn't start its segments again) */
+    if (flags & TF_FLUSH) { for (; x && x->logical < end; x = x->next) {} S->cur = x; return x ? DM_OK : DMUS_S_END; }
     for (; x; x = x->next) {
         if (x->logical < start) continue;
         if (end <= x->logical) break;
-        if (x->seg) perf_play(pf, x->seg, x->playflags, (int64_t)(x->physical + off), S->ap, NULL);
+        /* (773232b4: in clock time at its ms after the offset, as a reference time) */
+        if (x->seg && pf->clk)
+            perf_play(pf, x->seg, x->playflags | SEGF_REFTIME, (int64_t)(int32_t)((uint32_t)x->physical * 10000u) + pf->clkoff, S->ap, NULL);
+        else if (x->seg) perf_play(pf, x->seg, x->playflags, (int64_t)(x->physical + off), S->ap, NULL);
     }
     S->cur = x;
     return x ? DM_OK : DMUS_S_END;
@@ -1058,10 +1093,15 @@ static int pc_init(dm_perf *pf, dm_segstate *ss, const dm_paramtrack *T, pcstate
                                        !memcmp(&o->fmt, &PC_TIME_MUSIC, sizeof(dm_guid)) ? 768 : 0);
     return DM_OK;
 }
-/* 7732214e: a curve's time for the object (playing in music time: music time, or reference time for the reference
- * time format) */
+/* 7732214e: a curve's time for the object: music time, or reference time for the reference time format. Playing
+ * in clock time the curve's time is ms after the clock-time offset (a 64-bit multiply here), made music time for
+ * an object that wants that */
 static int64_t pc_time(dm_perf *pf, int32_t t, mtime_t off, int isref)
 {
+    if (pf->clk) {
+        const int64_t x = (int64_t)t * 10000 + pf->clkoff;
+        return isref ? x : (int64_t)R2M(pf, x);
+    }
     int64_t x = (int64_t)t + (int64_t)off;
     return isref ? M2R(pf, (mtime_t)(int32_t)x) : x;
 }
@@ -1164,6 +1204,35 @@ static void paramctl_endplay(dm_perf *pf, sstrack *e)
     e->state = NULL;
 }
 
+/* 773222ee: the state stopped at rt (called from its abort, 77315936): for each parameter that was sent curves, the
+ * envelope segments over before rt flushed (to the start of the last one sent before rt) and every one from rt
+ * on; the objects let go, and EndPlay has nothing left to flush. (The parameters counted from 0 again for each
+ * object, as in EndPlay.) */
+static void paramctl_abort(dm_perf *pf, sstrack *e, int64_t rt)
+{
+    dm_paramtrack *T = e->t->data;
+    pcstate *S = e->state;
+    if (!S || !S->mp) return;
+    int k = 0;
+    for (const dm_pcobj *o = T->objs; o && k < S->nmp; o = o->next, k++) {
+        void *mp = S->mp[k];
+        if (!mp) continue;
+        int j = 0;
+        for (const dm_pcparam *q = o->params; q && j < S->nps; q = q->next, j++) {
+            const pcpstate *P = &S->ps[j];
+            if (!P->sent || !pf->tops.mp_flush) continue;
+            if (P->last < rt) { pf->tops.mp_flush(pf->tctx, mp, q->index, INT64_MIN, P->last); continue; }
+            const pcsent *x = P->times;
+            while (x && !(x->t < rt)) x = x->next;
+            if (x && pf->tops.mp_flush(pf->tctx, mp, q->index, INT64_MIN, x->t) < 0) continue;
+            pf->tops.mp_flush(pf->tctx, mp, q->index, rt, INT64_MAX);
+        }
+        if (pf->tops.mp_release) pf->tops.mp_release(pf->tctx, mp);
+        S->mp[k] = NULL;
+    }
+    S->flushed = 1;
+}
+
 static void track_endplay_state(dm_perf *pf, sstrack *e);
 static void track_endplay(dm_perf *pf, sstrack *e)
 {
@@ -1200,6 +1269,28 @@ static int track_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start, m
     }
     return DM_OK;
 }
+
+/* PlayEx with DMUS_TRACKF_CLOCK. The wave track keeps its items in 100 ns. dmime's other tracks with an
+ * IDirectMusicTrack8 (tempo 7731c75c, sequence 7731a6cd, sysex 7731b8e7, and 77324096 for lyrics, segment trigger
+ * and parameter control) divide the three times by 10000 and play as ever on what are then milliseconds, their
+ * items' times taken as milliseconds too, and stamp each message in reference time after the offset (tstamp).
+ * -1: not a track that plays in clock time here (the time signature and marker tracks have no PlayEx; the band,
+ * script and style tracks are other DLLs', not looked at). */
+static int track_clock_kind(int kind)
+{
+    return kind == TRK_WAVE || kind == TRK_TEMPO || kind == TRK_SEQ || kind == TRK_SYSEX || kind == TRK_LYRICS ||
+           kind == TRK_SEGTRIG || kind == TRK_PARAMCTL;
+}
+static int track_play_clock(dm_perf *pf, dm_segstate *ss, sstrack *e, rtime_t start, rtime_t end, rtime_t off, uint32_t flags)
+{
+    if (e->t->kind == TRK_WAVE) return wt_play(pf, ss, e, start, end, off, flags | TF_CLOCK, 1);
+    pf->clk = 1; pf->clkoff = off;
+    int r = track_play(pf, ss, e, (mtime_t)(start / 10000), (mtime_t)(end / 10000), (mtime_t)(off / 10000), flags & ~(uint32_t)TF_CLOCK);
+    pf->clk = 0;
+    return r;
+}
+
+int dm_track_clock_kind(int kind) { return track_clock_kind(kind); }
 
 /* ------------------------------------------------------------------ a track played by the application itself
  * (IDirectMusicTrack::InitPlay / Play / PlayEx / EndPlay on a state of its choosing): the track's state as a segment
@@ -1248,7 +1339,7 @@ int dm_track_direct_play(dm_perf *pf, dm_segstate *ss, void *d, dm_track *t, int
     pf->inplay = 1;
     pf->apprand = 1;
     int r;
-    if (clock && e->t->kind == TRK_WAVE) r = wt_play(pf, ss, e, start, end, off, flags | TF_CLOCK, 1);
+    if (clock && track_clock_kind(e->t->kind)) r = track_play_clock(pf, ss, e, start, end, off, flags);
     else r = track_play(pf, ss, e, (mtime_t)start, (mtime_t)end, (mtime_t)off, flags);
     pf->inplay = 0;
     pf->apprand = 0;

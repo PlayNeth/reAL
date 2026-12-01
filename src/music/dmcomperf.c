@@ -453,6 +453,11 @@ static HRESULT pm_from_com(rm_perf *p, const DMUS_PMSG *m, dm_pmsg *e)
     e->rt = m->rtTime; e->mt = m->mtTime; e->flags = m->dwFlags; e->pch = m->dwPChannel; e->vpch = m->dwVirtualTrackID;
     e->type = m->dwType; e->voice = m->dwVoiceID; e->group = m->dwGroupID;
     e->tool = !m->pTool ? 0 : m->pTool == &p->IDirectMusicTool_iface ? 1 : 2;
+    if (m->dwType == DMUS_PMSGT_STOP && m->punkUser) {     /* (7730e8f7: what it stops) */
+        rm_segment *g = unsafe_segment(m->punkUser);
+        rm_state *s = g ? NULL : unsafe_state(m->punkUser);
+        e->stopseg = g ? g->seg : NULL; e->stopss = s ? s->ss : NULL;
+    }
     return pm_from_com_type(m, e);
 }
 /* the same where the original does not look at the type's fields (StampPMsg, a tool's ProcessPMsg): one too small
@@ -601,7 +606,7 @@ static HRESULT WINAPI pf_sendpmsg(IDirectMusicPerformance8 *i, DMUS_PMSG *m)
     if (!p->host || p->closed) return DMUS_E_NO_MASTER_CLOCK;
     rm_pmsghdr *h = pmsg_hdr(m);
     if (!h) return DMUS_E_ALREADY_SENT;
-    if (m->dwType == 0xfffffff0) return pf_freepmsg(i, m);
+    if (m->dwPChannel == 0xfffffff0) return pf_freepmsg(i, m);     /* 77304ee3: DMUS_PCHANNEL_KILL_ME */
     dm_host_lock(p->host);
     dm_perf *pf = dm_host_perf(p->host);
     BOOL fresh = !h->e, temp;

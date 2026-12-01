@@ -64,6 +64,7 @@ typedef struct {
     dm_segment *seg;
     DMUS_OBJECTDESC desc;
     IDirectMusicGraph *graph;               /* +0x44 SetGraph (a segment state starts with a clone of it) */
+    IUnknown *apcfg;                        /* +0x40 its audiopath configuration ('DMAP' in its file) */
     IDispatch *autod;                       /* its automation (made on first QueryInterface) */
     int ver;                                /* +0x3bc: 2 or 8 once asked for IDirectMusicSegment2 / 8 (77311442), as its
                                              * clones are; InitPlay is there only for a segment never asked for them */

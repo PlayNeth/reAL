@@ -358,10 +358,20 @@ static HRESULT WINAPI pf_initaudio(IDirectMusicPerformance8 *i, IDirectMusic **p
              (void *)pds, pds ? (void *)*pds : NULL, (unsigned long)type, (unsigned long)npch, (unsigned long)flags);
     if (p->host && !p->closed) return DMUS_E_ALREADY_INITED;
     p->audioflags = flags ? flags : DMUS_AUDIOF_ALL;
-    uint32_t rate = 22050, voices = 64;
+    /* 7730f26a..7730f338: 22050 Hz, 64 voices, all the features and Microsoft's synth unless the parameters say
+     * otherwise; a rate is held to 11025..96000 Hz, the synth's class taken unless it is GUID_NULL with features */
+    static const CLSID synth = { 0x58c2b4d0, 0x46e7, 0x11d1, { 0x89, 0xac, 0x00, 0xa0, 0xc9, 0x05, 0x41, 0x29 } };
+    uint32_t rate = 22050, voices = 64, feats = DMUS_AUDIOF_ALL;
+    CLSID cls = synth;
     if (params && params->dwSize >= sizeof(DMUS_AUDIOPARAMS)) {
-        if ((params->dwValidData & DMUS_AUDIOPARAMS_SAMPLERATE) && params->dwSampleRate) rate = params->dwSampleRate;
-        if ((params->dwValidData & DMUS_AUDIOPARAMS_VOICES) && params->dwVoices) voices = params->dwVoices;
+        const DWORD v = params->dwValidData;
+        if (v & DMUS_AUDIOPARAMS_FEATURES) feats = params->dwFeatures;
+        if ((v & DMUS_AUDIOPARAMS_VOICES) && params->dwVoices) voices = params->dwVoices;   /* (0 kept as 64: no voices) */
+        if (v & DMUS_AUDIOPARAMS_DEFAULTSYNTH) {
+            if (!IsEqualGUID(&params->clsidDefaultSynth, &GUID_NULL) || !(feats & 0x3f)) cls = params->clsidDefaultSynth;
+        }
+        if (v & DMUS_AUDIOPARAMS_SAMPLERATE) rate = params->dwSampleRate > 96000 ? 96000 : params->dwSampleRate < 11025 ? 11025 : params->dwSampleRate;
+        p->audioflags = feats;
     }
     HRESULT hr = perf_reopen(p);
     if (hr == S_OK) {                       /* (again after CloseDown: the synth port added, as InitAudio adds it) */
@@ -372,10 +382,6 @@ static HRESULT WINAPI pf_initaudio(IDirectMusicPerformance8 *i, IDirectMusic **p
     if (FAILED(hr)) return hr;
     p->hadport = TRUE;
     PERF_LOCKED(p, dm_host_set_dx7port(p->host, 0));   /* (InitAudio's port: DMUS_PORTPARAMS8, the audiopath feature) */
-    if (params && params->dwSize >= sizeof(DMUS_AUDIOPARAMS)) {
-        params->dwValidData |= DMUS_AUDIOPARAMS_SAMPLERATE | DMUS_AUDIOPARAMS_VOICES;
-        params->dwSampleRate = rate; params->dwVoices = voices;
-    }
     hand_out_dmusic(p, pdm);
     if (pds && !*pds) {
         IDirectSound8 *ds;
@@ -392,9 +398,22 @@ static HRESULT WINAPI pf_initaudio(IDirectMusicPerformance8 *i, IDirectMusic **p
         p->defpath = apt(a);
         PERF_LOCKED(p, dm_perf_set_default_audiopath(dm_host_perf(p->host), p->defpath->ap));
     }
-    return S_OK;
+    /* 7730f5f5: with fInitNow, what was used is written back (all four marked valid) once it has
+     * worked, and S_FALSE when something
+     * asked for was not what was used */
+    HRESULT ret = S_OK;
+    if (params && params->dwSize >= sizeof(DMUS_AUDIOPARAMS) && params->fInitNow) {
+        const DWORD v = params->dwValidData;
+        if (!IsEqualGUID(&params->clsidDefaultSynth, &cls)) { params->clsidDefaultSynth = cls; if (v & DMUS_AUDIOPARAMS_DEFAULTSYNTH) ret = S_FALSE; }
+        if (params->dwFeatures != feats) { params->dwFeatures = feats; if (v & DMUS_AUDIOPARAMS_FEATURES) ret = S_FALSE; }
+        if (params->dwSampleRate != rate) { params->dwSampleRate = rate; if (v & DMUS_AUDIOPARAMS_SAMPLERATE) ret = S_FALSE; }
+        if (params->dwVoices != voices) { params->dwVoices = voices; if (v & DMUS_AUDIOPARAMS_VOICES) ret = S_FALSE; }
+        params->dwValidData = 0xf;
+    }
+    return ret;
 }
 
+static HRESULT WINAPI pf_createpath(IDirectMusicPerformance8 *i, IUnknown *cfg, BOOL act, IDirectMusicAudioPath **out);
 static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, IDirectMusicSegmentState **out, IUnknown *from, IUnknown *path)
 {
     if (out) *out = NULL;
@@ -403,6 +422,16 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
     rm_path *a = path ? unsafe_path(path) : NULL;
     if (path && !a) return E_INVALIDARG;
     NOCLOCK_RET(p);                         /* 7730d549 */
+    /* 7730d66f: DMUS_SEGF_USE_AUDIOPATH: a segment with an audiopath configuration plays on a path made from it
+     * (active), in place of the one given, and the state keeps it; one without plays as if the flag weren't there.
+     * A path that can't be made fails the play with its error. */
+    IDirectMusicAudioPath *own = NULL;
+    if ((flags & 0x4000000) && g->apcfg) {
+        HRESULT ch = pf_createpath(&p->IDirectMusicPerformance8_iface, g->apcfg, TRUE, &own);
+        if (FAILED(ch) || !own) return FAILED(ch) ? ch : E_FAIL;
+        a = apt(own);
+        path = (IUnknown *)own;
+    }
     /* 7730d57b ff.: an audiopath left from before a CloseDown has no port; and once the performance has had a port,
      * one must still be there (RemovePort leaves its place, CloseDown starts over) */
     if (a && a->ap && dm_audiopath_dead(a->ap)) return (HRESULT)0x8878122b;     /* DMUS_E_AUDIOPATH_NOPORT */
@@ -414,8 +443,7 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
     /* 7730d8c2: InitAudio's way plays on an audiopath, the one given or the default one: with neither,
      * DMUS_E_NO_AUDIOPATH; and with no audiopath left at all the port they keep is gone too (seen: the last path
      * let go, and the answer is the port's) */
-    if (p->apstate == 2 && !a && !p->defpath && !(flags & 0x4000000)) { /* (not with DMUS_SEGF_USE_AUDIOPATH: dmime makes
-                                                                         * the segment's own path, reDM plays without) */
+    if (p->apstate == 2 && !a && !p->defpath) {
         dm_host_lock(p->host);
         int live = dm_perf_has_audiopath(dm_host_perf(p->host));
         dm_host_unlock(p->host);
@@ -426,6 +454,7 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
     dm_perf *pf = dm_host_perf(p->host);
     rm_state *fst = from ? unsafe_state(from) : NULL;
     int hr = dm_perf_play_from(pf, g->seg, flags, start, a ? a->ap : NULL, &ss, fst ? fst->ss : NULL);
+    if (own && hr >= 0) { dm_segstate_hold(ss, own); own = NULL; }   /* (let go of with the state) */
     char name[64];
     snprintf(name, sizeof(name), "%s", g->seg->name);     /* (a Load on another thread may replace the segment) */
     if (hr >= 0 && from) {
@@ -437,6 +466,7 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
         if (fg || (fs && fs->ss) || fa) dm_perf_stop_but(pf, fg ? fg->seg : NULL, fs ? fs->ss : NULL, fa ? fa->ap : NULL, t, 0, ss);
     }
     dm_host_unlock(p->host);
+    if (own) IDirectMusicAudioPath_Release(own);
     LOG_CALL("music: PlaySegment(%s, flags %lx, %lld) -> %08x", name, (unsigned long)flags, (long long)start, hr);
     if (hr < 0) return hr;
     rm_state *n = calloc(1, sizeof(*n));   /* (made before the lock, put in under it: a tool may make one meanwhile) */

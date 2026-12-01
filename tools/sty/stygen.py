@@ -384,7 +384,7 @@ class Segment:
 
     def build(self):
         segh = struct.pack('<IiiiiI', self.repeats, self.length, 0, 0, 0, self.resolution) + \
-            struct.pack('<qII', 0, self.flags, 0)
+            struct.pack('<qII', getattr(self, 'rtlength', 0), self.flags, 0)
         return RIFF('DMSG', chunk('segh', segh), chunk('guid', guid_bytes(self.guid)),
                     chunk('vers', struct.pack('<II', 0x10000, 0)), unfo(self.name), *getattr(self, 'extra', []),
                     LIST('trkl', *self.tracks))

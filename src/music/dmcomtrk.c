@@ -150,6 +150,10 @@ static HRESULT WINAPI trk_play(IDirectMusicTrack8 *i, void *d, MUSIC_TIME a, MUS
 static HRESULT WINAPI trk_getparam(IDirectMusicTrack8 *i, REFGUID g, MUSIC_TIME t, MUSIC_TIME *nx, void *p)
 {
     if (!g || IsBadReadPtr(g, sizeof(GUID))) return E_POINTER;
+    /* (7731c00e, 77321bc4: the tempo, time signature, marker and wave tracks want somewhere to put the answer
+     * before they look at what is asked for: clocktest api) */
+    const int kind = trk(i)->t->kind;
+    if (!p && (kind == TRK_TEMPO || kind == TRK_TIMESIG || kind == TRK_MARKER || kind == TRK_WAVE)) return E_POINTER;
     int prm = prm_of(g);
     mtime_t next = nx ? *nx : 0;
     dm_engine_lock();
@@ -211,20 +215,25 @@ static HRESULT WINAPI trk_clone(IDirectMusicTrack8 *i, MUSIC_TIME a, MUSIC_TIME 
 /* PlayEx: clock time (DMUS_TRACKF_CLOCK) for the wave track; music time otherwise */
 static HRESULT WINAPI trk_playex(IDirectMusicTrack8 *i, void *d, REFERENCE_TIME a, REFERENCE_TIME b, REFERENCE_TIME o, DWORD f, IDirectMusicPerformance *p, IDirectMusicSegmentState *ss, DWORD id)
 {
+    /* (the engine divides for the tracks that play on milliseconds in clock time and stamps their messages in
+     * reference time, as dmime's do; a track without a clock-time mode is played in music time on the ms) */
     int clock = (f & DMUS_TRACKF_CLOCK) != 0;
-    if (clock && trk(i)->t->kind != TRK_WAVE) { a /= 10000; b /= 10000; o /= 10000; }
-    return trk_play_any(i, d, a, b, o, f & ~DMUS_TRACKF_CLOCK, p, ss, clock && trk(i)->t->kind == TRK_WAVE);
+    int has = dm_track_clock_kind(trk(i)->t->kind);
+    if (clock && !has) { a /= 10000; b /= 10000; o /= 10000; }
+    return trk_play_any(i, d, a, b, o, f & ~DMUS_TRACKF_CLOCK, p, ss, clock && has);
 }
 /* GetParamEx / SetParamEx (7731bded / 77324130): DMUS_TRACK_PARAMF_CLOCK times are reference time, used in 1/10000 */
 static HRESULT WINAPI trk_getparamex(IDirectMusicTrack8 *i, REFGUID g, REFERENCE_TIME t, REFERENCE_TIME *nx, void *p, void *sd, DWORD f)
 {
+    if (trk(i)->t->kind == TRK_SEQ || trk(i)->t->kind == TRK_SYSEX) return E_NOTIMPL;    /* 773198a3: nothing written */
     MUSIC_TIME n = 0;
     HRESULT hr = trk_getparam(i, g, (MUSIC_TIME)((f & 1) ? t / 10000 : t), &n, p);
-    if (nx) *nx = (f & 1) ? (REFERENCE_TIME)n * 10000 : n;
+    if (nx) *nx = (f & 1) ? (REFERENCE_TIME)(int32_t)((uint32_t)n * 10000u) : n;    /* (7731be2d: a 32-bit multiply) */
     return hr;
 }
 static HRESULT WINAPI trk_setparamex(IDirectMusicTrack8 *i, REFGUID g, REFERENCE_TIME t, void *p, void *sd, DWORD f)
 {
+    if (trk(i)->t->kind == TRK_SEQ || trk(i)->t->kind == TRK_SYSEX) return E_NOTIMPL;    /* 773198b0 */
     return trk_setparam(i, g, (MUSIC_TIME)((f & 1) ? t / 10000 : t), p);
 }
 static HRESULT WINAPI trk_compose(IDirectMusicTrack8 *i, IUnknown *c, DWORD id, IDirectMusicTrack **o) { return E_NOTIMPL; }
@@ -444,6 +453,7 @@ static HRESULT WINAPI seg_clone(IDirectMusicSegment8 *i, MUSIC_TIME a, MUSIC_TIM
     if (!n) { if (gr) IDirectMusicGraph_Release(gr); dm_engine_lock(); dm_segment_release(c); dm_engine_unlock(); *o = NULL; return E_OUTOFMEMORY; }
     n->graph = gr;                              /* 77313acd: the same graph */
     n->desc = sgm(i)->desc;                     /* 77313b58: and the descriptor, as it is (loaded or not) */
+    if ((n->apcfg = sgm(i)->apcfg)) IUnknown_AddRef(n->apcfg);     /* 77313ae1: and the audiopath configuration */
     n->ver = sgm(i)->ver;                       /* 77313be0 */
     *o = (IDirectMusicSegment *)&n->IDirectMusicSegment8_iface;
     return hr;

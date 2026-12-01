@@ -5,7 +5,11 @@
  *   queue      a primary segment queued once the one before is all prepared
  *   stopdef    Stop with DMUS_SEGF_DEFAULT on a segment with a default resolution of a measure
  *   pathstop   StopEx on an audiopath with a state playing on it, and on an idle one
- *   pathfrom   PlaySegmentEx with an audiopath as pFrom */
+ *   pathfrom   PlaySegmentEx with an audiopath as pFrom
+ *   stopmsg    a DMUS_PMSGT_STOP the application sends, for the segment and for a state; one with KILL_ME
+ *   params     InitAudio's DMUS_AUDIOPARAMS: what it writes back and answers
+ *   usepath    a segment with its own audiopath configuration (cases.py segpath, in the folder given after it):
+ *              GetAudioPathConfig, a clone's, and DMUS_SEGF_USE_AUDIOPATH; a segment whose configuration fails */
 #define COBJMACROS
 #include <windows.h>
 #include <stdio.h>
@@ -88,6 +92,30 @@ int main(int argc, char **argv)
     CoInitialize(NULL);
     CoCreateInstance(&CLSID_DirectMusicPerformance, NULL, CLSCTX_INPROC, &IID_IDirectMusicPerformance8, (void **)&perf);
     if (!strcmp(mode, "before")) { before(); IDirectMusicPerformance8_CloseDown(perf); printf("done\n"); return 0; }
+    if (!strcmp(mode, "params")) {
+        static const struct { DWORD valid, feats, voices, rate; BOOL now; } cs[] = {
+            { 0, 0, 0, 0, TRUE }, { DMUS_AUDIOPARAMS_SAMPLERATE, 0, 0, 44100, TRUE }, { DMUS_AUDIOPARAMS_SAMPLERATE, 0, 0, 8000, TRUE },
+            { DMUS_AUDIOPARAMS_SAMPLERATE, 0, 0, 200000, TRUE }, { DMUS_AUDIOPARAMS_SAMPLERATE, 0, 0, 0, TRUE },
+            { DMUS_AUDIOPARAMS_VOICES, 0, 32, 0, TRUE }, { DMUS_AUDIOPARAMS_FEATURES, DMUS_AUDIOF_3D, 0, 0, TRUE },
+            { DMUS_AUDIOPARAMS_SAMPLERATE | DMUS_AUDIOPARAMS_VOICES, 0, 100, 8000, FALSE }, { 0xf, 0x3f, 64, 22050, TRUE },
+        };
+        for (int k = 0; k < (int)(sizeof(cs) / sizeof(*cs)); k++) {
+            IDirectMusicPerformance8 *q = NULL;
+            CoCreateInstance(&CLSID_DirectMusicPerformance, NULL, CLSCTX_INPROC, &IID_IDirectMusicPerformance8, (void **)&q);
+            DMUS_AUDIOPARAMS ap;
+            memset(&ap, 0, sizeof(ap));
+            ap.dwSize = sizeof(ap); ap.fInitNow = cs[k].now; ap.dwValidData = cs[k].valid; ap.dwFeatures = cs[k].feats;
+            ap.dwVoices = cs[k].voices; ap.dwSampleRate = cs[k].rate;
+            if (cs[k].valid & DMUS_AUDIOPARAMS_DEFAULTSYNTH) ap.clsidDefaultSynth = CLSID_DirectMusicSynth;
+            HRESULT h = IDirectMusicPerformance8_InitAudio(q, NULL, NULL, NULL, DMUS_APATH_DYNAMIC_STEREO, 16, DMUS_AUDIOF_ALL, &ap);
+            printf("case %d: %08lx valid %lx features %lx voices %lu rate %lu synth %08lx\n", k, h, ap.dwValidData, ap.dwFeatures,
+                   ap.dwVoices, ap.dwSampleRate, ap.clsidDefaultSynth.Data1);
+            IDirectMusicPerformance8_CloseDown(q);
+            IDirectMusicPerformance8_Release(q);
+        }
+        printf("done\n");
+        return 0;
+    }
     HRESULT hr = IDirectMusicPerformance8_InitAudio(perf, NULL, NULL, NULL, DMUS_APATH_DYNAMIC_STEREO, 1, DMUS_AUDIOF_ALL, NULL);
     printf("InitAudio %08lx\n", hr);
     IDirectMusicPerformance8_AddNotificationType(perf, &GUID_NOTIFICATION_SEGMENT);
@@ -172,6 +200,65 @@ int main(int argc, char **argv)
         watch(900, 9000);
         printf("Stop(state, default) %08lx\n", IDirectMusicPerformance8_Stop(perf, NULL, st2, 0, DMUS_SEGF_DEFAULT));
         watch(2500, 9000);
+    } else if (!strcmp(mode, "stopmsg")) {
+        for (int k = 0; k < 2; k++) {
+            first = 0;
+            hr = IDirectMusicPerformance8_PlaySegmentEx(perf, (IUnknown *)seg, NULL, NULL, DMUS_SEGF_REFTIME, 0, &st, NULL, NULL);
+            printf("play %08lx\n", hr);
+            watch(400, 9000);
+            MUSIC_TIME now = 0; IDirectMusicSegmentState_GetStartTime(st, &now);     /* (a second after its start) */
+            DMUS_PMSG *m = NULL;
+            IDirectMusicPerformance8_AllocPMsg(perf, sizeof(DMUS_PMSG), &m);
+            m->dwType = DMUS_PMSGT_STOP; m->dwFlags = DMUS_PMSGF_MUSICTIME; m->mtTime = now + 768 * 2;
+            m->punkUser = k ? (IUnknown *)st : (IUnknown *)seg;
+            IUnknown_AddRef(m->punkUser);
+            printf("stop for the %s %08lx\n", k ? "state" : "segment", IDirectMusicPerformance8_SendPMsg(perf, m));
+            watch(2500, 9000);
+            printf("playing %08lx\n", IDirectMusicPerformance8_IsPlaying(perf, NULL, st));
+            IDirectMusicPerformance8_Stop(perf, NULL, NULL, 0, 0);
+            IDirectMusicSegmentState_Release(st); st = NULL;
+            watch(300, -1000000);   /* (what the Stop sends, not printed) */
+        }
+        DMUS_PMSG *m = NULL;
+        IDirectMusicPerformance8_AllocPMsg(perf, sizeof(DMUS_PMSG), &m);
+        m->dwType = DMUS_PMSGT_USER; m->dwPChannel = 0xfffffff0;    /* DMUS_PCHANNEL_KILL_ME */ m->dwFlags = DMUS_PMSGF_REFTIME;
+        printf("kill me %08lx\n", IDirectMusicPerformance8_SendPMsg(perf, m));
+    } else if (!strcmp(mode, "usepath")) {
+        IDirectMusicSegment8 *sp = NULL, *bad = NULL, *cl = NULL;
+        WCHAR d2[MAX_PATH];
+        MultiByteToWideChar(CP_ACP, 0, argc > 2 ? argv[2] : ".", -1, d2, MAX_PATH);
+        IDirectMusicLoader8_SetSearchDirectory(loader, &GUID_DirectMusicAllTypes, d2, FALSE);
+        hr = IDirectMusicLoader8_LoadObjectFromFile(loader, &CLSID_DirectMusicSegment, &IID_IDirectMusicSegment8, L"segpath.sgt", (void **)&sp);
+        printf("load segpath %08lx\n", hr);
+        hr = IDirectMusicLoader8_LoadObjectFromFile(loader, &CLSID_DirectMusicSegment, &IID_IDirectMusicSegment8, L"segpathbad.sgt", (void **)&bad);
+        printf("load segpathbad %08lx\n", hr);
+        if (!sp) return 1;
+        IUnknown *c = NULL;
+        hr = IDirectMusicSegment8_GetAudioPathConfig(sp, &c);
+        printf("GetAudioPathConfig %08lx %s\n", hr, c ? "object" : "null");
+        if (c) {
+            IDirectMusicObject *o = NULL;
+            printf("  is an object %08lx\n", IUnknown_QueryInterface(c, &IID_IDirectMusicObject, (void **)&o));
+            if (o) IDirectMusicObject_Release(o);
+            IUnknown_Release(c); c = NULL;
+        }
+        IDirectMusicSegment8_Clone(sp, 0, 0, (IDirectMusicSegment **)&cl);
+        hr = cl ? IDirectMusicSegment8_GetAudioPathConfig(cl, &c) : E_FAIL;
+        printf("clone's %08lx %s\n", hr, c ? "object" : "null");
+        if (c) IUnknown_Release(c);
+        c = NULL;
+        hr = IDirectMusicSegment8_GetAudioPathConfig(seg, &c);
+        printf("bells1's %08lx\n", hr);
+        hr = IDirectMusicPerformance8_PlaySegmentEx(perf, (IUnknown *)seg, NULL, NULL, DMUS_SEGF_SECONDARY | DMUS_SEGF_USE_AUDIOPATH, 0, NULL, NULL, NULL);
+        printf("bells1 with DMUS_SEGF_USE_AUDIOPATH %08lx\n", hr);
+        hr = IDirectMusicPerformance8_PlaySegmentEx(perf, (IUnknown *)sp, NULL, NULL, DMUS_SEGF_USE_AUDIOPATH | DMUS_SEGF_REFTIME, t0 + 5000000, &st, NULL, NULL);
+        printf("segpath with DMUS_SEGF_USE_AUDIOPATH %08lx\n", hr);
+        IDirectMusicSegmentState_Release(st); st = NULL;        /* (the state's path is the state's, kept while it plays) */
+        notime = 1;
+        watch(3500, 9000);      /* (its end comes 2.5 s in) */
+        if (cl) IDirectMusicSegment8_Release(cl);
+        IDirectMusicSegment8_Release(sp);
+        if (bad) IDirectMusicSegment8_Release(bad);
     } else if (!strcmp(mode, "pathstop") || !strcmp(mode, "pathfrom")) {
         notime = 1;
         hr = IDirectMusicPerformance8_PlaySegmentEx(perf, (IUnknown *)seg, NULL, NULL, DMUS_SEGF_SECONDARY | DMUS_SEGF_REFTIME, t0 + 5000000, &st, NULL, (IUnknown *)path);

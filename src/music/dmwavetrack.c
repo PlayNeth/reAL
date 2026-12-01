@@ -408,6 +408,7 @@ static int wt_play(dm_perf *pf, dm_segstate *ss, sstrack *e, int64_t start, int6
     dm_wavetrack *T = e->t->data;
     wstate *S = e->state;
     if (!S || (flags & TF_PLAY_OFF)) return DM_OK;
+    if (flags & (TF_SEEK | TF_LOOP | TF_FLUSH | TF_DIRTY)) mutes_reset(T->mutes);     /* 77325bd6 */
     int hr = DM_OK;
     uint32_t looping = flags & TF_LOOP;
     if (looping) {      /* 7730e359: the track's messages from the loop point on are flushed */

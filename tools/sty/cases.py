@@ -691,6 +691,41 @@ def case_scriptref(out):
     files['refnofile.spt'] = script(None, 'refnofile', objref(NUL))
     return files
 
+def case_segpath(out):
+    """a segment with its own audiopath configuration ('DMAP') (tests/playtest.c usepath), and one whose
+    configuration fails to load"""
+    g = Segment('8f6d1a10-1800-4000-8000-000000000001', 'segpath', 768 * 4)
+    g.tempo([(0, 120.0)])
+    g.seq([(0, 700, 0, 0x90, 60, 100), (768, 700, 0, 0x90, 64, 100)])
+    g.extra = [audiopath_config([('186cc541-db29-11d3-9bd1-0080c7150a74', 2, [])])]
+    files = {'segpath.sgt': g.build()}
+    b = Segment('8f6d1a10-1800-4000-8000-000000000002', 'segpathbad', 768 * 4)
+    b.extra = [RIFF('DMAP', chunk('guid', b'short'))]
+    files['segpathbad.sgt'] = b.build()
+    return files
+
+def case_clocktracks(out):
+    """tracks playing in clock time (tests/clocktest.c): a segment in clock time (DMUS_SEGIOF_CLOCKTIME, 2 s) and a
+    segment in music time whose tracks are set to play in clock time (DMUS_TRACKCONFIG_PLAY_CLOCKTIME, 0x40), each
+    with tempo, sequence (notes, a controller, a curve) and lyrics tracks; times in them are milliseconds"""
+    class ClockSegment(Segment):
+        cfg = 0x78
+        def track(self, clsid, ckid, fcctype, data, group=1, position=0, extras=None):
+            Segment.track(self, clsid, ckid, fcctype, data, group, position, extras or (self.cfg, 0))
+    files = {}
+    for name, flags in (('clockseg', 2), ('clockcfg', 0)):
+        g = ClockSegment('8f6d1a10-1700-4000-8000-00000000000%d' % flags, name, 768 * 8, flags=flags)
+        g.rtlength = 20000000 if flags & 2 else 0
+        g.tempo([(0, 90.0), (1000, 150.0)])
+        g.seq([(500, 300, 0, 0x90, 60, 100), (700, 0, 0, 0xb0, 7, 90), (1500, 100, 0, 0x90, 64, 80)],
+              [(900, 200, 0, 3, 10, 0, 127)])
+        g.lyrics([(0, 0, 800, 800, 'hello'), (0, 0, 1200, 1250, 'there')])
+        if not flags & 2:           # and one sequence track left in music time, for comparison
+            g.cfg = 0x38
+            g.seq([(768, 100, 1, 0x90, 67, 70)])
+        files[name + '.sgt'] = g.build()
+    return files
+
 def case_scripttrack(out):
     """segments with a script track (tests/scrtest.c track)"""
     SEG = CLSID['segment']
@@ -875,7 +910,7 @@ def case_toolgraph(out):
     seg.extra = [graph]
     return {'tgraph.sgt': seg.build()}
 
-CASES = {'toolgraph': case_toolgraph, 'scripttrack': case_scripttrack, 'scriptref': case_scriptref, 'scriptauto': case_scriptauto, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
+CASES = {'toolgraph': case_toolgraph, 'segpath': case_segpath, 'clocktracks': case_clocktracks, 'scripttrack': case_scripttrack, 'scriptref': case_scriptref, 'scriptauto': case_scriptauto, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
          'wavemute': case_wavemute, 'seqmute': case_seqmute, 'comstyle': case_comstyle, 'loop': case_loop, 'markers': case_markers, 'dx7': case_dx7, 'twostyles': case_twostyles, 'twots': case_twots, 'mute': case_mute, 'long': case_long,
 'basic': case_basic, 'params': case_params, 'mix1': lambda o: case_mix(o, 1), 'mix2': lambda o: case_mix(o, 2),
          'mix3': lambda o: case_mix(o, 3)}

@@ -127,6 +127,7 @@ struct dm_pmsg {
     uint32_t group;         /* +0x30 */
     void *user;             /* +0x34 punkUser (a segment state for notifications) */
     int userref;            /* user holds a reference (released when the message is freed) */
+    const void *stopseg, *stopss;   /* an application's STOP: its punkUser as a segment or a state (compared only) */
     /* NOTE */
     mtime_t n_dur;          /* +0x38 */
     uint16_t n_musicval;    /* +0x3c */

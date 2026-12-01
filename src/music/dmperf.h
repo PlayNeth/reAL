@@ -115,6 +115,7 @@ void **dm_segstate_wrapper(dm_segstate *ss);
 dm_segment *dm_segstate_segment(dm_segstate *ss);   /* NULL once the state has left the performance */
 int dm_segstate_start_time(dm_segstate *ss, mtime_t *mt);
 mtime_t dm_segstate_seek(dm_segstate *ss);
+void dm_segstate_hold(dm_segstate *ss, void *unk);  /* an application object the state keeps until it goes (released later) */
 uint32_t dm_segstate_repeats(dm_segstate *ss);  /* the state's own count (the segment's when it was made, limited) */
 mtime_t dm_segstate_offset(dm_segstate *ss);    /* the time of its segment's start (moved on by each loop) */
 mtime_t dm_segstate_start_point(dm_segstate *ss);
@@ -161,6 +162,7 @@ int dm_track_isparam(const dm_track *t, int prm);
 /* a track played by the application itself (IDirectMusicTrack::InitPlay / Play / EndPlay); d may be NULL (a track
  * kind without a state) */
 void *dm_track_direct_init(dm_perf *pf, dm_segstate *ss, dm_track *t, uint32_t segflags, uint32_t id, int *hr);
+int dm_track_clock_kind(int kind);       /* whether a track of the kind has a clock-time mode (DMUS_TRACKF_CLOCK) */
 int dm_track_direct_play(dm_perf *pf, dm_segstate *ss, void *d, dm_track *t, int64_t start, int64_t end, int64_t off,
                          uint32_t flags, int clock);
 /* EndPlay: on the performance InitPlay was given (the state is ended already if that one closed down) */

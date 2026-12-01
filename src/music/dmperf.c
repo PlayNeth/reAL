@@ -63,6 +63,7 @@ struct dm_segstate {
     dm_perf *perf;          /* +0x28 */
     dm_segment *seg;        /* +0x2c */
     dm_audiopath *audiopath;    /* +0x30 */
+    void *held;                 /* the application object made for it (DMUS_SEGF_USE_AUDIOPATH's path), let go of with it */
     sstrack *tr; int ntr;   /* +0x38 */
     mtime_t loopstart, loopend;                 /* +0x3c +0x40 */
     uint32_t repeats;                           /* +0x44 */
@@ -137,6 +138,7 @@ struct dm_perf {
     uint32_t rnd, rndapp;                       /* rand() of the transport thread (srand(time) at its start 7730eb7f)
                                                  * and of the application thread (seed 1) */
     int apprand;                                /* running in the application thread (PlaySegment) */
+    int clk; rtime_t clkoff;                    /* a track playing in clock time (track_play_clock): its offset */
     dm_segstate *playfrom;                      /* PlaySegmentEx's pFrom state, for the play being made */
     int hasgroove; int8_t groove;               /* GUID_PerfMasterGrooveLevel (a global parameter once set) */
     dm_toolops tops; void *tctx;                /* tool graphs and application tools (the host's) */
@@ -626,7 +628,17 @@ static int ss_getparam(dm_segstate *ss, int prm, uint32_t group, uint32_t index,
         sstrack *e = &ss->tr[i];
         if (!(e->group & group) || !(e->cfg & 8) || !track_supports(e->t, prm)) continue;
         if (index) { index--; continue; }
-        hr = track_getparam_ex(e->t, e->state, prm, mt, next, data);
+        if ((e->cfg & 0x40) && ss->perf && dm_track_clock_kind(e->t->kind)) {
+            /* 77315bc6: a track playing in clock time is asked in it (GetParamEx with the clock flag: its GetParam
+             * on milliseconds after the state's clock-time offset, the next as ms * 10000 in dmime's 32-bit multiply);
+             * the next comes back as ticks from the segment's start, as dmime makes it */
+            dm_perf *pf = ss->perf;
+            const rtime_t rt = M2R(pf, ss->mtoffset + mt) - ss->rtoffset;
+            mtime_t n = 0;
+            hr = track_getparam_ex(e->t, e->state, prm, e->t->kind == TRK_WAVE ? 0 : (mtime_t)(int32_t)(rt / 10000), &n, data);
+            const rtime_t rn = e->t->kind == TRK_WAVE ? 0 : (int64_t)(int32_t)((uint32_t)n * 10000u);
+            if (next) *next = rn ? R2M(pf, rn + ss->rtoffset) - ss->mtoffset : 0;
+        } else hr = track_getparam_ex(e->t, e->state, prm, mt, next, data);
         if (hr >= 0) {
             if (next && (*next == 0 || ss->length - mt < *next)) *next = ss->length - mt;
             return hr;
@@ -1055,12 +1067,23 @@ static pchentry *pch_lookup(dm_perf *pf, uint32_t pch)
     return NULL;
 }
 
+static void mg_resetall(pchentry *e, int v);
+static void mg_reset(merger *m, int32_t v);
+/* 7730a72c: a PChannel's controllers as at the start (the mergers' bases: volume -415, reverb -87, chorus and the
+ * mod wheel -127, the rest 0) and no transposition */
+static void pch_init(pchentry *e)
+{
+    mg_resetall(e, 1);
+    mg_reset(&e->m[MG_TRANSPOSE], 0);
+    e->transpose = 0;
+}
 static pchentry *pch_get(dm_perf *pf, uint32_t pch)
 {
     pchentry *e = pch_lookup(pf, pch);
     if (e) return e;
     pchblock *b = calloc(1, sizeof(*b));
     if (!b) return NULL;
+    for (int i = 0; i < 16; i++) { pch_init(&b->e[i]); b->e[i].chan = (uint32_t)i; }     /* 7730a7d9 */
     b->base = pch & ~15u;
     b->next = pf->blocks;
     pf->blocks = b;
@@ -1073,11 +1096,15 @@ int dm_perf_assign_pchannel(dm_perf *pf, uint32_t pch, int port, uint32_t group,
     pchentry *e = pch_get(pf, pch);
     if (!e) return DM_E_OUTOFMEMORY;
     e->port = port; e->group = group; e->chan = chan; e->flags |= 6; e->used = 1;
+    e->transpose = 0;               /* (7730b064: and its transposition) */
     return DM_OK;
 }
 
 int dm_perf_assign_block(dm_perf *pf, uint32_t block, int port, uint32_t group)
 {
+    if (port < 0 || port >= pf->nports) return DM_E_INVALIDARG;
+    pchentry *e0 = pch_lookup(pf, block * 16);
+    if (e0) for (int i = 0; i < 16; i++) pch_init(&e0[i]);         /* (7730b01c: a block there already starts afresh) */
     for (uint32_t i = 0; i < 16; i++) {
         int hr = dm_perf_assign_pchannel(pf, block * 16 + i, port, group, i);
         if (hr < 0) return hr;
@@ -1709,6 +1736,11 @@ static int process_pmsg(dm_perf *pf, dm_pmsg *p)
     if (p->type == PT_STOP) {
         dm_segstate *s = p->user;
         if (s && p->mt > pf->prepared) s->mtstop = p->mt;
+        /* 7730e8db: an application's, for a segment (every state of it) or a state, in all the lists */
+        if ((p->stopseg || p->stopss) && p->mt > pf->prepared)
+            for (int k = 0; k < 9; k++)
+                for (dm_segstate *x = pf->lists[k]; x; x = x->lnext)
+                    if ((p->stopseg && (const void *)x->seg == p->stopseg) || (const void *)x == p->stopss) x->mtstop = p->mt;
     }
     p->flags = (p->flags & ~0x14u) | PF_TOOL_QUEUE;
     return DMUS_S_REQUEUE;
@@ -1728,6 +1760,8 @@ static int invalidatable(const dm_pmsg *p)
 {
     if (p->type == PT_NOTE) return !(p->n_flags & NOTEF_NOINVALIDATE);
     if (p->type == PT_WAVE) return !(p->w_flags & WAVEF_NOINVALIDATE);
+    /* (7730463b: nor a segment's abort notification) */
+    if (p->type == PT_NOTIFICATION && guid_same(&p->nf_guid, &GUID_NOTIFICATION_SEGMENT_) && p->nf_option == NOTIF_SEGABORT) return 0;
     return 1;
 }
 
@@ -2008,6 +2042,7 @@ void *dm_perf_get_graph(dm_perf *pf) { return pf->graph; }
 void dm_segstate_set_graph(dm_segstate *ss, void *graph) { void *o = ss->graph; ss->graph = graph; graph_drop(ss->perf, o); }
 void *dm_segstate_get_graph(dm_segstate *ss) { return ss->graph; }
 dm_audiopath *dm_segstate_audiopath(dm_segstate *ss) { return ss->audiopath; }
+void dm_segstate_hold(dm_segstate *ss, void *unk) { graph_drop(ss->perf, ss->held); ss->held = unk; }
 void dm_audiopath_set_graph(dm_audiopath *ap, void *graph) { void *o = ap->graph; ap->graph = graph; graph_drop(ap->pf, o); }
 void *dm_audiopath_get_graph(dm_audiopath *ap) { return ap->graph; }
 void **dm_audiopath_wrapper(dm_audiopath *ap) { return &ap->wrapper; }

@@ -1833,7 +1833,10 @@ int dm_track_add_notification(dm_track *t, const dm_guid *g)
     if (t->kind == TRK_TIMESIG && guid_eq(g, &GUID_NOTIFICATION_MEASUREANDBEAT_)) { t->notify = 1; return DM_OK; }   /* 7731d267 */
     if (t->kind == TRK_CHORD && guid_eq(g, &GUID_NOTIFICATION_CHORD_)) { ((dms_chordtrack *)t->data)->notify = t->notify = 1; return DM_OK; }   /* 77401e52 */
     if (t->kind == TRK_COMMAND && guid_eq(g, &GUID_NOTIFICATION_COMMAND_)) { ((dms_cmdtrack *)t->data)->notify = t->notify = 1; return DM_OK; }    /* 77403518 */
-    if (t->kind == TRK_MUTE || t->kind == TRK_CHORDMAP) return DM_E_NOTIMPL;      /* (7728acae) */
+    if (t->kind == TRK_MUTE || t->kind == TRK_CHORDMAP) return DM_E_NOTIMPL;
+    /* (77307918: dmime's tracks without notifications of their own answer E_NOTIMPL; the marker track S_FALSE) */
+    if (t->kind == TRK_TEMPO || t->kind == TRK_SEQ || t->kind == TRK_SYSEX || t->kind == TRK_WAVE || t->kind == TRK_LYRICS ||
+        t->kind == TRK_SEGTRIG || t->kind == TRK_PARAMCTL) return DM_E_NOTIMPL;      /* (7728acae) */
     if (t->kind == TRK_SIGNPOST && guid_eq(g, &GUID_NOTIFICATION_RECOMPOSE_)) { ((dmc_sptrack *)t->data)->notify = t->notify = 1; return DM_OK; }   /* 7728accd */
     if ((t->kind == TRK_STYLE || t->kind == TRK_MOTIF || t->kind == TRK_PATTERN) && guid_eq(g, &GUID_NOTIFICATION_MEASUREANDBEAT_)) { ((dms_styletrack *)t->data)->notify = t->notify = 1; return DM_OK; }    /* 7740fe93 */
     return DM_FALSE;
@@ -1844,6 +1847,9 @@ int dm_track_remove_notification(dm_track *t, const dm_guid *g)
     if (t->kind == TRK_CHORD && guid_eq(g, &GUID_NOTIFICATION_CHORD_)) { ((dms_chordtrack *)t->data)->notify = t->notify = 0; return DM_OK; }   /* 77401e91 */
     if (t->kind == TRK_COMMAND && guid_eq(g, &GUID_NOTIFICATION_COMMAND_)) { ((dms_cmdtrack *)t->data)->notify = t->notify = 0; return DM_OK; }    /* 77403557 */
     if (t->kind == TRK_MUTE || t->kind == TRK_CHORDMAP) return DM_E_NOTIMPL;
+    /* (77307918: dmime's tracks without notifications of their own answer E_NOTIMPL; the marker track S_FALSE) */
+    if (t->kind == TRK_TEMPO || t->kind == TRK_SEQ || t->kind == TRK_SYSEX || t->kind == TRK_WAVE || t->kind == TRK_LYRICS ||
+        t->kind == TRK_SEGTRIG || t->kind == TRK_PARAMCTL) return DM_E_NOTIMPL;
     if (t->kind == TRK_SIGNPOST && guid_eq(g, &GUID_NOTIFICATION_RECOMPOSE_)) { ((dmc_sptrack *)t->data)->notify = t->notify = 0; return DM_OK; }   /* 7728ad0c */
     if ((t->kind == TRK_STYLE || t->kind == TRK_MOTIF || t->kind == TRK_PATTERN) && guid_eq(g, &GUID_NOTIFICATION_MEASUREANDBEAT_)) { ((dms_styletrack *)t->data)->notify = t->notify = 0; return DM_OK; }    /* 7740febe */
     return DM_FALSE;

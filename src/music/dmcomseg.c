@@ -37,6 +37,7 @@ static ULONG WINAPI seg_release(IDirectMusicSegment8 *i)
         dm_segment_release(s->seg);
         dm_engine_unlock();
         if (s->graph) IDirectMusicGraph_Release(s->graph);
+        if (s->apcfg) IUnknown_Release(s->apcfg);
         rm_auto_free(s->autod);
         free(s);
     }
@@ -295,7 +296,13 @@ static HRESULT WINAPI seg_settrackcfg(IDirectMusicSegment8 *i, REFGUID g, DWORD 
     dm_engine_unlock();
     return hr;
 }
-static HRESULT WINAPI seg_getapconfig(IDirectMusicSegment8 *i, IUnknown **c) { return c ? DMUS_E_NO_AUDIOPATH_CONFIG : E_POINTER; }     /* 77312572 */
+/* 77312572 */
+static HRESULT WINAPI seg_getapconfig(IDirectMusicSegment8 *i, IUnknown **c)
+{
+    if (!c) return E_POINTER;
+    IUnknown *cfg = sgm(i)->apcfg;
+    return cfg ? IUnknown_QueryInterface(cfg, &IID_IUnknown, (void **)c) : DMUS_E_NO_AUDIOPATH_CONFIG;
+}
 static rm_segment *new_segment(dm_segment *g);
 int dmc_segment_compose(dm_segment *s);
 /* 773150d0: the composing tracks composed (into a clone of the segment when one is asked for) */
@@ -446,6 +453,34 @@ static IDirectMusicGraph *segment_graph_from_data(const BYTE *b, DWORD n, HRESUL
     }
     return NULL;
 }
+/* 77312b28: a segment form's audiopath configuration ('DMAP'), made and loaded; NULL with *res S_OK for none */
+static IUnknown *segment_apcfg_from_data(const BYTE *b, DWORD n, HRESULT *res)
+{
+    *res = S_OK;
+    if (n < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "DMSG", 4)) return NULL;
+    DWORD fsz = *(const DWORD *)(b + 4), end = fsz > n - 8 ? n : 8 + fsz;
+    for (DWORD off = 12; off + 12 <= end; ) {
+        DWORD sz = *(const DWORD *)(b + off + 4);
+        if (sz > end - off - 8) break;
+        if (!memcmp(b + off, "RIFF", 4) && !memcmp(b + off + 8, "DMAP", 4)) {
+            IPersistStream *ps = NULL;
+            IStream *st = NULL;
+            HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, 8 + sz);
+            if (!hg) { *res = E_OUTOFMEMORY; return NULL; }
+            if (FAILED(*res = rm_apcfg_create(&IID_IPersistStream, (void **)&ps))) { GlobalFree(hg); return NULL; }
+            memcpy(GlobalLock(hg), b + off, 8 + sz);
+            GlobalUnlock(hg);
+            if (SUCCEEDED(*res = CreateStreamOnHGlobal(hg, TRUE, &st))) {
+                *res = IPersistStream_Load(ps, st);
+                IStream_Release(st);
+            } else GlobalFree(hg);
+            if (FAILED(*res)) { IPersistStream_Release(ps); return NULL; }
+            return (IUnknown *)ps;
+        }
+        off += 8 + sz + (sz & 1);
+    }
+    return NULL;
+}
 /* 77313c61: a segment form's embedded containers ('DMCN' forms), loaded through the loader from the segment's own
  * stream so that the objects in them can be found while the tracks load; let go of when the segment is loaded */
 static int segment_containers(IStream *st, ULONGLONG at, const BYTE *b, DWORD n, IDirectMusicLoader8 *l,
@@ -498,6 +533,8 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
     HRESULT hr = S_OK, ghr = S_OK;
     dm_segment *g = NULL;
     IDirectMusicGraph *gr = NULL;
+    IUnknown *cfg = NULL;
+    HRESULT chr = S_OK;
     const int riff = n >= 12 && !memcmp(b, "RIFF", 4);
     if (n < 4) hr = DMUS_E_CANNOTREAD;                                      /* 77314ae5 */
     else if (riff && memcmp(b + 8, "DMSG", 4) && memcmp(b + 8, "WAVE", 4) && !dm_is_midi(b, n)) hr = S_OK;
@@ -507,6 +544,7 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
         int ncont = segment_containers(st, at.QuadPart, b, n, l, &cont);
         g = segment_from_data(b, n, l);
         gr = g ? segment_graph_from_data(b, n, &ghr) : NULL;
+        cfg = g ? segment_apcfg_from_data(b, n, &chr) : NULL;
         for (int k = 0; k < ncont; k++) {
             IDirectMusicLoader8_ReleaseObject(l, cont[k]);
             IDirectMusicObject_Release(cont[k]);
@@ -515,9 +553,12 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
         if (!g) hr = DMUS_E_UNSUPPORTED_STREAM;
         else if (g->loaderr) hr = g->loaderr;
         else if (gr && FAILED(ghr)) hr = ghr;
+        else if (FAILED(chr)) hr = chr;                 /* (77312b28: its configuration's failure is the Load's) */
         if (FAILED(hr)) {
             if (gr) IDirectMusicGraph_Release(gr);
             gr = NULL;
+            if (cfg) IUnknown_Release(cfg);
+            cfg = NULL;
             if (g) {                        /* (what it had read of the header by then stays) */
                 dm_segment *e = dm_segment_new();
                 if (e) { header_keep(e, g); e->nohdr = g->nohdr; }
@@ -546,8 +587,12 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
     g->wrapper = s;
     IDirectMusicGraph *og = s->graph;
     s->graph = gr;
+    IUnknown *oc = s->apcfg;
+    s->apcfg = cfg;
+    if (cfg && s->ver < 8) s->ver = 8;      /* (77312b85: a segment with one is a DirectX 8 one) */
     dm_engine_unlock();
     if (og) IDirectMusicGraph_Release(og);
+    if (oc) IUnknown_Release(oc);
     if (loaded) s->desc.dwValidData |= DMUS_OBJ_LOADED;
     return FAILED(hr) ? hr : partial ? DMUS_S_PARTIALLOAD : S_OK;
 }

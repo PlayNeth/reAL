@@ -1179,6 +1179,46 @@ its name before 2.0, is still understood.
   SetNotificationHandle, AddNotificationType and RemoveNotificationType work and are kept for Init (77305bf6,
   7730a5d3). reDM answered DMUS_E_NOT_INIT to all and lost the handle.
 
+**DirectMusic: tracks in clock time and the rest of 2.2.0's audit** (`tests/clocktest.c` with `cases.py
+clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segpath`, all as Microsoft's)
+- Tracks playing in clock time (`DMUS_TRACKCONFIG_PLAY_CLOCKTIME`, or every track of a segment with
+  `DMUS_SEGIOF_CLOCKTIME`): besides the wave track, the tempo, sequence, sysex, lyrics, segment trigger and
+  parameter control tracks play so now (only wave tracks did). As dmime's (tempo 7731c75c, sequence 7731a6cd,
+  sysex 7731b8e7, 77324096 for the other three) they divide the times by 10000 and play as ever on what are then
+  milliseconds, their items' times taken as milliseconds too; each message is stamped in reference time, held to
+  it (`DMUS_PMSGF_REFTIME | DMUS_PMSGF_LOCKTOREFTIME`), at its milliseconds times 10000 (dmime's 32-bit multiply,
+  so past 214 s it wraps) after the clock-time offset; notes and curves have no measure, beat or grid; the mute
+  track is asked at the music time of it (7731e283); a trigger's segment plays at a reference time; a parameter
+  control curve's time is made music time for an object that wants that (7732214e). An application's PlayEx with
+  `DMUS_TRACKF_CLOCK` on these tracks does the same (it stamped music time).
+- The segment state's GetParam asks a track playing in clock time in clock time (77315bc6), its next time made
+  ticks from the segment's start as dmime makes it.
+- The time signature and marker tracks have no clock time (no IDirectMusicTrack8), as dmime's.
+- Track answers: AddNotificationType / RemoveNotificationType E_NOTIMPL from the tempo, sequence, sysex, wave,
+  lyrics, segment trigger and parameter control tracks (77307918; S_FALSE before); GetParam with no pointer is
+  E_POINTER from the tempo, time signature, marker and wave tracks before they look at the GUID; GetParamEx and
+  SetParamEx E_NOTIMPL from the sequence and sysex tracks, the next time untouched.
+- The mute track's answers are asked for again after a seek, a loop, a flush or a control segment's start
+  (7731e1e1, from the sequence and wave tracks); reDM kept them, so a mute or remap that came later was missed for
+  a PChannel asked about before. A segment trigger track doesn't start its segments again in a span played again
+  after a flush (773102cc).
+- A segment's audiopath configuration ('DMAP' in its file) is loaded (77312b28; its failure is the Load's), handed
+  out by GetAudioPathConfig and kept by a clone; `DMUS_SEGF_USE_AUDIOPATH` plays such a segment on a path made
+  from it, active, which the state keeps (7730d66f; reDM ignored the flag), and a segment without one as if the
+  flag weren't there.
+- InitAudio's DMUS_AUDIOPARAMS (7730f26a, 7730f5f5): the features, voices, rate (held to 11025..96000 Hz) and
+  synth class taken, and with fInitNow what was used written back once it has worked, S_FALSE when something asked
+  for wasn't (reDM wrote back the rate and voices only, and always).
+- An application's DMUS_PMSGT_STOP for a segment or a state stops it (7730e8db); a message with the PChannel
+  DMUS_PCHANNEL_KILL_ME is freed by SendPMsg (77304ee3: reDM looked at the type).
+- A flush keeps a segment's abort notifications (7730463b). A state stopped or replaced flushes its parameter
+  control tracks' envelopes from then on (77315936, 773222ee); they went on moving the effect's parameters.
+- A PChannel block starts with dmime's controller values (7730a7d9: volume -415, reverb -87, chorus and the mod
+  wheel -127 for the mergers' bases, where reDM had 0 until the first full stop), AssignPChannelBlock on a block
+  there already starts it afresh, and AssignPChannel resets the PChannel's transposition (7730b064).
+- Not done: an RMID file's own collection ('DLS ' in it: dmime connects the segment to it), the zombie state of an
+  object let go by the loader, and the neighbours of a PChannel assigned alone (dmime plays them on port 0, group 0).
+
 ## Remaining, in the agreed order
 
 1. ~~Surround / CMSS~~: speakers beyond stereo, CMSS-3D on quad/5.1/7.1, stereo speakers and headphones.

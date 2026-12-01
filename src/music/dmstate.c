@@ -42,6 +42,7 @@ static void ss_destroy(dm_segstate *ss)
     dm_segment_release(ss->seg);
     if (ss->audiopath) dm_audiopath_release(ss->audiopath);
     graph_drop(ss->perf, ss->graph);
+    graph_drop(ss->perf, ss->held);
     free(ss);
 }
 
@@ -347,8 +348,8 @@ static int ss_play_clock(dm_perf *pf, dm_segstate *ss, rtime_t len)
                     if (((ss->trackflags & TF_START) && (cfg & 0x80)) || ((ss->trackflags & TF_LOOP) && (cfg & 0x100))) f |= 0x200;
                     if (e->rtbits & 4) { f |= TF_START; e->rtbits &= ~4u; }
                     pf->cfgplaying = cfg;
-                    if ((cfg & 0x40) && e->t->kind == TRK_WAVE &&
-                        wt_play(pf, ss, e, ss->rtsegpos, ss->rtsegpos + n, ss->rtoffset, ss->trackflags | f | TF_CLOCK, 1) != 0)
+                    if ((cfg & 0x40) && track_clock_kind(e->t->kind) &&
+                        track_play_clock(pf, ss, e, ss->rtsegpos, ss->rtsegpos + n, ss->rtoffset, ss->trackflags | f) != 0)
                         e->notok = 1;
                 }
                 pf->inplay = 0;
@@ -457,8 +458,8 @@ static int ss_play(dm_perf *pf, dm_segstate *ss, mtime_t len)
                     if (e->rtbits & 4) { f |= TF_START; e->rtbits &= ~4u; }
                     pf->cfgplaying = cfg;
                     int r;
-                    if ((cfg & 0x40) && e->t->kind == TRK_WAVE)     /* DMUS_TRACKCONFIG_PLAY_CLOCKTIME: PlayEx in rt */
-                        r = wt_play(pf, ss, e, ss->rtsegpos, ss->rtsegpos + rtdelta, ss->rtoffset, ss->trackflags | f | TF_CLOCK, 1);
+                    if ((cfg & 0x40) && track_clock_kind(e->t->kind))  /* DMUS_TRACKCONFIG_PLAY_CLOCKTIME: PlayEx in rt */
+                        r = track_play_clock(pf, ss, e, ss->rtsegpos, ss->rtsegpos + rtdelta, ss->rtoffset, ss->trackflags | f);
                     else r = track_play(pf, ss, e, ss->segpos, ss->segpos + n, ss->mtoffset, ss->trackflags | f);
                     if (r != 0) e->notok = 1;
                 }
@@ -550,6 +551,8 @@ static int ss_abort2(dm_perf *pf, dm_segstate *ss, mtime_t mt, int noinv)
     ss->rtlast = M2R(pf, mt);
     if ((!ss->started || mt < ss->mtend) && (ss->mtabort == 0 || mt < ss->mtabort)) {
         ss->mtabort = mt;
+        for (int i = 0; i < ss->ntr; i++)       /* 77315936: a parameter control track's envelopes end there */
+            if (ss->tr[i].t->kind == TRK_PARAMCTL && ss->tr[i].state) paramctl_abort(pf, &ss->tr[i], ss->rtlast);
         ss_notify(pf, ss, NOTIF_SEGABORT, mt);
         ss_dirty(pf, ss, ss->segpos + ss->mtoffset);
         return 0;
