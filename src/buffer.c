@@ -520,6 +520,7 @@ int32_t rl_buffer_sink_cents(rl_buffer *b) { return b->sink ? b->sink_cents : 0;
  * voice takes resampler= again (prim_format) */
 void rl_buffer_set_interp(rl_buffer *b, int interp)
 {
+    rl_mix_prepare_interp(interp);  /* (its table, here rather than on the mixer thread) */
     rl_buffer_lock(b);
     b->voice.interp = interp;
     LeaveCriticalSection(&b->dev->lock);

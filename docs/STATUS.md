@@ -626,9 +626,9 @@ its name before 2.0, is still understood.
   follows `resampler=`, as ALchemy resampled it. With `midisynth=xp` the kernel is XP's kmixer.sys's at its default
   quality (DefaultSrcQuality 3, "best"), which converts swmidi's 22050 Hz: 60 taps, flat to 10 kHz, −3.3 dB at
   10.5 kHz and −15 at 11.025 kHz there, where reAL's sinc is −3.6 at 10 kHz (`RL_INTERP_SINC_XP`, a Kaiser-windowed
-  sinc fitted to kmixer's filter within 0.3 dB, not its table). The tester heard that 1 to 7 dB at 9 to 11 kHz as
-  "less bright". Vista's and later's audio engine is duller still there (Windows 7 and 10: −4 dB at 9 to 10 kHz,
-  −11 at 10 to 10.5), so `vista` keeps reAL's.
+  sinc fitted to kmixer's filter within 0.3 dB, not its table, built only once `midisynth=xp` asks for it). The
+  tester heard that 1 to 7 dB at 9 to 11 kHz as "less bright". Vista's and later's audio engine is duller still
+  there (Windows 7 and 10: −4 dB at 9 to 10 kHz, −11 at 10 to 10.5), so `vista` keeps reAL's.
 - With `midisynth=xp` and `fixes=false` the `midi=true` music isn't limited: its buffers are mixed in after the output
   limiter (`rl_buffer_set_unlimited`, `postbuf` in `mix()`), and the sum is cut off there at 16 bits' full scale.
   XP's MIDI never went through ALchemy: swmidi's mix saturates at 16 bits, kmixer's resampler overshoots the flattened

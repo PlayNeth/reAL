@@ -116,6 +116,8 @@ int rl_voice_mix(rl_voice *v, float *out, float *const *sends, uint32_t frames, 
 
 /* Build the resampler's tables ahead of time (else the mixer builds them on first use, holding the lock). */
 void rl_mix_prepare(void);
+/* and the table a resampler needs beyond those (RL_INTERP_SINC_XP's, built only once something asks for it) */
+void rl_mix_prepare_interp(int interp);
 /* tests: 1 mixes inaudible voices in full (as before reAL skipped them), to compare against */
 extern int rl_mix_no_idle;
 

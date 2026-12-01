@@ -185,7 +185,11 @@ static const sinc_tab *sinc_get(int k, int j)
 void rl_mix_prepare(void)
 {
     for (int j = 0; j < SINC_LEVELS; j++) sinc_get(0, j);
-    sinc_get(1, 0);
+}
+
+void rl_mix_prepare_interp(int interp)
+{
+    if (interp == RL_INTERP_SINC_XP) sinc_get(1, 0);
 }
 
 /* the table for a resampler (RL_INTERP_SINC*) at a step (source frames per output frame, 32.32) */
