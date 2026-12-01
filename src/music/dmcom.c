@@ -122,8 +122,8 @@ struct rm_perf {
     rm_port *port;                          /* the synth port (dmport.c) */
     /* reAL: the port behind each of the engine's port indices: [0] the synth port, the others CreatePort'ed ones
      * (references); and whether each is AddPort'ed (under the engine lock) */
-    rm_port *slot[8];
-    BYTE added[8];
+    rm_port *slot[DM_MAXPORTS];
+    BYTE added[DM_MAXPORTS];
     rm_buf *bufs;
     IDirectMusic8 *dm;
     BOOL closed;

@@ -121,6 +121,15 @@ static HRESULT WINAPI st_settrackcfg(IDirectMusicSegmentState8 *i, REFGUID g, DW
  * state's audiopath */
 static IDirectMusicGraph *perf_graph(rm_perf *p);
 static IDirectMusicTrack8 *track_object(dm_track *t);
+/* whether the state has left the performance */
+static BOOL st_gone(rm_state *s)
+{
+    if (!s->ss || !s->perf->host) return FALSE;
+    dm_host_lock(s->perf->host);
+    BOOL g = !dm_segstate_segment(s->ss);
+    dm_host_unlock(s->perf->host);
+    return g;
+}
 static HRESULT st_getobj_do(IDirectMusicSegmentState8 *i, DWORD pch, DWORD stage, DWORD buf, REFGUID g, DWORD n, REFGUID iid, void **o);
 static HRESULT WINAPI st_getobj(IDirectMusicSegmentState8 *i, DWORD pch, DWORD stage, DWORD buf, REFGUID g, DWORD n, REFGUID iid, void **o)
 {
@@ -138,6 +147,10 @@ static HRESULT st_getobj_do(IDirectMusicSegmentState8 *i, DWORD pch, DWORD stage
     *o = NULL;
     if (!s->ss || (buf && (stage < DMUS_PATH_BUFFER || stage > 0x7fff))) return DMUS_E_NOT_FOUND;
     HRESULT hr = DMUS_E_NOT_FOUND;
+    /* 773163ca: one that has left the performance (77316457) has no segment, performance or performance graph */
+    if ((stage == DMUS_PATH_SEGMENT || stage == DMUS_PATH_PERFORMANCE || stage == DMUS_PATH_PERFORMANCE_GRAPH ||
+         stage == DMUS_PATH_PERFORMANCE_TOOL) && st_gone(s))
+        return hr;
     switch (stage) {
     case DMUS_PATH_SEGMENT:
         if (s->seg && !n && !pch) hr = IDirectMusicSegment8_QueryInterface(&s->seg->IDirectMusicSegment8_iface, iid, o);
@@ -201,6 +214,7 @@ static HRESULT WINAPI stg_stamp(IDirectMusicGraph *i, DMUS_PMSG *m)
     if (!m || IsBadWritePtr(m, sizeof(DMUS_PMSG))) return E_POINTER;
     if (!s->ss) return pfg_stamp(&s->perf->IDirectMusicGraph_iface, m);    /* (InitPlay's: the performance's graph) */
     if (!s->perf->host) return DMUS_E_NOT_INIT;
+    if (st_gone(s)) return DMUS_E_NOT_INIT;      /* (77316019: one that has left the performance has none) */
     return owner_stamp(s->perf, m, DM_GRAPH_STATE, s->ss);
 }
 static IDirectMusicGraphVtbl stg_vtbl = { stg_qi, stg_addref, stg_release, stg_stamp, gx_insert, gx_gettool, gx_remove };

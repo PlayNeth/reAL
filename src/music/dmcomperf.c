@@ -74,7 +74,7 @@ static void pf_closedown(rm_perf *p)
         dm_perf_drop_all_messages(pf);      /* (again: what was asked for while closed goes too) */
         dm_perf_set_graph(pf, NULL);
         /* (77308c70 lets every port go: none is added any more) */
-        for (int k = 0; k < 8; k++)
+        for (int k = 0; k < DM_MAXPORTS; k++)
             if (p->slot[k] && p->added[k]) { p->added[k] = 0; dm_host_port_enable(p->host, k, k ? rm_port_own_host(p->slot[k]) : p->host, 0); }
     }
     /* (and the global parameters: GetGlobalParam answers E_INVALIDARG until one is set again) */
@@ -92,7 +92,7 @@ static void pf_teardown(rm_perf *p)
     rm_port_detach(p->port);
     rm_port_release(p->port);
     dm_host_free(p->host);
-    for (int k = 1; k < 8; k++) rm_port_release(p->slot[k]);  /* (CreatePort'ed: their synths may go now) */
+    for (int k = 1; k < DM_MAXPORTS; k++) rm_port_release(p->slot[k]);  /* (CreatePort'ed: their synths may go now) */
     if (p->dm) IDirectMusic8_Release(p->dm);
     if (p->pregraph) IDirectMusicGraph_Release(p->pregraph);
     rm_auto_free(p->autod);
@@ -206,7 +206,13 @@ static HRESULT WINAPI pf_init(IDirectMusicPerformance8 *i, IDirectMusic **pdm, L
 {
     rm_perf *p = prf(i);
     LOG_CALL("music: Performance::Init");
-    if (p->host && !p->closed) return DMUS_E_ALREADY_INITED;
+    /* 7730f140: the pointers, the window, then whether it's inited */
+    if (pdm && IsBadWritePtr(pdm, sizeof(*pdm))) return E_POINTER;
+    if (ds && IsBadWritePtr(ds, 4)) return E_POINTER;
+    if (w && !IsWindow(w)) return E_HANDLE;
+    if (pdm && *pdm && (IsBadReadPtr(*pdm, 4) || IsBadReadPtr(*(void **)*pdm, 4))) return E_POINTER;
+    if (ds && (IsBadReadPtr(*(void **)ds, 4) || IsBadCodePtr(**(FARPROC **)ds))) return E_POINTER;
+    if ((p->host && !p->closed) || p->apstate) return DMUS_E_ALREADY_INITED;     /* (+0x108: AddPort / AssignPChannel set it) */
     HRESULT hr = perf_reopen(p);
     if (hr == S_FALSE) hr = ensure_host(p, 22050, 64, FALSE);
     if (FAILED(hr)) return hr;
@@ -270,9 +276,9 @@ static HRESULT perf_timing(rm_perf *p, int bumper, const DWORD *set, DWORD *get)
     return S_OK;
 }
 static HRESULT WINAPI pf_setprepare(IDirectMusicPerformance8 *i, DWORD ms) { return perf_timing(prf(i), 0, &ms, NULL); }
-static HRESULT WINAPI pf_getprepare(IDirectMusicPerformance8 *i, DWORD *ms) { if (!ms) return E_POINTER; return perf_timing(prf(i), 0, NULL, ms); }
+static HRESULT WINAPI pf_getprepare(IDirectMusicPerformance8 *i, DWORD *ms) { if (!ms || IsBadWritePtr(ms, sizeof(*ms))) return E_POINTER; return perf_timing(prf(i), 0, NULL, ms); }
 static HRESULT WINAPI pf_setbumper(IDirectMusicPerformance8 *i, DWORD ms) { return perf_timing(prf(i), 1, &ms, NULL); }
-static HRESULT WINAPI pf_getbumper(IDirectMusicPerformance8 *i, DWORD *ms) { if (!ms) return E_POINTER; return perf_timing(prf(i), 1, NULL, ms); }
+static HRESULT WINAPI pf_getbumper(IDirectMusicPerformance8 *i, DWORD *ms) { if (!ms || IsBadWritePtr(ms, sizeof(*ms))) return E_POINTER; return perf_timing(prf(i), 1, NULL, ms); }
 static HRESULT WINAPI pf_sendpmsg(IDirectMusicPerformance8 *i, DMUS_PMSG *m);
 static HRESULT WINAPI pf_m2r(IDirectMusicPerformance8 *i, MUSIC_TIME mt, REFERENCE_TIME *rt) { rm_perf *p = prf(i); if (!rt) return E_POINTER; NOCLOCK_RET(p); PERF_LOCKED(p, dm_perf_m2r(dm_host_perf(p->host), mt, rt)); return S_OK; }
 static HRESULT WINAPI pf_r2m(IDirectMusicPerformance8 *i, REFERENCE_TIME rt, MUSIC_TIME *mt) { rm_perf *p = prf(i); if (!mt) return E_POINTER; NOCLOCK_RET(p); PERF_LOCKED(p, dm_perf_r2m(dm_host_perf(p->host), rt, (mtime_t *)mt)); return S_OK; }
@@ -291,6 +297,7 @@ static HRESULT WINAPI pf_isplaying(IDirectMusicPerformance8 *i, IDirectMusicSegm
 static HRESULT WINAPI pf_gettime(IDirectMusicPerformance8 *i, REFERENCE_TIME *rt, MUSIC_TIME *mt)
 {
     rm_perf *p = prf(i);
+    if ((rt && IsBadWritePtr(rt, sizeof(*rt))) || (mt && IsBadWritePtr(mt, sizeof(*mt)))) return E_POINTER;    /* (B14: first) */
     NOCLOCK_RET(p);
     PERF_LOCKED(p, dm_perf_get_time(dm_host_perf(p->host), rt, (mtime_t *)mt));
     return S_OK;
@@ -445,9 +452,11 @@ static void pm_to_com(rm_perf *p, const dm_pmsg *e, DMUS_PMSG *m)
     }
 }
 
-/* the application's message into the engine's (77304e7e's checks: a message too small for its type is refused) */
-static HRESULT pm_from_com_type(const DMUS_PMSG *m, dm_pmsg *e);
-static HRESULT pm_from_com(rm_perf *p, const DMUS_PMSG *m, dm_pmsg *e)
+/* the application's message into the engine's. SendPMsg (77304e7e) doesn't look at dwSize: a message is read as its
+ * type's whatever it holds, so `pad` takes what is past its end as 0 (dmime reads whatever follows it); the others keep
+ * the engine's fields for a type a message is too small for */
+static HRESULT pm_from_com_type(const DMUS_PMSG *m, dm_pmsg *e, BOOL pad);
+static HRESULT pm_from_com(rm_perf *p, const DMUS_PMSG *m, dm_pmsg *e, BOOL pad)
 {
     e->size = m->dwSize;
     e->rt = m->rtTime; e->mt = m->mtTime; e->flags = m->dwFlags; e->pch = m->dwPChannel; e->vpch = m->dwVirtualTrackID;
@@ -459,16 +468,24 @@ static HRESULT pm_from_com(rm_perf *p, const DMUS_PMSG *m, dm_pmsg *e)
         rm_state *s = g ? NULL : unsafe_state(m->punkUser);
         e->stopseg = g ? g->seg : NULL; e->stopss = s ? s->ss : NULL;
     }
-    return pm_from_com_type(m, e);
+    return pm_from_com_type(m, e, pad);
 }
 /* the same where the original does not look at the type's fields (StampPMsg, a tool's ProcessPMsg): one too small
  * keeps the engine's */
 static void pm_from_com_loose(rm_perf *p, const DMUS_PMSG *m, dm_pmsg *e)
 {
-    pm_from_com(p, m, e);       /* the header always; a type's fields only when they are all there */
+    pm_from_com(p, m, e, FALSE);    /* the header always; a type's fields only when they are all there */
 }
-static HRESULT pm_from_com_type(const DMUS_PMSG *m, dm_pmsg *e)
+static HRESULT pm_from_com_type(const DMUS_PMSG *m, dm_pmsg *e, BOOL pad)
 {
+    union { DMUS_PMSG h; DMUS_MIDI_PMSG a; DMUS_NOTE_PMSG b; DMUS_NOTIFICATION_PMSG c; DMUS_TEMPO_PMSG d; DMUS_CURVE_PMSG f;
+            DMUS_TIMESIG_PMSG g; DMUS_PATCH_PMSG i; DMUS_TRANSPOSE_PMSG j; DMUS_CHANNEL_PRIORITY_PMSG k; DMUS_WAVE_PMSG l; } u;
+    if (pad && m->dwType != DMUS_PMSGT_SYSEX && m->dwSize < sizeof(u)) {
+        memset(&u, 0, sizeof(u));
+        memcpy(&u, m, m->dwSize > sizeof(DMUS_PMSG) ? m->dwSize : sizeof(DMUS_PMSG));   /* (the header always, as dmime) */
+        u.h.dwSize = sizeof(u);     /* (the checks below then pass, as dmime has none) */
+        m = &u.h;
+    }
     switch (m->dwType) {
     case DMUS_PMSGT_MIDI: if (m->dwSize >= sizeof(DMUS_MIDI_PMSG)) { const DMUS_MIDI_PMSG *x = (const DMUS_MIDI_PMSG *)m; e->m_status = x->bStatus; e->m_b1 = x->bByte1; e->m_b2 = x->bByte2; } else return E_INVALIDARG; break;
     case DMUS_PMSGT_NOTE:
@@ -482,12 +499,17 @@ static HRESULT pm_from_com_type(const DMUS_PMSG *m, dm_pmsg *e)
         break;
     case DMUS_PMSGT_SYSEX: {
         const DMUS_SYSEX_PMSG *x = (const DMUS_SYSEX_PMSG *)m;
-        if (m->dwSize < FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) || x->dwLen > m->dwSize - FIELD_OFFSET(DMUS_SYSEX_PMSG, abData)) return E_INVALIDARG;
+        const DWORD room = m->dwSize > FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) ? m->dwSize - FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) : 0;
+        DWORD len = m->dwSize < FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) ? 0 : x->dwLen;
+        if (len > room) {                   /* (dmime reads dwLen bytes, past the message: here only what it holds) */
+            if (!pad) return E_INVALIDARG;
+            len = room;
+        }
         uint8_t *d = NULL;
-        if (x->dwLen && !(d = malloc(x->dwLen))) return E_OUTOFMEMORY;
-        if (d) memcpy(d, x->abData, x->dwLen);
+        if (len && !(d = malloc(len))) return E_OUTOFMEMORY;
+        if (d) memcpy(d, x->abData, len);
         free(e->sx_data);
-        e->sx_data = d; e->sx_len = x->dwLen;
+        e->sx_data = d; e->sx_len = len;
         break;
     }
     case DMUS_PMSGT_NOTIFICATION:
@@ -524,8 +546,9 @@ static HRESULT pm_from_com_type(const DMUS_PMSG *m, dm_pmsg *e)
         break;
     case DMUS_PMSGT_CHANNEL_PRIORITY: if (m->dwSize >= sizeof(DMUS_CHANNEL_PRIORITY_PMSG)) e->priority = ((const DMUS_CHANNEL_PRIORITY_PMSG *)m)->dwChannelPriority; else return E_INVALIDARG; break;
     case DMUS_PMSGT_WAVE: {
-        /* the wave track's own: its engine message has the port's voice (an application's has none to play) */
-        if (!e->w_voice || m->dwSize < sizeof(DMUS_WAVE_PMSG)) return E_INVALIDARG;
+        /* the wave track's own has the port's voice; an application's has none, and is freed when it comes due
+         * (77307763: one whose punkUser is null) */
+        if (m->dwSize < sizeof(DMUS_WAVE_PMSG)) return E_INVALIDARG;
         const DMUS_WAVE_PMSG *x = (const DMUS_WAVE_PMSG *)m;
         e->w_startoff = x->rtStartOffset; e->w_dur = x->rtDuration; e->w_offset = x->lOffset; e->w_vol = x->lVolume;
         e->w_pitch = x->lPitch; e->w_flags = x->bFlags;
@@ -562,12 +585,12 @@ static dm_pmsg *pm_engine(rm_perf *p, dm_perf *pf, DMUS_PMSG *m, BOOL strict, BO
     *temp = FALSE;
     *hr = S_OK;
     if (e) {
-        if (strict) *hr = pm_from_com(p, m, e); else pm_from_com_loose(p, m, e);
+        if (strict) *hr = pm_from_com(p, m, e, TRUE); else pm_from_com_loose(p, m, e);
         return e;
     }
     if (!(e = dm_perf_alloc_pmsg(pf, m->dwSize))) { *hr = E_OUTOFMEMORY; return NULL; }
     if (strict) {
-        if (FAILED(*hr = pm_from_com(p, m, e))) { dm_perf_free_pmsg(pf, e); return NULL; }
+        if (FAILED(*hr = pm_from_com(p, m, e, TRUE))) { dm_perf_free_pmsg(pf, e); return NULL; }
     } else pm_from_com_loose(p, m, e);
     e->ext = m;
     if (h) h->e = e; else *temp = TRUE;

@@ -1226,11 +1226,35 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
   are downloaded from it (reDM skipped the chunk); with two, the last. One that can't be read fails the Load with
   DMUS_E_DESCEND_CHUNK_FAIL, the MIDI data loaded before it kept. An RMID with no MIDI file in its 'data' loads
   empty, S_OK (reDM failed it). `tests/rmidtest.c`, beside bells.dls in a prefix with no gm.dls.
+- A PChannel block made by assigning one PChannel of it (7730b0b7 -> 7730a7d9): the other fifteen are on port 0
+  (the port added first), group 0 (all its groups), each its own channel, and play there, as the output doesn't ask
+  whether one was assigned; PChannelInfo gives them so. reDM dropped them. (dx6test port.)
 - A segment's zombie state (IDirectMusicObjectP::Zombie, 77313061, from the loader's garbage collection): its
   tracks, audiopath configuration and graph let go, and from then every method but InitPlay, Save and GetSizeMax
   answers DMUS_S_GARBAGE_COLLECTED (SetTrackConfig after its GUID tests). reDM had it for scripts only.
   (segtest zombie: the loader's call made directly.)
-- Not done: the neighbours of a PChannel assigned alone (dmime plays them on port 0, group 0).
+- The performance outside the usual order (edgetest init, ports, ptrs):
+  - Init and InitAudio (7730f140, 7730f6d1): bad pointers E_POINTER and a window handle that isn't a window
+    E_HANDLE, both before DMUS_E_ALREADY_INITED; an IDirectSound ** to NULL is fine.
+  - AddPort, AssignPChannel or AssignPChannelBlock before Init (an unknown port: E_INVALIDARG; AddPort
+    DMUS_E_NOT_INIT) mark the performance, so a later Init or InitAudio is DMUS_E_ALREADY_INITED (+0x108); CloseDown
+    clears it.
+  - RemovePort with no Init is E_INVALIDARG, not DMUS_E_NOT_INIT (7730641f); PChannelInfo is DMUS_E_NOT_INIT while
+    +0x108 is clear, and E_INVALIDARG for a PChannel there isn't, as before Init once AddPort or an assign has set it
+    (7730677a); AssignPChannelBlock past block 0x0ffffffd is E_INVALIDARG.
+  - AddPort has no limit of eight ports (77305f17): reAL holds 32.
+  - GetTime, GetPrepareTime and GetBumperLength test their pointers (E_POINTER) first; ClonePMsg tests both.
+- SendPMsg (77304e7e) reads a message as its type whatever its dwSize (reAL takes what is past its end as 0) and
+  takes an application's DMUS_PMSGT_WAVE, freed when it comes due (77307763); reDM refused both with
+  E_INVALIDARG. (edgetest sendpmsg.)
+- PlaySegmentEx on another performance's audiopath is E_INVALIDARG (7730d58a). (edgetest otherpath.)
+- A segment state the performance has let go of (77316457: its segment, performance and graph released) answers
+  StampPMsg with DMUS_E_NOT_INIT and GetObjectInPath for the segment, performance and performance graph stages with
+  DMUS_E_NOT_FOUND (77316019, 773163ca). (edgetest retired.)
+- Not done: a flush dropping a `DMUS_WAVEF_NOINVALIDATE` wave not started yet (77309981), the sysex track's
+  DMUS_S_END on a failed allocation (7731b7a1), a WAV segment's descriptor copied only on the loader's path, the
+  second port flush in the stop-all PChannel reset (7730a376), and Download's S_OK where no collection is found at
+  all (reDM S_FALSE: seen only with no gm.dls).
 
 ## Remaining, in the agreed order
 

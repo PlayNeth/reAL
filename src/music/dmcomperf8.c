@@ -70,7 +70,7 @@ static HRESULT WINAPI pf_remnotif(IDirectMusicPerformance8 *i, REFGUID g)
 /* the engine's index of a port the performance has (AddPort'ed or not, -1 for none), with the engine lock held */
 static int perf_slot(rm_perf *p, rm_port *rp)
 {
-    for (int k = 0; rp && k < 8; k++) if (p->slot[k] == rp) return k;
+    for (int k = 0; rp && k < DM_MAXPORTS; k++) if (p->slot[k] == rp) return k;
     return -1;
 }
 /* as dmime: a port AddPort'ed again is S_OK; NULL is the synth port, PChannels 0-15 on its channel group 1 when none
@@ -81,7 +81,7 @@ static HRESULT WINAPI pf_addport(IDirectMusicPerformance8 *i, IDirectMusicPort *
     rm_perf *p = prf(i);
     if (p->apstate == 2) return DMUS_E_AUDIOPATHS_IN_USE;     /* 7730a674: not with audiopaths; the DirectX 7 way now */
     p->apstate = 1;
-    if (!p->host || p->closed) return DMUS_E_NOT_INIT;
+    if (!p->host || p->closed) return DMUS_E_NOT_INIT;    /* (77305f17: +0x108 set all the same, above) */
     rm_port *rp = port ? rm_port_of(port) : p->port;
     dm_host *own = rp ? rm_port_own_host(rp) : NULL;
     if (!rp || (rp != p->port && !own)) {
@@ -93,11 +93,14 @@ static HRESULT WINAPI pf_addport(IDirectMusicPerformance8 *i, IDirectMusicPort *
     int k = perf_slot(p, rp);
     if (k < 0) {
         k = dm_host_port_add(p->host, own);
-        if (k < 1 || k >= 8) { hr = E_OUTOFMEMORY; k = -1; }
+        if (k < 1 || k >= DM_MAXPORTS) { hr = E_OUTOFMEMORY; k = -1; }
         else { p->slot[k] = rp; IDirectMusicPort_AddRef(port); }
     } else if (!p->added[k]) dm_host_port_enable(p->host, k, k ? own : p->host, 1);
     if (k > 0 && p->hasmastervol) dm_host_set_volume(own, p->mastervol);   /* (the master volume set since Init: +0x33c) */
-    if (k >= 0) { p->added[k] = 1; p->hadport = TRUE; }
+    if (k >= 0) {
+        if (!p->hadport) dm_perf_set_first_port(dm_host_perf(p->host), k);
+        p->added[k] = 1; p->hadport = TRUE;
+    }
     if (!port && !dm_perf_pchannels(dm_host_perf(p->host))) dm_perf_assign_block(dm_host_perf(p->host), 0, 0, 1);
     dm_host_unlock(p->host);
     LOG_CALL("music: Performance::AddPort(%p) -> %08lx (port %d)", (void *)port, (unsigned long)hr, k);
@@ -108,8 +111,7 @@ static HRESULT WINAPI pf_remport(IDirectMusicPerformance8 *i, IDirectMusicPort *
 {
     rm_perf *p = prf(i);
     if (!port || IsBadReadPtr(port, sizeof(void *))) return E_POINTER;   /* (7730641f) */
-    if (!p->host) return DMUS_E_NOT_INIT;
-    CLOSED_RET(p, E_INVALIDARG);         /* (no ports after CloseDown) */
+    if (!p->host || p->closed) return E_INVALIDARG;     /* (7730641f: no test of Init; no port added is unknown) */
     rm_port *rp = rm_port_of(port);
     HRESULT hr = E_INVALIDARG;
     dm_host_lock(p->host);
@@ -129,7 +131,7 @@ static HRESULT perf_assign(rm_perf *p, IDirectMusicPort *port, DWORD first, DWOR
     if (!port) return E_POINTER;
     if (p->apstate == 2) return DMUS_E_AUDIOPATHS_IN_USE;     /* 7730b12b / 7730b20b, as AddPort */
     p->apstate = 1;
-    if (!p->host) return DMUS_E_NOT_INIT;
+    if (!p->host || p->closed) return E_INVALIDARG;      /* (7730b12b: an unknown port, Init or not; +0x108 set above) */
     rm_port *rp = rm_port_of(port);
     HRESULT hr;
     dm_host_lock(p->host);
@@ -146,6 +148,8 @@ static HRESULT perf_assign(rm_perf *p, IDirectMusicPort *port, DWORD first, DWOR
 }
 static HRESULT WINAPI pf_assignblock(IDirectMusicPerformance8 *i, DWORD b, IDirectMusicPort *port, DWORD g)
 {
+    if (!port) return E_POINTER;
+    if (b >= 0x0ffffffe) return E_INVALIDARG;      /* (7730b166, after the port's test: its PChannels past 0xffffffdf) */
     return perf_assign(prf(i), port, b * 16, 16, g, 0);
 }
 static HRESULT WINAPI pf_assignpch(IDirectMusicPerformance8 *i, DWORD pch, IDirectMusicPort *port, DWORD g, DWORD c)
@@ -158,12 +162,12 @@ static HRESULT WINAPI pf_pchinfo(IDirectMusicPerformance8 *i, DWORD pch, IDirect
     rm_perf *p = prf(i);
     if ((port && IsBadWritePtr(port, sizeof(*port))) || (g && IsBadWritePtr(g, sizeof(*g))) || (c && IsBadWritePtr(c, sizeof(*c))))
         return E_POINTER;
-    if (!p->host) return DMUS_E_NOT_INIT;
-    CLOSED_RET(p, E_INVALIDARG);
+    if (!p->apstate) return DMUS_E_NOT_INIT;         /* (7730677a: +0x108, which AddPort and the assigns set too) */
+    if (!p->host || p->closed) return E_INVALIDARG;  /* (no PChannel then) */
     int idx = 0, hr; uint32_t grp = 0, ch = 0;
     IDirectMusicPort *pp = NULL;            /* (none when its port was removed) */
     PERF_LOCKED(p, hr = dm_perf_pchannel_info(dm_host_perf(p->host), pch, &idx, &grp, &ch);
-                if (hr >= 0 && idx >= 0 && idx < 8 && p->added[idx] && p->slot[idx]) rm_port_query(p->slot[idx], &IID_IDirectMusicPort, (void **)&pp));
+                if (hr >= 0 && idx >= 0 && idx < DM_MAXPORTS && p->added[idx] && p->slot[idx]) rm_port_query(p->slot[idx], &IID_IDirectMusicPort, (void **)&pp));
     if (hr < 0) return E_INVALIDARG;
     if (port) *port = pp;
     else if (pp) IDirectMusicPort_Release(pp);
@@ -184,7 +188,7 @@ static HRESULT WINAPI pf_downloadinst(IDirectMusicPerformance8 *i, IDirectMusicI
     int idx = 0, hr; uint32_t grp = 0, ch = 0;
     IDirectMusicPort *pt = NULL;
     PERF_LOCKED(p, hr = dm_perf_pchannel_info(dm_host_perf(p->host), pch, &idx, &grp, &ch);
-                if (hr >= 0 && idx >= 0 && idx < 8 && p->added[idx] && p->slot[idx]) rm_port_query(p->slot[idx], &IID_IDirectMusicPort, (void **)&pt));
+                if (hr >= 0 && idx >= 0 && idx < DM_MAXPORTS && p->added[idx] && p->slot[idx]) rm_port_query(p->slot[idx], &IID_IDirectMusicPort, (void **)&pt));
     if (hr < 0 || !pt) return E_INVALIDARG;
     HRESULT h;
     h = IDirectMusicPort_DownloadInstrument(pt, in, d, r, n);
@@ -263,7 +267,7 @@ static HRESULT WINAPI pf_setglobal(IDirectMusicPerformance8 *i, REFGUID g, void 
         if (p->host && !p->closed) {
             dm_host_set_volume(p->host, *(long *)v);
             dm_host_lock(p->host);              /* (each port's synth, as dmime sets the volume on each port) */
-            for (int k = 1; k < 8; k++) if (p->slot[k] && p->added[k]) dm_host_set_volume(rm_port_own_host(p->slot[k]), *(long *)v);
+            for (int k = 1; k < DM_MAXPORTS; k++) if (p->slot[k] && p->added[k]) dm_host_set_volume(rm_port_own_host(p->slot[k]), *(long *)v);
             dm_host_unlock(p->host);
         }
     }
@@ -356,7 +360,13 @@ static HRESULT WINAPI pf_initaudio(IDirectMusicPerformance8 *i, IDirectMusic **p
     rm_perf *p = prf(i);
     LOG_CALL("music: Performance::InitAudio(dm %p/%p, ds %p/%p, type %lu, %lu pchannels, flags %lx)", (void *)pdm, pdm ? (void *)*pdm : NULL,
              (void *)pds, pds ? (void *)*pds : NULL, (unsigned long)type, (unsigned long)npch, (unsigned long)flags);
-    if (p->host && !p->closed) return DMUS_E_ALREADY_INITED;
+    /* 7730f6d1: the pointers, the window, then whether it's inited */
+    if (pdm && IsBadWritePtr(pdm, sizeof(*pdm))) return E_POINTER;
+    if (pds && IsBadWritePtr(pds, sizeof(*pds))) return E_POINTER;
+    if (pds && *pds && (IsBadReadPtr(*pds, 4) || IsBadReadPtr(*(void **)*pds, 4) || IsBadCodePtr(**(FARPROC **)*pds))) return E_POINTER;
+    if (w && !IsWindow(w)) return E_HANDLE;
+    if (pdm && *pdm && (IsBadReadPtr(*pdm, 4) || IsBadReadPtr(*(void **)*pdm, 4))) return E_POINTER;
+    if ((p->host && !p->closed) || p->apstate) return DMUS_E_ALREADY_INITED;     /* (+0x108: AddPort / AssignPChannel set it) */
     p->audioflags = flags ? flags : DMUS_AUDIOF_ALL;
     /* 7730f26a..7730f338: 22050 Hz, 64 voices, all the features and Microsoft's synth unless the parameters say
      * otherwise; a rate is held to 11025..96000 Hz, the synth's class taken unless it is GUID_NULL with features */
@@ -377,6 +387,7 @@ static HRESULT WINAPI pf_initaudio(IDirectMusicPerformance8 *i, IDirectMusic **p
     if (hr == S_OK) {                       /* (again after CloseDown: the synth port added, as InitAudio adds it) */
         dm_host_lock(p->host);
         if (!p->added[0]) { p->added[0] = 1; dm_host_port_enable(p->host, 0, p->host, 1); }
+        if (!p->hadport) dm_perf_set_first_port(dm_host_perf(p->host), 0);
         dm_host_unlock(p->host);
     } else hr = ensure_host(p, rate, voices, TRUE);
     if (FAILED(hr)) return hr;
@@ -428,9 +439,10 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
     /* 7730d57b ff.: an audiopath left from before a CloseDown has no port; and once the performance has had a port,
      * one must still be there (RemovePort leaves its place, CloseDown starts over) */
     if (a && a->ap && dm_audiopath_dead(a->ap)) return (HRESULT)0x8878122b;     /* DMUS_E_AUDIOPATH_NOPORT */
+    if (a && a->perf != p) return E_INVALIDARG;     /* 7730d58a: another performance's */
     if (p->hadport) {
         int any = 0;
-        for (int k = 0; k < 8; k++) if (p->added[k]) any = 1;
+        for (int k = 0; k < DM_MAXPORTS; k++) if (p->added[k]) any = 1;
         if (!any) return (HRESULT)0x8878122b;
     }
     IDirectMusicAudioPath *own = NULL;
@@ -593,7 +605,7 @@ static HRESULT WINAPI pf_stopex(IDirectMusicPerformance8 *i, IUnknown *obj, __in
 /* 773056f8: AllocPMsg(dwSize), a copy, and a reference on each interface in it */
 static HRESULT WINAPI pf_clonepmsg(IDirectMusicPerformance8 *i, DMUS_PMSG *s, DMUS_PMSG **d)
 {
-    if (!d || !s) return E_POINTER;
+    if (!d || !s || IsBadWritePtr(d, sizeof(*d)) || IsBadReadPtr(s, sizeof(DMUS_PMSG))) return E_POINTER;
     HRESULT hr = IDirectMusicPerformance8_AllocPMsg(i, s->dwSize, d);
     if (FAILED(hr)) return hr;
     memcpy(*d, s, s->dwSize);

@@ -184,7 +184,10 @@ int dm_perf_m2r(dm_perf *pf, mtime_t mt, rtime_t *rt);
 int dm_perf_r2m(dm_perf *pf, rtime_t rt, mtime_t *mt);
 rtime_t dm_perf_latency_time(dm_perf *pf);
 rtime_t dm_perf_queue_time(dm_perf *pf);
+/* ports a performance holds: dmime's table has no limit (77305f17), reAL's a generous one */
+#define DM_MAXPORTS 32
 void dm_perf_set_dxver(dm_perf *pf, uint32_t v);
+void dm_perf_set_first_port(dm_perf *pf, int idx);    /* dmime's port 0: the one added first */
 void dm_perf_set_auto_download(dm_perf *pf, int on);
 void dm_perf_set_prepare_time(dm_perf *pf, uint32_t ms);
 uint32_t dm_perf_get_prepare_time(dm_perf *pf);

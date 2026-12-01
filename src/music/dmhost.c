@@ -623,8 +623,9 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
     dm_wave_set_fix_length(fixes);
     dm_set_clone_fix(fixes);
     host_enter(h);                      /* (the ports alive are the engine's, under its lock) */
-    dm_perf_add_port(h->pf, &s_portops, h);
+    int port0 = dm_perf_add_port(h->pf, &s_portops, h);
     host_leave(h);
+    if (port0 != 0) { dm_host_free(h); return NULL; }  /* (out of memory: the next port added would take index 0) */
     /* start both buffers in the same mixer period so they stay sample-aligned */
     EnterCriticalSection(&h->dev->lock);
     IDirectSoundBuffer8_Play(&h->dry->IDirectSoundBuffer8_iface, 0, 0, DSBPLAY_LOOPING);

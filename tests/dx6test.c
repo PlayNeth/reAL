@@ -253,6 +253,14 @@ static void ports(void)
     hr = IDirectMusicPort_GetNumChannelGroups(a, &n);
     P("  GetNumChannelGroups %08lx %lu\n", hr, n);
     P("  AssignPChannel(100, port, 1, 3) %08lx\n", IDirectMusicPerformance8_AssignPChannel(perf, 100, a, 1, 3));
+    /* the rest of the block it made (7730b0b7: port 0, group 0, each its own channel) */
+    static const DWORD nb[] = { 96, 99, 100, 101, 111, 112 };
+    for (int k = 0; k < 6; k++) {
+        g = c = 0xdead;
+        hr = IDirectMusicPerformance8_PChannelInfo(perf, nb[k], &pi, &g, &c);
+        P("  PChannelInfo(%lu) %08lx port %s group %lu channel %lu\n", nb[k], hr, pi ? (pi == a ? "the same" : "another") : "none", g, c);
+        if (pi) IDirectMusicPort_Release(pi), pi = NULL;
+    }
     if (b) {
         P("  AddPort(second) %08lx\n", IDirectMusicPerformance8_AddPort(perf, b));
         P("  AssignPChannelBlock(4, second, 1) %08lx\n", IDirectMusicPerformance8_AssignPChannelBlock(perf, 4, b, 1));

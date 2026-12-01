@@ -101,7 +101,7 @@ struct dm_audiopath {
 #define NLISTS 10
 struct dm_perf {
     dm_hostops ops; void *ctx;
-    port ports[8]; int nports;                  /* +0x2c/+0x30 */
+    port *ports; int nports, capports;          /* +0x2c/+0x30 (reAL: grown as ports are added, up to DM_MAXPORTS) */
     pchblock *blocks;                           /* +0x34 */
     dm_segstate *lists[NLISTS];                 /* +0x3c + 8k */
     int inside_c7c8;                            /* +0x10c */
@@ -125,6 +125,7 @@ struct dm_perf {
     struct pinit *pinit;                        /* (script Inits put off until the transport's pass is over) */
     sstrack *direct;                            /* reAL: the tracks the application plays itself (InitPlay) */
     int autodl;
+    int firstport;          /* the port the application added first (dmime's port 0: its table in the order added) */
     dm_audiopath *paths, *defpath;
     uint32_t nextpch;                           /* PChannels allocated so far (any) */
     struct apblock *apblocks;                   /* audiopaths' PChannel blocks (7730b361) */
@@ -1084,7 +1085,12 @@ static pchentry *pch_get(dm_perf *pf, uint32_t pch)
     if (e) return e;
     pchblock *b = calloc(1, sizeof(*b));
     if (!b) return NULL;
-    for (int i = 0; i < 16; i++) { pch_init(&b->e[i]); b->e[i].chan = (uint32_t)i; }     /* 7730a7d9 */
+    /* 7730b0b7 -> 7730a7d9: the whole block, each PChannel on port 0 (the one added first), group 0 (all its groups), its own
+     * channel, marked free (1); played as they are, since the output doesn't ask whether one was assigned */
+    for (int i = 0; i < 16; i++) {
+        pch_init(&b->e[i]);
+        b->e[i].port = (uint32_t)pf->firstport; b->e[i].chan = (uint32_t)i; b->e[i].flags = 1; b->e[i].used = 1;
+    }
     b->base = pch & ~15u;
     b->next = pf->blocks;
     pf->blocks = b;
@@ -1096,7 +1102,7 @@ int dm_perf_assign_pchannel(dm_perf *pf, uint32_t pch, int port, uint32_t group,
     if (port < 0 || port >= pf->nports || chan > 15) return DM_E_INVALIDARG;   /* (group 0: all of the port's, as dmime takes it) */
     pchentry *e = pch_get(pf, pch);
     if (!e) return DM_E_OUTOFMEMORY;
-    e->port = port; e->group = group; e->chan = chan; e->flags |= 6; e->used = 1;
+    e->port = port; e->group = group; e->chan = chan; e->flags = (uint8_t)((e->flags & ~1u) | 6); e->used = 1;
     e->transpose = 0;               /* (7730b064: and its transposition) */
     return DM_OK;
 }
@@ -2308,7 +2314,14 @@ static int port_alive(uint32_t id)
 }
 int dm_perf_add_port(dm_perf *pf, const dm_portops *ops, void *ctx)
 {
-    if (pf->nports >= 8) return DM_E_OUTOFMEMORY;
+    if (pf->nports >= DM_MAXPORTS) return DM_E_OUTOFMEMORY;
+    if (pf->nports == pf->capports) {   /* (under the engine lock, as every reader is: no port pointer outlives it) */
+        int cap = pf->capports ? pf->capports * 2 : 2;
+        if (cap > DM_MAXPORTS) cap = DM_MAXPORTS;
+        port *np = realloc(pf->ports, cap * sizeof(*np));
+        if (!np) return DM_E_OUTOFMEMORY;
+        pf->ports = np; pf->capports = cap;
+    }
     uint32_t *l = realloc(s_live_ports, (s_nlive_ports + 1) * sizeof(*l));
     if (!l) return DM_E_OUTOFMEMORY;
     s_live_ports = l;
@@ -2332,6 +2345,7 @@ void dm_perf_set_auto_download(dm_perf *pf, int on) { pf->autodl = on; }
 /* the DirectX version the application asked for (6, 7 or 8, set by QueryInterface); read without the lock (a word
  * written whole) */
 void dm_perf_set_dxver(dm_perf *pf, uint32_t v) { pf->dxver = v; }
+void dm_perf_set_first_port(dm_perf *pf, int idx) { pf->firstport = idx; }
 void dm_perf_set_prepare_time(dm_perf *pf, uint32_t ms) { pf->prepare_ms = ms; }
 uint32_t dm_perf_get_prepare_time(dm_perf *pf) { return pf->prepare_ms; }
 void dm_perf_set_bumper_length(dm_perf *pf, uint32_t ms) { pf->bumper_ms = ms; pf->bumper = (rtime_t)ms * 10000; }
@@ -2441,6 +2455,7 @@ void dm_perf_free(dm_perf *pf)
         for (int i = 0; i < 16; i++) for (int k = 0; k < MG_N; k++) mg_reset(&b->e[i].m[k], 0);
         free(b);
     }
+    free(pf->ports);
     free(pf);
 }
 
