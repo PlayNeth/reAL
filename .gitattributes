@@ -2,3 +2,8 @@
 tools/alchemy-kit/*.bat text eol=crlf
 tools/alchemy-kit/*.txt text eol=crlf
 tools/alchemy-kit/*.ini text eol=crlf
+
+# GitHub language stats: the .inc files are C (included by src/i3dl2.c and src/fx.c);
+# i3dl2.inc is the generated translation of XP's I3DL2 reverb
+*.inc linguist-language=C
+src/i3dl2.inc linguist-generated
