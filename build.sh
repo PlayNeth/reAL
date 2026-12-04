@@ -1,13 +1,22 @@
 #!/bin/sh
 # Build reAL's 32-bit dsound.dll.
-#   CC=i686-w64-mingw32-gcc ./build.sh   # with a MinGW toolchain
-#   ./build.sh                            # default: zig cc (pip install ziglang)
+#   ./build.sh                            # llvm-mingw's i686-w64-mingw32-clang, from $LLVM_MINGW or PATH;
+#                                         # else a MinGW gcc from PATH; else zig cc (pip install ziglang),
+#                                         # as 2.2.0 and before were built
+#   CC=... ./build.sh                     # any other MinGW-w64 compiler
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
 
+# (llvm-mingw from $LLVM_MINGW goes in PATH, so its path may hold spaces: $CC is used unquoted)
+if [ -n "$LLVM_MINGW" ]; then
+    if [ -x "$LLVM_MINGW/bin/i686-w64-mingw32-clang" ]; then PATH="$LLVM_MINGW/bin:$PATH"
+    else echo "build.sh: no bin/i686-w64-mingw32-clang in LLVM_MINGW ($LLVM_MINGW)" >&2; exit 1; fi
+fi
 if [ -z "$CC" ]; then
-    if command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
+    if command -v i686-w64-mingw32-clang >/dev/null 2>&1; then
+        CC=i686-w64-mingw32-clang
+    elif command -v i686-w64-mingw32-gcc >/dev/null 2>&1; then
         CC=i686-w64-mingw32-gcc
     elif command -v zig >/dev/null 2>&1; then
         CC="zig cc -target x86-windows-gnu"
@@ -27,12 +36,14 @@ CFLAGS_BASE="-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-fie
 CFLAGS_EXACT="$CFLAGS_BASE -fwrapv"
 CFLAGS="$CFLAGS_BASE -ffast-math"
 
-echo "CC = $CC"
-# shellcheck disable=SC2086
-case "$CC" in
-    *zig*) LDFLAGS="" ;;                 # lld honours the .def names as-is
-    *)     LDFLAGS="-Wl,--kill-at -static -s" ;;
-esac
+echo "CC = $CC ($(command -v "${CC%% *}" || true))"
+# (zig by its command, not by "zig" anywhere in a path)
+case "$CC" in "zig cc"*|*" zig cc"*|*"/zig cc"*|*"ziglang cc"*) ZIG=1 ;; *) ZIG= ;; esac
+if [ -n "$ZIG" ]; then
+    LDFLAGS=""                          # lld honours the .def names as-is
+else
+    LDFLAGS="-Wl,--kill-at -static -s"
+fi
 # the commit built, in the log's first line (so a report's log says which build it came from)
 REAL_BUILD=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 git diff --quiet HEAD 2>/dev/null || REAL_BUILD="$REAL_BUILD+"
@@ -113,13 +124,14 @@ version_rc dsound.dll "reAL: DirectSound, EAX and DirectMusic" 2
 version_rc winmm.dll "reAL: waveOut and MIDI through reAL" 2
 version_rc reALcfg.exe "reAL Configurator" 1 '1 24 "../../config/reALcfg.manifest"
 1 ICON "../../config/reALcfg.ico"'
-# (zig cc takes an .rc as it is; a MinGW gcc needs windres to make an object of it: the one named as the compiler
-# is, or $WINDRES)
+# (zig cc takes an .rc as it is; llvm-mingw and a MinGW gcc need windres to make an object of it: the one named as
+# the compiler is, or $WINDRES)
 res() {
-    case "$CC" in *zig*) echo "build/obj/$1.rc"; return ;; esac
+    if [ -n "$ZIG" ]; then echo "build/obj/$1.rc"; return; fi
     if [ -z "$WINDRES" ]; then
         case "$CC" in
         *gcc) WINDRES=$(echo "$CC" | awk '{ print $NF }' | sed 's/gcc$/windres/') ;;
+        *clang) WINDRES=$(echo "$CC" | awk '{ print $NF }' | sed 's/clang$/windres/') ;;
         *) echo "build.sh: set WINDRES to the resource compiler that goes with $CC" >&2; return 1 ;;
         esac
     fi
@@ -150,7 +162,8 @@ echo "built build/reALcfg.exe"
 
 # dstrace: API tracer that sits in front of another dsound.dll (e.g. ALchemy's)
 mkdir -p build/tracer
-$CC $CFLAGS -shared -o build/tracer/dsound.dll tracer/trace.c tracer/dsound.def $LDFLAGS -lole32 -luuid
+# (DirectSound's interface IDs are in libdxguid: zig's libuuid has them too, mingw-w64's doesn't)
+$CC $CFLAGS -shared -o build/tracer/dsound.dll tracer/trace.c tracer/dsound.def $LDFLAGS -lole32 -luuid -ldxguid
 rm -f build/tracer/dsound.lib build/tracer/dsound.pdb build/tracer/trace.lib
 echo "built build/tracer/dsound.dll"
 

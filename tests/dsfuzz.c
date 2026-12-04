@@ -26,6 +26,9 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <dsound.h>
+/* (the format GUIDs here: mingw-w64's ksmedia.h only declares them, and only its libksguid has them) */
+DEFINE_GUID(KSDATAFORMAT_SUBTYPE_PCM_, 0x00000001, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
+DEFINE_GUID(KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_, 0x00000003, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -173,7 +176,7 @@ static void make_format(WAVEFORMATEXTENSIBLE *e)
         e->Samples.wValidBitsPerSample = chance(80) ? w->wBitsPerSample : PICK(((WORD[]){ 0, 8, 12, 20, 33 }));
         e->dwChannelMask = chance(50) ? (w->nChannels == 1 ? 4 : w->nChannels == 2 ? 3 : w->nChannels == 6 ? 0x3f : 0)
                                       : PICK(((DWORD[]){ 0, 1, 3, 7, 0x3f, 0x63f, 0x80000000 }));
-        e->SubFormat = chance(70) ? KSDATAFORMAT_SUBTYPE_PCM : chance(70) ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT : GUID_NULL;
+        e->SubFormat = chance(70) ? KSDATAFORMAT_SUBTYPE_PCM_ : chance(70) ? KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_ : GUID_NULL;
     } else w->wFormatTag = PICK(((WORD[]){ 0, 2, 0x55, 0x1234 }));
     w->nBlockAlign = (WORD)(w->nChannels * w->wBitsPerSample / 8);
     w->nAvgBytesPerSec = w->nBlockAlign * w->nSamplesPerSec;
@@ -882,7 +885,7 @@ static void base_format(WAVEFORMATEXTENSIBLE *e, WORD tag, WORD ch, WORD bits, D
     if (tag == WAVE_FORMAT_EXTENSIBLE) {
         e->Format.cbSize = 22; e->Samples.wValidBitsPerSample = bits;
         e->dwChannelMask = ch == 1 ? 4 : ch == 2 ? 3 : ch == 4 ? 0x33 : ch == 6 ? 0x3f : ch == 8 ? 0x63f : 0;
-        e->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+        e->SubFormat = KSDATAFORMAT_SUBTYPE_PCM_;
     }
 }
 
@@ -909,7 +912,7 @@ static void formats(void)
                                                           (tags[t] != WAVE_FORMAT_PCM && tags[t] != WAVE_FORMAT_IEEE_FLOAT)))
                             continue;           /* (Windows 7 divides by zero on some of these) */
                         base_format(&e, tags[t], chans[c], bb, 22050);
-                        if (tags[t] == WAVE_FORMAT_EXTENSIBLE && bb == 32 && c & 1) e.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+                        if (tags[t] == WAVE_FORMAT_EXTENSIBLE && bb == 32 && c & 1) e.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_;
                         try_format(w, flags[f], &e, "grid");
                     }
             for (unsigned r = 0; r < sizeof(rates) / sizeof(rates[0]); r++) {
@@ -934,8 +937,8 @@ static void formats(void)
                     static const DWORD mk[] = { 0, 1, 2, 3, 4, 7, 0x3f, 0x80000000, 0xffffffff };
                     for (unsigned k = 0; k < 9; k++) { base_format(&e, tag, (WORD)ch, bb, 44100); e.dwChannelMask = mk[k]; try_format(w, flags[f], &e, "mask"); }
                     base_format(&e, tag, (WORD)ch, bb, 44100); e.SubFormat = GUID_NULL; try_format(w, flags[f], &e, "sub");
-                    base_format(&e, tag, (WORD)ch, bb, 44100); e.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT; try_format(w, flags[f], &e, "sub");
-                    base_format(&e, tag, (WORD)ch, 32, 44100); e.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT; e.Samples.wValidBitsPerSample = 24; try_format(w, flags[f], &e, "sub");
+                    base_format(&e, tag, (WORD)ch, bb, 44100); e.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_; try_format(w, flags[f], &e, "sub");
+                    base_format(&e, tag, (WORD)ch, 32, 44100); e.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT_; e.Samples.wValidBitsPerSample = 24; try_format(w, flags[f], &e, "sub");
                 }
             }
         }

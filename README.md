@@ -267,14 +267,21 @@ python3 tools/hrtf_build.py measured.npz reAL_hrtf.bin
 
 ## Building from source
 
-Releases are built with Zig 0.17 (its C compiler, `zig cc`):
+Releases are built with [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) 20261202, its **msvcrt** build:
 
 ```sh
-pip install ziglang     # or have zig in PATH
+# unpack llvm-mingw-20261202-msvcrt-<host>.tar.xz from its releases, then put its bin in PATH or:
+export LLVM_MINGW=/path/to/llvm-mingw-20261202-msvcrt-<host>
 ./build.sh              # -> build/dsound.dll, the tracers, the test programs, and runs the native unit tests
 ```
 
-`build.sh` also takes a MinGW-w64 toolchain (`CC=i686-w64-mingw32-gcc ./build.sh`).
+Not its UCRT build: that one takes the math functions (`powf`, `exp2f`, `sin`...) from the system's UCRT, so
+reAL's sound would depend on the Windows or Wine running it, and Wine 9.0's 32-bit UCRT gets `exp2` wrong and has
+no `powf`. The msvcrt build links mingw-w64's own math into the DLLs, as Zig's builds did theirs (all but `acos`,
+`log10`, `sinh` and `tan`, which come from msvcrt.dll).
+
+Without llvm-mingw, `build.sh` takes a MinGW-w64 gcc from PATH, and without that Zig 0.17 (`pip install ziglang`),
+which built 2.2.0 and before. `CC=... ./build.sh` names another compiler.
 
 ---
 

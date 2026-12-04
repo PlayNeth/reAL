@@ -448,8 +448,8 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
   note, saving both kinds of settings (a key set, set back, emptied; `music=` replaced), the reDM registration
   and its undoing.
   Not run: on Windows itself; the COM redirect (Windows only); the file dialogs; switching pages by mouse (each
-  page was opened by its command-line switch); a MinGW build of the resources (`windres`; the zig build is the
-  one that was made).
+  page was opened by its command-line switch); a MinGW gcc build of the resources (binutils `windres`).
+- Its resources as llvm-mingw's `windres` makes them are byte for byte zig's (2.2.0 and before).
 - Its sizes are for 96 dots per inch and are scaled to the screen's as it starts (the manifest says it is
   DPI-aware, so Windows does not stretch it blurred); under Wine at 144 the window is half as large again, sharp.
   A second screen of another scale is Windows' to stretch.
@@ -1255,6 +1255,28 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
   DMUS_S_END on a failed allocation (7731b7a1), a WAV segment's descriptor copied only on the loader's path, the
   second port flush in the stop-all PChannel reset (7730a376), and Download's S_OK where no collection is found at
   all (reDM S_FALSE: seen only with no gm.dls).
+
+**The toolchain: llvm-mingw** (after 2.2.0): releases are built with
+[llvm-mingw](https://github.com/mstorsjo/llvm-mingw) 20261202 (clang 23.1.7), its msvcrt build, in place of zig cc
+(Zig 0.17.1, clang 22.1.8). `build.sh` takes it from `$LLVM_MINGW` (put in PATH) or PATH, before a MinGW gcc and
+then zig, and tells zig by its command (`zig cc`, `ziglang cc`), not by "zig" anywhere in a path.
+- Not its UCRT build: that one imports `powf`, `exp2f`, `sin` and others from the system's UCRT, so the sound would
+  depend on the Windows (or Wine) running it, and Wine 9.0's 32-bit UCRT has `exp2` wrong (2^-0.9966 as 0.500001,
+  not 0.50118, so test_mixcore's `rl_db100_to_gain(-600)` failed) and no `powf`. Zig's builds link their math into
+  the DLL; the msvcrt build does too (mingw-w64's), and imports only `acos`, `log10`, `sinh` and `tan` from
+  msvcrt.dll. printf is mingw-w64's (`__USE_MINGW_ANSI_STDIO`, on by default from C99 on msvcrt), so `%lld` and the
+  exponents print as with the UCRT.
+- What mingw-w64's libuuid lacks that zig's had: DirectSound's interface IDs (the tracer links `-ldxguid`), and
+  the KS format GUIDs (in libksguid; `ksmedia.h` only declares them): surround, alprobe and dsfuzz define their
+  own, as fxtest does.
+- dx7test's trackplay no longer calls `srand(1)` before each segment: against the UCRT it reseeded nothing either
+  side draws from, but against msvcrt.dll it reseeded the application thread's rand() that dmstyle uses (which
+  reDM keeps on its own), so Microsoft's style output changed from comstyle.sgt on and the run no longer matched.
+- Checked against 2.2.0's zig build: the unit tests built for Windows (each source with its release flags) give the
+  same output but for test_virt's -141.0 dB from ALchemy (zig: -141.1); the offline renders of 29.mid (Vista and
+  XP), bells1.sgt and fe_hard_04.sgt are byte for byte the same; the DirectSound and DirectMusic suites give the
+  same results; the resources are the same. The DLLs still need Windows Vista (SubsystemVersion 6.0).
+- LTO was tried and left out: the same output, no faster in bench_mix, and dsound.dll 10% larger.
 
 ## Remaining, in the agreed order
 

@@ -650,7 +650,8 @@ static void trackplay(int nfiles, char **names)
         HRESULT hr = IDirectMusicLoader8_LoadObjectFromFile(ld, &CLSID_DirectMusicSegment, as8 ? &IID_IDirectMusicSegment8 : &IID_IDirectMusicSegment,
                                                             wn, (void **)&file);
         P("  %s: load %08lx\n", names[f], hr);
-        srand(1);                           /* (the application thread's rand() the same on both sides) */
+        /* (no srand here: built against msvcrt.dll, it would reseed the rand() dmstyle draws from on Microsoft's
+         * side only) */
         if (!file) continue;
         IDirectMusicSegment8 *f8 = NULL;
         IDirectMusicSegment_QueryInterface(file, &IID_IDirectMusicSegment8, (void **)&f8);

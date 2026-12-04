@@ -15,6 +15,8 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <dsound.h>
+/* (the format GUIDs here: mingw-w64's ksmedia.h only declares them, and only its libksguid has them) */
+DEFINE_GUID(KSDATAFORMAT_SUBTYPE_PCM_, 0x00000001, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
 #include <math.h>
 #include <stdio.h>
 
@@ -28,7 +30,7 @@ static IDirectSoundBuffer *make(IDirectSound8 *ds, int ch, DWORD mask, DWORD fla
     WAVEFORMATEXTENSIBLE f = { { WAVE_FORMAT_EXTENSIBLE, (WORD)ch, RATE, RATE * 2 * ch, (WORD)(2 * ch), 16, 22 } };
     f.Samples.wValidBitsPerSample = 16;
     f.dwChannelMask = mask;
-    f.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+    f.SubFormat = KSDATAFORMAT_SUBTYPE_PCM_;
     DWORD frames = RATE / 2, bytes = frames * 2 * ch;
     DSBUFFERDESC bd = { sizeof(bd), flags | DSBCAPS_CTRLVOLUME | DSBCAPS_GLOBALFOCUS, bytes, 0, (WAVEFORMATEX *)&f };
     if (ch <= 2) { f.Format.wFormatTag = WAVE_FORMAT_PCM; f.Format.cbSize = 0; }

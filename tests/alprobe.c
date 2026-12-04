@@ -14,6 +14,8 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include <dsound.h>
+/* (the format GUIDs here: mingw-w64's ksmedia.h only declares them, and only its libksguid has them) */
+DEFINE_GUID(KSDATAFORMAT_SUBTYPE_PCM_, 0x00000001, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71);
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -33,7 +35,7 @@ static void fmt_make(WAVEFORMATEXTENSIBLE *e, WORD tag, WORD ch, WORD bits, DWOR
     if (tag == WAVE_FORMAT_EXTENSIBLE) {
         e->Format.cbSize = 22; e->Samples.wValidBitsPerSample = bits;
         e->dwChannelMask = ch == 1 ? 4 : ch == 2 ? 3 : ch == 3 ? 7 : ch == 4 ? 0x33 : ch == 6 ? 0x3f : ch == 8 ? 0x63f : 0;
-        e->SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+        e->SubFormat = KSDATAFORMAT_SUBTYPE_PCM_;
     }
 }
 
