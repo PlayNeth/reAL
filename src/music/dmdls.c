@@ -69,7 +69,9 @@ static void add_arts(blob **arts, int *n, rd c)
             uint32_t cb = u32(x.p), nc = u32(x.p + 4);
             size_t len = (size_t)(x.e - x.p);       /* sizes, not pointers: pointer sums wrap in a 32-bit process */
             if (cb < 8 || cb > len || nc > (len - cb) / 12) continue;
-            *arts = realloc(*arts, (*n + 1) * sizeof(**arts));
+            blob *na = realloc(*arts, (*n + 1) * sizeof(**arts));
+            if (!na) return;                /* (out of memory: the articulations so far) */
+            *arts = na;
             (*arts)[*n].p = x.p; (*arts)[*n].n = cb + 12 * nc;
             (*n)++;
         }
@@ -93,7 +95,9 @@ static void load_region(dls_instr *in, rd r)
             add_arts(&g.arts, &g.narts, c);
     }
     if (!have_wlnk) { free(g.arts); return; }
-    in->rgn = realloc(in->rgn, (in->nrgn + 1) * sizeof(*in->rgn));
+    dls_region *nr = realloc(in->rgn, (in->nrgn + 1) * sizeof(*in->rgn));
+    if (!nr) { free(g.arts); return; }      /* (out of memory: the region left out) */
+    in->rgn = nr;
     in->rgn[in->nrgn++] = g;
 }
 
@@ -122,7 +126,9 @@ static void load_instrument(dm_collection *col, rd r)
                 }
         }
     }
-    col->ins = realloc(col->ins, (col->nins + 1) * sizeof(*col->ins));
+    dls_instr *ni = realloc(col->ins, (col->nins + 1) * sizeof(*col->ins));
+    if (!ni) { for (int k = 0; k < in.nrgn; k++) free(in.rgn[k].arts); free(in.rgn); free(in.arts); return; }   /* (left out) */
+    col->ins = ni;
     col->ins[col->nins++] = in;
 }
 

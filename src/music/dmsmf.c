@@ -466,10 +466,17 @@ static int gs_patch(const patchitem *p)
 }
 
 /* ------------------------------------------------------------------ chunk writer */
-typedef struct { uint8_t *b; size_t n, cap; } buf;
+typedef struct { uint8_t *b; size_t n, cap; int bad; } buf;     /* bad: out of memory (the writes stop) */
 static void put(buf *o, const void *p, size_t n)
 {
-    if (o->n + n > o->cap) { size_t c = o->cap ? o->cap * 2 : 4096; while (c < o->n + n) c *= 2; o->b = realloc(o->b, c); o->cap = c; }
+    if (o->bad) return;
+    if (o->n + n > o->cap) {
+        size_t c = o->cap ? o->cap * 2 : 4096;
+        while (c < o->n + n) c *= 2;
+        uint8_t *nb = realloc(o->b, c);
+        if (!nb) { o->bad = 1; return; }
+        o->b = nb; o->cap = c;
+    }
     memcpy(o->b + o->n, p, n);
     o->n += n;
 }
@@ -477,6 +484,7 @@ static void p32(buf *o, uint32_t v) { put(o, &v, 4); }
 static size_t open_ck(buf *o, uint32_t id) { p32(o, id); size_t at = o->n; p32(o, 0); return at; }
 static void close_ck(buf *o, size_t at)
 {
+    if (o->bad) return;
     uint32_t sz = (uint32_t)(o->n - at - 4);
     memcpy(o->b + at, &sz, 4);
     if (sz & 1) { uint8_t z = 0; put(o, &z, 1); }
@@ -632,7 +640,7 @@ dm_segment *dm_segment_from_midi(const void *data, size_t size, dm_getcoll_fn ge
     }
     close_ck(&o, trkl);
     close_ck(&o, riff);
-    dm_segment *seg = dm_segment_load(o.b, o.n, getcoll, ctx);
+    dm_segment *seg = o.bad ? NULL : dm_segment_load(o.b, o.n, getcoll, ctx);
     free(o.b);
     if (seg) seg->nohdr = 0;        /* (its header is the file's, set below: not one to keep from before) */
 

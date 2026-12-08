@@ -166,6 +166,8 @@ typedef struct ms_wave {
     uint8_t playing;        /* +22 */
     uint8_t valid;          /* +23 filled (Refresh) */
     uint8_t guarded;        /* +24 the guard sample holds the next buffer's first */
+    uint8_t rawbuf;         /* reAL: a streaming or one-shot buffer (dl_wavebuf): bytes until an articulation formats it */
+    uint8_t formatted;      /* reAL: formatted (dl_wartic): an articulation naming it again changes nothing */
 } ms_wave;
 
 /* a wave articulation (77487920, 0x40 bytes): DMUS_WAVEARTDL, the format, the buffers (DirectX 8 voices) */
@@ -678,9 +680,11 @@ static int dl_instrument(msynth *s, const void *buf, const uint32_t *ofs, uint32
     ms_instr *in = calloc(1, sizeof(*in));
     if (!in) return -1;
     in->patch = U32(di, 0);
-    uint32_t ri = U32(di, 4);
+    uint32_t ri = U32(di, 4), hops = 0;
     while (ri) {
-        if (ri >= nofs || !FITS(ri, 0x48)) { instr_free(in); return -1; }
+        /* (reAL: a region list that loops back took a region a pass until memory ran out; no list is longer than
+         * the offset table) */
+        if (ri >= nofs || !FITS(ri, 0x48) || ++hops > nofs) { instr_free(in); return -1; }
         const uint8_t *p = OFS(ri);
         ms_region *r = calloc(1, sizeof(*r));
         if (!r) { instr_free(in); return -1; }
@@ -720,7 +724,9 @@ static int dl_instrument(msynth *s, const void *buf, const uint32_t *ofs, uint32
             r->artic = a;
         }
         ms_wave *w = find_wave(s, r->waveid);
-        if (w) { r->wave = w; w->refs++; region_link(r); }
+        /* (reAL: not a raw buffer still unformatted: its length is in bytes, and the guard sample went past its
+         * block.  One an articulation formatted has its length in samples, its guard within the block) */
+        if (w && (!w->rawbuf || w->formatted)) { r->wave = w; w->refs++; region_link(r); }
     }
     uint32_t gi = U32(di, 8);
     int fixed = 0;
@@ -824,6 +830,7 @@ static int dl_wavebuf(msynth *s, const void *buf, const uint32_t *ofs, uint32_t 
     wv->data = wv->block;
     wv->len = size;
     if (type == 5) { wv->streaming = 1; wv->valid = 1; }
+    wv->rawbuf = 1;
     ms_wave **b = &s->waves[id % NBUCKET];
     wv->next = *b; *b = wv;
     wv->refs++;
@@ -877,17 +884,22 @@ static int dl_wartic(msynth *s, const void *buf, const uint32_t *ofs, uint32_t n
         w->refs++;                      /* (taken as it is linked: wartic_free lets go of exactly these) */
         *tail = nd; tail = &nd->next;
         w->rate = a->rate;
-        if (a->fmt == 2) {
-            for (uint32_t k = 0; k < w->len; k++) ((uint8_t *)w->data)[k] -= 0x80;
-            w->fmt = 2;
-        } else {
-            w->len >>= 1;
-            w->fmt = 1;
-        }
-        uint32_t n = w->len++;
-        if (n + 1 > 1) {
-            if (w->fmt == 2) ((uint8_t *)w->data)[n] = ((uint8_t *)w->data)[n - 1];
-            else ((int16_t *)w->data)[n] = ((int16_t *)w->data)[n - 1];
+        /* (reAL: formatted once.  Each articulation naming a buffer converted it again in place: 8-bit samples
+         * flipped back and a guard sample added past the block by the ninth, 16-bit lengths halved each time) */
+        if (!w->formatted) {
+            w->formatted = 1;
+            if (a->fmt == 2) {
+                for (uint32_t k = 0; k < w->len; k++) ((uint8_t *)w->data)[k] -= 0x80;
+                w->fmt = 2;
+            } else {
+                w->len >>= 1;
+                w->fmt = 1;
+            }
+            uint32_t n = w->len++;
+            if (n + 1 > 1) {
+                if (w->fmt == 2) ((uint8_t *)w->data)[n] = ((uint8_t *)w->data)[n - 1];
+                else ((int16_t *)w->data)[n] = ((int16_t *)w->data)[n - 1];
+            }
         }
         if (w->streaming) a->streaming = 1;
     }
@@ -1198,7 +1210,7 @@ static uint32_t mix_stereo(v_da *d, int16_t *out, const mixargs *m, int bits8)
     for (k = 0; k < m->nsamples; k++) {
         if (m->end <= pos) {
             if (!m->looplen) break;
-            pos -= m->looplen;
+            do pos -= m->looplen; while (m->end <= pos);    /* (a step of several loops) */
         }
         if (--cnt == 0) {
             accI += m->dpitch; accL += m->dgain[0]; inc = accI >> 8; gL = accL >> 8;
@@ -1244,7 +1256,7 @@ static uint32_t mix_stereo_mmx(v_da *d, int16_t *out, const mixargs *m, int bits
         if (n2 <= i) { d->inc = (int32_t)inc; d->pos = (int32_t)next; return i >> 1; }
         if (end <= pos) {
             if (!ll) { d->inc = (int32_t)inc; d->pos = (int32_t)next; return i >> 1; }
-            pos -= ll;
+            do pos -= ll; while (end <= pos);
         }
         uint32_t p1 = pos + inc;
         cnt -= 2;
@@ -1260,7 +1272,7 @@ static uint32_t mix_stereo_mmx(v_da *d, int16_t *out, const mixargs *m, int bits
         if (n2 <= i + 2) single = 1;
         else if (end <= p1) {
             if (!ll) single = 1;
-            else p1 -= ll;
+            else do p1 -= ll; while (end <= p1);
         }
         int16_t gl = packss((int32_t)mL), gr = packss((int32_t)mR);
         if (single) {
@@ -1291,7 +1303,7 @@ static uint32_t mix_stereo_flt(v_da *d, int16_t *out, const mixargs *m, int bits
     for (k = 0; k < (uint32_t)m->nsamples; k++) {
         if (m->end <= pos) {
             if (!m->looplen) break;
-            pos -= m->looplen;
+            do pos -= m->looplen; while (m->end <= pos);    /* (a step of several loops) */
         }
         if (--cnt == 0) {
             cnt = m->step;
@@ -1320,9 +1332,11 @@ static uint32_t mix_stereo_flt(v_da *d, int16_t *out, const mixargs *m, int bits
 /* 774915e0 / 774907b0 / 77491c20 / 77490e00: mono buffers (DirectX 8 sinks: one per bus), optionally filtered.
  * Mirrors the original's batching: spans without wrap or ramp step; with MMX and two buffers the span is mixed in
  * pairs, where the filtered path saturates the scaled sample before adding (the scalar path truncates it). */
-static uint32_t mix_multi(v_da *d, int16_t **bufs, uint32_t nb, const mixargs *m, int bits8, int filter, int mmx)
+static inline __attribute__((always_inline)) uint32_t mix_multi_(v_da *d, int16_t **bufs, uint32_t nb, const mixargs *m,
+                                                                 int bits8, int filter, int mmx)
 {
     int32_t pos = d->pos, inc = d->inc, accI = inc << 8, cnt = m->step;
+    int32_t xs[0x200];
     int32_t g[32], acc[32];
     int32_t b0 = d->b0, a1 = d->a1, a2 = d->a2, y1 = d->y1, y2 = d->y2;
     uint32_t k = 0, n = (uint32_t)m->nsamples;
@@ -1337,7 +1351,7 @@ static uint32_t mix_multi(v_da *d, int16_t **bufs, uint32_t nb, const mixargs *m
     while (k < n) {
         if (m->end <= pos) {
             if (!m->looplen) break;
-            pos -= m->looplen;
+            do pos -= m->looplen; while (m->end <= pos);    /* (a step of several loops) */
         }
         if (--cnt == 0) {
             cnt = m->step;
@@ -1364,13 +1378,22 @@ static uint32_t mix_multi(v_da *d, int16_t **bufs, uint32_t nb, const mixargs *m
                 k += 2;
             } while (k < bend - 3);
         }
+        /* (the gains hold over a batch: its samples first, then each bus in one pass, in the same order per sample.
+         * A batch is at most a step, 0x200: in pieces all the same if it were ever longer) */
         while (k < bend) {
-            int32_t x = SAMPLE(pos);
-            pos += inc;
-            if (filter) { FILTER(x); x = y1; }
-            for (int i = (int)nb - 1; i >= 0; i--)
-                bufs[i][k] = sat16add(bufs[i][k], (int16_t)((int32_t)((uint32_t)g[i] * (uint32_t)x) >> sh));
-            k++;
+            const uint32_t len = bend - k < 0x200 ? bend - k : 0x200;
+            for (uint32_t j = 0; j < len; j++) {
+                int32_t x = SAMPLE(pos);
+                pos += inc;
+                if (filter) { FILTER(x); x = y1; }
+                xs[j] = x;
+            }
+            for (int i = (int)nb - 1; i >= 0; i--) {
+                int16_t *o = bufs[i] + k;
+                const uint32_t gi = (uint32_t)g[i];
+                for (uint32_t j = 0; j < len; j++) o[j] = sat16add(o[j], (int16_t)((int32_t)(gi * (uint32_t)xs[j]) >> sh));
+            }
+            k += len;
         }
     }
 #undef SAMPLE
@@ -1379,6 +1402,12 @@ static uint32_t mix_multi(v_da *d, int16_t **bufs, uint32_t nb, const mixargs *m
     if (filter) { d->y2 = y2; d->y1 = y1; d->b0 = b0; d->a1 = a1; d->a2 = a2; }
     for (uint32_t i = 0; i < nb; i++) m->old[i] = g[i];
     return k;
+}
+/* mix_multi_ made for each format and filter, so the per-sample tests go */
+static uint32_t mix_multi(v_da *d, int16_t **bufs, uint32_t nb, const mixargs *m, int bits8, int filter, int mmx)
+{
+    if (bits8) return filter ? mix_multi_(d, bufs, nb, m, 1, 1, mmx) : mix_multi_(d, bufs, nb, m, 1, 0, mmx);
+    return filter ? mix_multi_(d, bufs, nb, m, 0, 1, mmx) : mix_multi_(d, bufs, nb, m, 0, 0, mmx);
 }
 
 /* 7748a720: mix nsamples of this voice; returns 0 when the voice has ended */
@@ -2567,6 +2596,7 @@ int msynth_play_voice(msynth *s, int64_t t, uint32_t voiceid, uint32_t group, ui
 /* 77485150: StopVoice: the playing voice releases at t, or its start still waiting goes */
 int msynth_stop_voice(msynth *s, int64_t t, uint32_t voiceid)
 {
+    if (voiceid == 0xffffffffu) return 0;   /* (the id of every note voice: no wave voice has it) */
     if (t == 0) t = s->lastrender;
     int found = 0;
     for (ms_voice *v = s->active; v; v = v->next)

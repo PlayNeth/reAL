@@ -1278,10 +1278,14 @@ const char *dm_gm_dls_path(void)
     snprintf(cand[n++], MAX_PATH, "%s\\drivers\\gm.dls", sys);
     snprintf(cand[n++], MAX_PATH, "%s\\Sysnative\\drivers\\gm.dls", win);
     snprintf(cand[n++], MAX_PATH, "%s\\SysWOW64\\drivers\\gm.dls", win);
-    GetModuleFileNameA(NULL, tmp, MAX_PATH);
-    { char *sl = strrchr(tmp, '\\'); if (sl) { lstrcpyA(sl + 1, "gm.dls"); lstrcpynA(cand[n++], tmp, MAX_PATH); } }
-    GetModuleFileNameA(g_self, tmp, MAX_PATH);
-    { char *sl = strrchr(tmp, '\\'); if (sl) { lstrcpyA(sl + 1, "gm.dls"); lstrcpynA(cand[n++], tmp, MAX_PATH); } }
+    for (int k = 0; k < 2; k++) {       /* gm.dls next to the game, and next to reAL */
+        tmp[0] = 0;
+        GetModuleFileNameA(k ? g_self : NULL, tmp, MAX_PATH);
+        tmp[MAX_PATH - 1] = 0;
+        char *sl = strrchr(tmp, '\\');
+        /* (room for the name: a path cut near MAX_PATH had it copied past tmp) */
+        if (sl && (size_t)(sl + 1 - tmp) + sizeof("gm.dls") <= MAX_PATH) { strcpy(sl + 1, "gm.dls"); lstrcpynA(cand[n++], tmp, MAX_PATH); }
+    }
     {   /* Wine's own conversion of a Linux path to its DOS name (normally Z:\usr\...) */
         WCHAR *(CDECL *dosname)(LPCSTR) = (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "wine_get_dos_file_name");
         for (size_t i = 0; dosname && i < sizeof(linux_gm_sf2) / sizeof(linux_gm_sf2[0]); i++) {
