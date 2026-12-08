@@ -145,7 +145,7 @@ static HRESULT ks_get(IKsPropertySet *iface, REFGUID set, ULONG id, LPVOID inst,
                              LPVOID data, ULONG data_len, PULONG ret)
 {
     rl_buffer *This = PROPS(iface);
-    rl_device *dev = This->dev;
+    rl_device *dev;
     char gb[64];
     (void)inst; (void)inst_len;
     /* (ALchemy: an unknown set E_INVALIDARG; *ret written only when the call succeeds) */
@@ -223,7 +223,7 @@ static HRESULT ks_set(IKsPropertySet *iface, REFGUID set, ULONG id, LPVOID inst,
                              LPVOID data, ULONG data_len)
 {
     rl_buffer *This = PROPS(iface);
-    rl_device *dev = This->dev;
+    rl_device *dev;
     char gb[64];
     (void)inst; (void)inst_len;
     HRESULT hr = DSERR_INVALIDPARAM;                /* (an unknown set: ALchemy's E_INVALIDARG) */

@@ -1,13 +1,21 @@
 /* reAL - the mix converted to the device's integer formats.  See outconv.h.
  *
  * Built without -ffast-math (build.sh): the rounding is ALchemy's, to the bit. */
-#include <math.h>
+#include <emmintrin.h>
 #include "outconv.h"
 
 /* ALchemy rounds with x + 1.5e-8f + 1.5 * 2^52 in a double, whose low half is then the whole number: the nearest,
  * and the 1.5e-8 takes an exact half upwards (a float of this size is never within 1.5e-8 of a half without being
- * one).  That is floor(x + 0.5): the same for every float there is, within the range (checked on all of them). */
-static inline double nearest(float v) { return floor((double)v + 0.5); }
+ * one).  That is floor(x + 0.5): the same for every float there is, within the range (checked on all of them).
+ * The floor without a call to the C library's per sample: truncation (cvttsd2si), one down below 0.  Exact for
+ * every value the callers let through (|v| < 2^31) */
+static inline int32_t nearest(float v)
+{
+    const double d = (double)v + 0.5;
+    int32_t i = _mm_cvttsd_si32(_mm_set_sd(d));
+    if ((double)i > d) i--;
+    return i;
+}
 
 int16_t rl_out_s16_one(float x, uint32_t *dither)
 {

@@ -50,6 +50,9 @@ void dsfx_discontinuity(dsfx *f);
 #define DSFX_FIX_ECHO_PANDELAY 1    /* Echo keeps PanDelay through Discontinuity (DirectSound calls it at every Play,
                                      * so in the original a PanDelay set before playing never takes effect) */
 #define DSFX_FIX_I3DL2_QUALITY 2    /* I3DL2 runs at its default quality (2) until SetQuality (the original: half rate) */
+#define DSFX_FIX_GARGLE_WRAP 4      /* Gargle's 16-bit product in 64 bits (the original's 32-bit sample x level x 2 wraps,
+                                     * a click on loud samples, once the level can pass 32768: above about 65 kHz at
+                                     * 1 Hz) */
 void dsfx_set_fixes(dsfx *f, uint32_t fixes);
 /* IDirectSoundFXI3DL2Reverb's own methods (I3DL2 only: Windows XP's reverb, src/i3dl2.c) */
 int dsfx_i3dl2_set_preset(dsfx *f, uint32_t preset);

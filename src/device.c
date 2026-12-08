@@ -542,6 +542,7 @@ static void load_hrtf(rl_device *dev, UINT32 rate)
     else {      /* reAL_hrtf.bin, then reAL_hrtf.sofa, next to reAL and in the Windows folder */
         char dir[MAX_PATH], win[MAX_PATH];
         GetModuleFileNameA(g_self, dir, MAX_PATH);
+        dir[MAX_PATH - 1] = 0;          /* (a path cut at MAX_PATH has no terminator on Windows XP) */
         char *s = strrchr(dir, '\\'); if (s) s[1] = 0; else dir[0] = 0;
         if (!GetWindowsDirectoryA(win, MAX_PATH)) win[0] = 0;
         static const char *const names[] = { "reAL_hrtf.bin", "reAL_hrtf.sofa" };
@@ -765,7 +766,7 @@ static DWORD WINAPI render_thread(LPVOID param)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     /* flush denormals to zero: decaying filter states and reverb tails would otherwise sit in the
      * denormal range during silence and cost 15-50x per sample (output changes below 1e-38 only) */
-    _mm_setcsr(_mm_getcsr() | 0x8040);
+    _mm_setcsr(_mm_getcsr() | 0x8000 | 0x0040);   /* FTZ | DAZ */
 
     int failures = 0;
     while (dev->running) {

@@ -47,7 +47,7 @@ static const struct { const GUID *cls; const GUID *iid; int kind; } s_std[] = {
 static uint32_t fx_fixes(void)
 {
     if (!g_cfg.fixes || GetEnvironmentVariableA("REDM_NOFIXES", NULL, 0)) return 0;    /* (fixes=false, REAL_NOFIXES) */
-    return DSFX_FIX_ECHO_PANDELAY | DSFX_FIX_I3DL2_QUALITY;
+    return DSFX_FIX_ECHO_PANDELAY | DSFX_FIX_I3DL2_QUALITY | DSFX_FIX_GARGLE_WRAP;
 }
 
 /* ------------------------------------------------------------------ an effect object */
@@ -629,7 +629,12 @@ static HRESULT WINAPI ip_Clone(IMediaObjectInPlace *i, IMediaObjectInPlace **out
         if (SUCCEEDED(dsfx_i3dl2_get_quality(This->fx, &q))) dsfx_i3dl2_set_quality(n->fx, q);
     }
     if (This->has_in || This->has_out) {
-        dsfx_set_format(n->fx, This->wf.wFormatTag, This->wf.nChannels, This->wf.nSamplesPerSec, This->wf.wBitsPerSample);
+        if (dsfx_set_format(n->fx, This->wf.wFormatTag, This->wf.nChannels, This->wf.nSamplesPerSec, This->wf.wBitsPerSample) < 0) {
+            LeaveCriticalSection(&This->cs);    /* (out of memory for its lines: the clone isn't made) */
+            rl_fpu_leave(cw);
+            IMediaObjectInPlace_Release(&n->IMediaObjectInPlace_iface);
+            return E_OUTOFMEMORY;
+        }
         n->wf = This->wf; n->has_in = This->has_in; n->has_out = This->has_out; n->typed = This->has_in && This->has_out;
     }
     LeaveCriticalSection(&This->cs);

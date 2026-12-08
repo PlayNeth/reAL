@@ -1,5 +1,5 @@
-/* reAL - placeholder DirectSound3D panning model (milestone 1).
- * Will be replaced by the HRTF path recovered from C3DStream / CHspHrtfFilterState. */
+/* reAL - DirectSound 3D: listener and source state, the geometry between them (distance, direction, Doppler)
+ * and the stereo pan; the HRTF path itself is hrtf.c. */
 #ifndef REAL_SPATIAL_H
 #define REAL_SPATIAL_H
 

@@ -17,6 +17,11 @@
 #include <math.h>
 #include <uchar.h>
 
+/* cvttss2si itself: out of range (a float sample far past full scale) gives 0x80000000, as the original's; a C cast
+ * there is undefined */
+#include <xmmintrin.h>
+static inline int32_t cvtt(float v) { return _mm_cvtt_ss2si(_mm_set_ss(v)); }
+
 typedef struct { float min, max, def; } prange;
 typedef struct dsfx_node { struct dsfx_node *next; dsfx_envseg s; } dsfx_node;
 /* a delay line: written backwards, positions in 1/4096 samples */
@@ -214,7 +219,9 @@ static void gargle_process(dsfx *f, void *data, uint32_t n)
                     if (v > 127) v = 127; else if (v < -128) v = -128;
                     ((uint8_t *)data)[k] = (uint8_t)(v + 128);
                 } else {
-                    int32_t v = ((int16_t *)data)[k] * (int32_t)m * 2 / (int32_t)period;
+                    int32_t v = (f->fixes & DSFX_FIX_GARGLE_WRAP)
+                        ? (int32_t)((int64_t)((int16_t *)data)[k] * m * 2 / (int32_t)period)
+                        : ((int16_t *)data)[k] * (int32_t)m * 2 / (int32_t)period;
                     if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
                     ((int16_t *)data)[k] = (int16_t)v;
                 }
@@ -306,7 +313,7 @@ static void echo_step(dsfx *f)
 }
 static float clamp_trunc16(float v)
 {
-    int32_t i = (int32_t)v;          /* cvttss2si */
+    int32_t i = cvtt(v);
     return (float)(i > 32767 ? 32767 : i < -32768 ? -32768 : i);
 }
 /* 10010510 FBRProcess and its five siblings (8/16-bit and float, mono and stereo): two lines, crossed by PanDelay; a
@@ -704,7 +711,7 @@ static const double s_dist_comp[32] = {     /* 100027c8: the EQ's gain compensat
  * bits, the rest shifted down to fit (the sign kept apart) */
 static float dist_shape(float v, int32_t edge)
 {
-    uint32_t i = (uint32_t)(int32_t)v;         /* cvttss2si */
+    uint32_t i = (uint32_t)cvtt(v);
     uint32_t sign = i & 0x80000000u;
     if (sign) i = 0u - i;
     uint32_t e = (uint32_t)edge;
@@ -870,7 +877,7 @@ static int comp_init(dsfx *f)
 /* the level in the log2 domain: the shift count in the top bits, the mantissa below, over 2^31 */
 static float comp_log(float lv)
 {
-    uint32_t i = (uint32_t)(int32_t)lv;        /* cvttss2si */
+    uint32_t i = (uint32_t)cvtt(lv);
     uint32_t sign = i & 0x80000000u;
     if (sign) i = 0u - i;
     uint32_t e = 31;
@@ -1056,6 +1063,7 @@ int dsfx_set_format(dsfx *f, unsigned tag, unsigned ch, unsigned rate, unsigned 
     if (f->qframes < 16) f->qframes = 16;
     f->qtime = (uint32_t)((uint64_t)f->qframes * 10000000 / rate);
     int hr = set_format_init(f);
+    if (hr < 0) f->hasfmt = 0;          /* (reAL: no memory for its lines: not typed, so Process is refused) */
     /* Init sets the parameters again through SetParam, Gargle's excepted (Waves' does it itself) */
     if (hr >= 0 && f->kind != DSFX_GARGLE && f->kind != DSFX_WAVES)
         for (int i = 0; i < s_nparams[f->kind]; i++) record(f, i, f->p[i]);

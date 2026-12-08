@@ -347,6 +347,7 @@ static void agc_reset(fx_agc *a)                              /* fn 0x10059a30 *
     a->save_on = a->onv; a->save_mk = a->makeup;
     float d = (float)(a->rate * (double)0.02f);
     uint32_t n = (uint32_t)(int64_t)rnd_magic((double)d + 1.4999999464748726e-08);
+    if (n > FXA_DLEN) n = FXA_DLEN;             /* (as agc_lookahead: 20 ms passes the line above 480 kHz) */
     a->save_d = a->d1 = a->d2 = n;
     memset(a->hp, 0, sizeof(a->hp)); memset(a->P, 0, sizeof(a->P));
     memset(a->w, 0, sizeof(a->w)); memset(a->buf, 0, sizeof(a->buf));

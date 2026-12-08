@@ -21,6 +21,16 @@ static double rs_kernel(double x)
     return x == 0.0 ? 1.0 : sin(M_PI * x) / (M_PI * x) * w;
 }
 
+static int hfin(float f)                  /* (by its bits: safe under -ffast-math too) */
+{
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    __asm__("" : "+r"(u));
+    return (u & 0x7f800000u) != 0x7f800000u;
+}
+
+/* a user's reAL_hrtf.bin is checked as the SOFA path checks its file: a sane rate, finite elevations rising ring by
+ * ring (the lookup divides by their differences), finite coefficients */
 int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out_rate)
 {
     const uint8_t *p = data, *end = p + size;
@@ -28,11 +38,12 @@ int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out
     if (size < 20 || memcmp(p, "RLHRTF01", 8)) return 0;
     uint32_t rate = rd32(p + 8), taps = rd32(p + 12), nr = rd32(p + 16);
     p += 20;
-    if (!rate || !taps || taps > RL_HRTF_MAX_TAPS || !nr || nr > RL_HRTF_MAX_RINGS) return 0;
+    if (rate < 8000 || rate > 384000 || !taps || taps > RL_HRTF_MAX_TAPS || !nr || nr > RL_HRTF_MAX_RINGS) return 0;
     uint32_t n = 0;
     for (uint32_t r = 0; r < nr; r++) {
         if (p + 8 > end) return 0;
         set->ring_el[r] = rdf(p);
+        if (!hfin(set->ring_el[r]) || (r && !(set->ring_el[r] > set->ring_el[r - 1]))) return 0;
         set->ring_naz[r] = rd32(p + 4);
         set->ring_first[r] = n;
         if (!set->ring_naz[r] || set->ring_naz[r] > 1024) return 0;
@@ -57,6 +68,7 @@ int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out
     if (ratio != 1.0) {
         const double c = ratio < 1.0 ? ratio : 1.0, half = RS_HALF / c;
         rw_n = (uint32_t)(2.0 * half) + 2;
+        if (rw_n > taps + 2) rw_n = taps + 2;     /* (a row takes at most taps weights) */
         rw = malloc((size_t)otaps * rw_n * sizeof(double));
         if (!rw) { free(set->dirs); set->dirs = NULL; return 0; }
         for (uint32_t k = 0; k < otaps; k++) {
@@ -83,7 +95,7 @@ int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out
         }
         p += 8;
         for (int ch = 0; ch < 2; ch++) {
-            for (uint32_t k = 0; k < taps; k++) tmp[k] = rdf(p + 4 * k);
+            for (uint32_t k = 0; k < taps; k++) { tmp[k] = rdf(p + 4 * k); if (!hfin(tmp[k])) tmp[k] = 0.0f; }
             p += 4 * taps;
             if (ratio == 1.0) {
                 memcpy(f->coef[ch], tmp, taps * sizeof(float));

@@ -214,11 +214,12 @@ void rl_config_load(void)
     lstrcatA(path, "reAL.ini");
     if (load_file(path, exe_name, 0)) lstrcpynA(s_loaded[n++], path, MAX_PATH);
 
-    if (GetEnvironmentVariableA("REAL_INI", path, MAX_PATH) && load_file(path, exe_name, 0))
+    DWORD en;                           /* (a value MAX_PATH or longer leaves path as it was: not taken) */
+    if ((en = GetEnvironmentVariableA("REAL_INI", path, MAX_PATH)) && en < MAX_PATH && load_file(path, exe_name, 0))
         lstrcpynA(s_loaded[n++], path, MAX_PATH);
     if (GetEnvironmentVariableA("REAL_NOFIXES", NULL, 0)) g_cfg.fixes = 0;
     eax4dsp_fixes = eax_fixes = g_cfg.fixes;    /* (the EAX code is built without the config: eax4dsp.h, eax.h) */
-    if (GetEnvironmentVariableA("REAL_LOG", path, MAX_PATH))
+    if ((en = GetEnvironmentVariableA("REAL_LOG", path, MAX_PATH)) && en < MAX_PATH)
         g_cfg.log_level = clampi(atoi(path), 0, 3);
 
     if (!g_cfg.latency_ms) {
@@ -255,6 +256,7 @@ void rl_config_load(void)
     {
         char self[MAX_PATH];
         GetModuleFileNameA(g_self, self, MAX_PATH);
+        self[MAX_PATH - 1] = 0;
         LOG_INFO("  module: %s (pid %lu)", self, (unsigned long)GetCurrentProcessId());
     }
     if (g_cfg.log_level > 0) rl_crash_logger();

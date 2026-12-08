@@ -39,6 +39,7 @@ void rl_log(int level, const char *fmt, ...)
     buf[n] = 0;
 
     EnterCriticalSection(&s_log_cs);
+    if (!s_log) { LeaveCriticalSection(&s_log_cs); return; }   /* (closed meanwhile: rl_log_shutdown) */
     fprintf(s_log, "[%8lu %04lx] %s\n", (unsigned long)GetTickCount(),
             (unsigned long)GetCurrentThreadId(), buf);
     static DWORD last;
@@ -53,6 +54,7 @@ int rl_log_try(const char *line, int process_exit)
     if (process_exit) {                     /* (another thread, killed, may hold the lock) */
         if (!TryEnterCriticalSection(&s_log_cs)) return 0;
     } else EnterCriticalSection(&s_log_cs);
+    if (!s_log) { LeaveCriticalSection(&s_log_cs); return 0; }
     fprintf(s_log, "[%8lu %04lx] %s\n", (unsigned long)GetTickCount(), (unsigned long)GetCurrentThreadId(), line);
     fflush(s_log);
     LeaveCriticalSection(&s_log_cs);
