@@ -15,7 +15,7 @@ static HRESULT WINAPI st_qi(IDirectMusicSegmentState8 *i, REFIID riid, void **ou
     if (IsEqualIID(riid, &IID_IDirectMusicGraph)) { *out = &sst(i)->IDirectMusicGraph_iface; InterlockedIncrement(&sst(i)->ref); return S_OK; }
     if (IsEqualIID(riid, &IID_IDispatch)) {
         rm_state *s = sst(i);
-        if (!s->autod && !(s->autod = rm_auto_new((IUnknown *)&s->IDirectMusicSegmentState8_iface, RM_AUTO_SEGMENTSTATE))) { *out = NULL; return E_OUTOFMEMORY; }
+        if (!rm_auto_once(&s->autod, (IUnknown *)&s->IDirectMusicSegmentState8_iface, RM_AUTO_SEGMENTSTATE)) { *out = NULL; return E_OUTOFMEMORY; }
         *out = s->autod; InterlockedIncrement(&s->ref); return S_OK;
     }
     return rm_noiface(__func__, riid, out);

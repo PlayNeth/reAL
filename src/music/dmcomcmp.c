@@ -269,8 +269,9 @@ static HRESULT WINAPI cpo_fromshape(IDirectMusicComposer *i, IDirectMusicStyle *
 {
     if (IsBadWritePtr(s, 4) || IsBadWritePtr(cm, 4) || IsBadWritePtr(out, 4)) return E_POINTER;
     dmc_chordmap *mx = chordmap_engine_of(cm);
-    if (!mx || !style_of(s)) return rm_notimpl("Composer: a style or chord map not made by reDM");
-    IDirectMusicStyle8 *s8 = (IDirectMusicStyle8 *)s;
+    rm_style *so = style_of(s);
+    if (!mx || !so) return rm_notimpl("Composer: a style or chord map not made by reDM");
+    IDirectMusicStyle8 *s8 = &so->IDirectMusicStyle8_iface;    /* (style_of takes any of its interfaces) */
     DWORD mn, len;
     int introlen = 1, fill = 1, brk = 1, endlen = 1;
     HRESULT hr = IDirectMusicStyle8_GetEmbellishmentLength(s8, 4, 0, &mn, &len);

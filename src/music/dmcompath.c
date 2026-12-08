@@ -193,7 +193,7 @@ static HRESULT WINAPI ap_qi(IDirectMusicAudioPath *i, REFIID riid, void **out)
     if (IsEqualIID(riid, &IID_IDirectMusicGraph)) { *out = &apt(i)->IDirectMusicGraph_iface; InterlockedIncrement(&apt(i)->ref); return S_OK; }
     if (IsEqualIID(riid, &IID_IDispatch)) {
         rm_path *a = apt(i);
-        if (!a->autod && !(a->autod = rm_auto_new((IUnknown *)&a->IDirectMusicAudioPath_iface, RM_AUTO_AUDIOPATH))) { *out = NULL; return E_OUTOFMEMORY; }
+        if (!rm_auto_once(&a->autod, (IUnknown *)&a->IDirectMusicAudioPath_iface, RM_AUTO_AUDIOPATH)) { *out = NULL; return E_OUTOFMEMORY; }
         *out = a->autod; InterlockedIncrement(&a->ref); return S_OK;
     }
     return rm_noiface(__func__, riid, out);

@@ -221,7 +221,8 @@ typedef struct ldr8p_vtbl {
 struct loader {
     IDirectMusicLoader8 IDirectMusicLoader8_iface;
     const ldr8p_vtbl *p_vtbl;           /* IDirectMusicLoader8P (3939facd) */
-    LONG ref, pref;                     /* +0x220 the application's, +0x224 the streams' */
+    LONG ref, pref;                     /* +0x220 the application's, +0x224 the streams' (and 1 for the application's) */
+    volatile LONG apphold;              /* reAL: 1 while the application's references hold one of pref */
     BOOL defcache;
     lclass *classes;
     WCHAR dir[MAX_PATH];
@@ -979,9 +980,20 @@ static void ldr_destroy(loader *L)              /* 77382d51 */
     free(L);
 }
 static void ldr_addref_p(loader *L) { InterlockedIncrement(&L->pref); }
-static void ldr_release_p(loader *L)            /* 77382ded */
+/* 77382ded.  (reAL: the application's references hold one of the streams' while there are any, dropped by its last
+ * Release; the loader goes with the streams' last.  The original checks each count after changing the other, and
+ * both threads could free it when the application's last Release and a stream's met) */
+static void ldr_release_p(loader *L)
 {
-    if (!InterlockedDecrement(&L->pref) && !L->ref) ldr_destroy(L);
+    if (!InterlockedDecrement(&L->pref)) ldr_destroy(L);
+}
+/* the application's references taken again from none (an object a stream holds asks for its loader): they hold
+ * one of the streams' count again, as the first did */
+static LONG ldr_ref_up(loader *L)
+{
+    LONG r = InterlockedIncrement(&L->ref);
+    if (r == 1 && !InterlockedExchange(&L->apphold, 1)) ldr_addref_p(L);
+    return r;
 }
 static HRESULT WINAPI ldr_qi(IDirectMusicLoader8 *i, REFIID r, void **o)      /* 77381c63 */
 {
@@ -991,10 +1003,10 @@ static HRESULT WINAPI ldr_qi(IDirectMusicLoader8 *i, REFIID r, void **o)      /*
     if (IsEqualIID(r, &G_IidUnknown) || IsEqualIID(r, &G_IidLoader) || IsEqualIID(r, &G_IidLoader8)) *o = &L->IDirectMusicLoader8_iface;
     else if (IsEqualIID(r, &G_IidLoader8P)) *o = &L->p_vtbl;
     else return E_NOINTERFACE;
-    InterlockedIncrement(&L->ref);
+    ldr_ref_up(L);
     return S_OK;
 }
-static ULONG WINAPI ldr_addref(IDirectMusicLoader8 *i) { return InterlockedIncrement(&ldo(i)->ref); }
+static ULONG WINAPI ldr_addref(IDirectMusicLoader8 *i) { return ldr_ref_up(ldo(i)); }
 static HRESULT WINAPI ldr_clearcache(IDirectMusicLoader8 *i, REFGUID cls);
 static void WINAPI ldr_gc(IDirectMusicLoader8 *i);
 static ULONG WINAPI ldr_release(IDirectMusicLoader8 *i)         /* 77383069 */
@@ -1006,7 +1018,7 @@ static ULONG WINAPI ldr_release(IDirectMusicLoader8 *i)         /* 77383069 */
     ldr_clearcache(i, &G_AllTypes);
     ldr_gc(i);
     r = InterlockedDecrement(&L->ref);
-    if (!r && !L->pref) { ldr_destroy(L); return 0; }
+    if (!r && InterlockedExchange(&L->apphold, 0)) ldr_release_p(L);
     return r;
 }
 /* 77381e5c */
@@ -1513,8 +1525,8 @@ static HRESULT WINAPI lp_reportdyn(void *i, IDirectMusicObject *src, IUnknown *o
     ld_free(&SD); ld_free(&OD);
     return hr;
 }
-static ULONG WINAPI lp_addrefp(void *i) { loader *L = ldp(i); ldr_addref_p(L); return L->pref; }
-static ULONG WINAPI lp_releasep(void *i) { loader *L = ldp(i); LONG r = L->pref - 1; ldr_release_p(L); return r; }
+static ULONG WINAPI lp_addrefp(void *i) { loader *L = ldp(i); ldr_addref_p(L); return L->pref - L->apphold; }
+static ULONG WINAPI lp_releasep(void *i) { loader *L = ldp(i); LONG r = L->pref - 1 - L->apphold; ldr_release_p(L); return r; }
 static const ldr8p_vtbl lp_vtbl = { lp_qi, lp_addref, lp_release, lp_getdyn, lp_reportdyn, lp_addrefp, lp_releasep };
 
 const char *dm_gm_dls_path(void);
@@ -1527,6 +1539,7 @@ HRESULT rm_loader_create(REFIID riid, void **out)
     L->IDirectMusicLoader8_iface.lpVtbl = (IDirectMusicLoader8Vtbl *)&ldr_vtbl;
     L->p_vtbl = &lp_vtbl;
     L->ref = 1;
+    L->pref = L->apphold = 1;
     L->defcache = TRUE;
     InitializeCriticalSection(&L->cs);
     L->trash_tail = &L->trash;

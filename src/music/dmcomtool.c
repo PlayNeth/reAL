@@ -168,7 +168,11 @@ static HRESULT WINAPI sct_types(IDirectMusicTool *i, DWORD **t, DWORD n) { retur
 static HRESULT WINAPI sct_process(IDirectMusicTool *i, IDirectMusicPerformance *p, DMUS_PMSG *m)
 {
     if (!m || !m->punkUser) return E_POINTER;
-    return rm_script_track_process(m->punkUser, m->dwVirtualTrackID, ((dm_scripttrack *)sct(i)->t->data)->errnotify);
+    /* (read under the lock: an application tool runs with it let go, and a Load of the track replaces its data) */
+    dm_engine_lock();
+    const int errnotify = ((dm_scripttrack *)sct(i)->t->data)->errnotify;
+    dm_engine_unlock();
+    return rm_script_track_process(m->punkUser, m->dwVirtualTrackID, errnotify);
 }
 static HRESULT WINAPI sct_flush(IDirectMusicTool *i, IDirectMusicPerformance *p, DMUS_PMSG *m, REFERENCE_TIME rt) { return DMUS_S_FREE; }
 static IDirectMusicToolVtbl sct_vtbl = { sct_qi, sct_addref, sct_release, sct_init, sct_delivery, sct_typesize, sct_types,
@@ -251,7 +255,7 @@ static ULONG WINAPI pfg_release(IDirectMusicGraph *i) { return 1; }
 static HRESULT WINAPI pfg_stamp(IDirectMusicGraph *i, DMUS_PMSG *m)
 {
     rm_perf *p = pgr(i);
-    if (!m || IsBadWritePtr(m, sizeof(DWORD))) return E_POINTER;
+    if (!m || IsBadWritePtr(m, sizeof(DMUS_PMSG))) return E_POINTER;
     if (!p->host) {                             /* no engine yet: straight to the output tool */
         if (m->pGraph) { IDirectMusicGraph_Release(m->pGraph); m->pGraph = NULL; }
         if (m->pTool) IDirectMusicTool_Release(m->pTool);

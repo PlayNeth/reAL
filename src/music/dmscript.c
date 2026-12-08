@@ -560,6 +560,15 @@ IDispatch *rm_auto_new(IUnknown *outer, int kind)
     }
     return &a->IDispatch_iface;
 }
+IDispatch *rm_auto_once(IDispatch **slot, IUnknown *outer, int kind)
+{
+    if (*slot) return *slot;
+    IDispatch *n = rm_auto_new(outer, kind);
+    if (!n) return NULL;
+    IDispatch *was = InterlockedCompareExchangePointer((void **)slot, n, NULL);
+    if (was) { rm_auto_free(n); return was; }
+    return n;
+}
 void rm_auto_free(IDispatch *d)
 {
     if (!d) return;
@@ -840,7 +849,11 @@ static HRESULT items_build(rm_script *s, IDirectMusicContainer *c, IUnknown *loa
         if (!x->loaderp) x->loader = NULL;
         hr = S_OK;
         if (s->flags & DMUS_SCRIPTIOF_LOAD_ALL_CONTENT) hr = proxy_load(x, FALSE);
-        if (FAILED(hr) || !x->name) { px_release(&x->IDispatch_iface); return x->name ? hr : E_OUTOFMEMORY; }
+        if (FAILED(hr) || !x->name) {
+            const int named = x->name != NULL;  /* (read before the release frees x) */
+            px_release(&x->IDispatch_iface);
+            return named ? hr : E_OUTOFMEMORY;
+        }
         proxy **a = realloc(s->items, (s->nitems + 1) * sizeof(*a));
         if (!a) { px_release(&x->IDispatch_iface); return E_OUTOFMEMORY; }
         s->items = a;
@@ -1727,7 +1740,10 @@ static HRESULT WINAPI stp_load(IPersistStream *i, IStream *s)
     if (FAILED(hr = IStream_Seek(s, zero, STREAM_SEEK_END, &end))) return hr;
     back.QuadPart = (LONGLONG)at.QuadPart;
     if (FAILED(hr = IStream_Seek(s, back, STREAM_SEEK_SET, NULL))) return hr;
-    const DWORD n = end.u.LowPart - at.u.LowPart;
+    /* (the rest of the stream, in 64 bits: a position past the end, or a size of 4 GB, wrapped the buffer's) */
+    const ULONGLONG rest = end.QuadPart > at.QuadPart ? end.QuadPart - at.QuadPart : 0;
+    if (rest >= 0x7fffffff) return E_OUTOFMEMORY;
+    const DWORD n = (DWORD)rest;
     char *a = malloc((size_t)n + 1);
     if (!a) return E_OUTOFMEMORY;
     ULONG got = 0;

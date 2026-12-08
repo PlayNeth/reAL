@@ -279,7 +279,7 @@ static HRESULT ac_qi(rm_apcfg *This, REFIID riid, void **out)
     if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDirectMusicObject)) *out = &This->IDirectMusicObject_iface;
     else if (IsEqualIID(riid, &IID_IPersistStream) || IsEqualIID(riid, &IID_IPersist)) *out = &This->IPersistStream_iface;
     else if (IsEqualIID(riid, &IID_IDispatch)) {
-        if (!This->autod && !(This->autod = rm_auto_new((IUnknown *)&This->IDirectMusicObject_iface, RM_AUTO_CONFIG))) { *out = NULL; return E_OUTOFMEMORY; }
+        if (!rm_auto_once(&This->autod, (IUnknown *)&This->IDirectMusicObject_iface, RM_AUTO_CONFIG)) { *out = NULL; return E_OUTOFMEMORY; }
         *out = This->autod;
     }
     else { *out = NULL; return E_NOINTERFACE; }

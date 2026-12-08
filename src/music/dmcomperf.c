@@ -41,7 +41,7 @@ static HRESULT WINAPI pf_qi(IDirectMusicPerformance8 *i, REFIID riid, void **out
     if (IsEqualIID(riid, &IID_IDirectMusicGraph)) { *out = &prf(i)->IDirectMusicGraph_iface; return S_OK; }
     if (IsEqualIID(riid, &IID_IDispatch)) {
         rm_perf *p = prf(i);
-        if (!p->autod && !(p->autod = rm_auto_new((IUnknown *)&p->IDirectMusicPerformance8_iface, RM_AUTO_PERFORMANCE))) { *out = NULL; return E_OUTOFMEMORY; }
+        if (!rm_auto_once(&p->autod, (IUnknown *)&p->IDirectMusicPerformance8_iface, RM_AUTO_PERFORMANCE)) { *out = NULL; return E_OUTOFMEMORY; }
         *out = p->autod; InterlockedIncrement(&p->ref); return S_OK;
     }
     char b[64];
@@ -480,16 +480,20 @@ static HRESULT pm_from_com_type(const DMUS_PMSG *m, dm_pmsg *e, BOOL pad)
 {
     union { DMUS_PMSG h; DMUS_MIDI_PMSG a; DMUS_NOTE_PMSG b; DMUS_NOTIFICATION_PMSG c; DMUS_TEMPO_PMSG d; DMUS_CURVE_PMSG f;
             DMUS_TIMESIG_PMSG g; DMUS_PATCH_PMSG i; DMUS_TRANSPOSE_PMSG j; DMUS_CHANNEL_PRIORITY_PMSG k; DMUS_WAVE_PMSG l; } u;
-    if (pad && m->dwType != DMUS_PMSGT_SYSEX && m->dwSize < sizeof(u)) {
+    /* (what is read of the message stops at its block: the application may set dwSize past what it allocated) */
+    const rm_pmsghdr *hd = pmsg_hdr((DMUS_PMSG *)m);
+    const DWORD held = hd && hd->size < m->dwSize ? hd->size : m->dwSize;
+    DWORD msz = held;                   /* the size the type's checks see */
+    if (pad && m->dwType != DMUS_PMSGT_SYSEX && held < sizeof(u)) {
         memset(&u, 0, sizeof(u));
-        memcpy(&u, m, m->dwSize > sizeof(DMUS_PMSG) ? m->dwSize : sizeof(DMUS_PMSG));   /* (the header always, as dmime) */
-        u.h.dwSize = sizeof(u);     /* (the checks below then pass, as dmime has none) */
+        memcpy(&u, m, held > sizeof(DMUS_PMSG) ? held : sizeof(DMUS_PMSG));   /* (the header always, as dmime) */
+        u.h.dwSize = msz = sizeof(u);   /* (the checks below then pass, as dmime has none) */
         m = &u.h;
     }
     switch (m->dwType) {
-    case DMUS_PMSGT_MIDI: if (m->dwSize >= sizeof(DMUS_MIDI_PMSG)) { const DMUS_MIDI_PMSG *x = (const DMUS_MIDI_PMSG *)m; e->m_status = x->bStatus; e->m_b1 = x->bByte1; e->m_b2 = x->bByte2; } else return E_INVALIDARG; break;
+    case DMUS_PMSGT_MIDI: if (msz >= sizeof(DMUS_MIDI_PMSG)) { const DMUS_MIDI_PMSG *x = (const DMUS_MIDI_PMSG *)m; e->m_status = x->bStatus; e->m_b1 = x->bByte1; e->m_b2 = x->bByte2; } else return E_INVALIDARG; break;
     case DMUS_PMSGT_NOTE:
-        if (m->dwSize >= sizeof(DMUS_NOTE_PMSG)) {
+        if (msz >= sizeof(DMUS_NOTE_PMSG)) {
             const DMUS_NOTE_PMSG *x = (const DMUS_NOTE_PMSG *)m;
             e->n_dur = x->mtDuration; e->n_musicval = x->wMusicValue; e->n_measure = x->wMeasure; e->n_offset = x->nOffset;
             e->n_beat = x->bBeat; e->n_grid = x->bGrid; e->n_vel = x->bVelocity; e->n_flags = x->bFlags; e->n_timerange = x->bTimeRange;
@@ -499,8 +503,8 @@ static HRESULT pm_from_com_type(const DMUS_PMSG *m, dm_pmsg *e, BOOL pad)
         break;
     case DMUS_PMSGT_SYSEX: {
         const DMUS_SYSEX_PMSG *x = (const DMUS_SYSEX_PMSG *)m;
-        const DWORD room = m->dwSize > FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) ? m->dwSize - FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) : 0;
-        DWORD len = m->dwSize < FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) ? 0 : x->dwLen;
+        const DWORD room = held > FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) ? held - FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) : 0;
+        DWORD len = msz < FIELD_OFFSET(DMUS_SYSEX_PMSG, abData) ? 0 : x->dwLen;
         if (len > room) {                   /* (dmime reads dwLen bytes, past the message: here only what it holds) */
             if (!pad) return E_INVALIDARG;
             len = room;
@@ -513,42 +517,42 @@ static HRESULT pm_from_com_type(const DMUS_PMSG *m, dm_pmsg *e, BOOL pad)
         break;
     }
     case DMUS_PMSGT_NOTIFICATION:
-        if (m->dwSize >= sizeof(DMUS_NOTIFICATION_PMSG)) {
+        if (msz >= sizeof(DMUS_NOTIFICATION_PMSG)) {
             const DMUS_NOTIFICATION_PMSG *x = (const DMUS_NOTIFICATION_PMSG *)m;
             memcpy(&e->nf_guid, &x->guidNotificationType, sizeof(e->nf_guid));
             e->nf_option = x->dwNotificationOption; e->nf_field1 = x->dwField1; e->nf_field2 = x->dwField2;
         } else return E_INVALIDARG;
         break;
-    case DMUS_PMSGT_TEMPO: if (m->dwSize >= sizeof(DMUS_TEMPO_PMSG)) e->tempo = ((const DMUS_TEMPO_PMSG *)m)->dblTempo; else return E_INVALIDARG; break;
+    case DMUS_PMSGT_TEMPO: if (msz >= sizeof(DMUS_TEMPO_PMSG)) e->tempo = ((const DMUS_TEMPO_PMSG *)m)->dblTempo; else return E_INVALIDARG; break;
     case DMUS_PMSGT_CURVE:
-        if (m->dwSize >= FIELD_OFFSET(DMUS_CURVE_PMSG, wParamType)) {
+        if (msz >= FIELD_OFFSET(DMUS_CURVE_PMSG, wParamType)) {
             const DMUS_CURVE_PMSG *x = (const DMUS_CURVE_PMSG *)m;
             e->c_dur = x->mtDuration; e->c_origstart = x->mtOriginalStart; e->c_resetdur = x->mtResetDuration;
             e->c_start = x->nStartValue; e->c_end = x->nEndValue; e->c_reset = x->nResetValue; e->c_measure = x->wMeasure;
             e->c_offset = x->nOffset; e->c_beat = x->bBeat; e->c_grid = x->bGrid; e->c_type = x->bType; e->c_shape = x->bCurveShape;
             e->c_cc = x->bCCData; e->c_flags = x->bFlags;
-            if (m->dwSize >= sizeof(DMUS_CURVE_PMSG)) { e->c_param = x->wParamType; e->c_merge = x->wMergeIndex; }
+            if (msz >= sizeof(DMUS_CURVE_PMSG)) { e->c_param = x->wParamType; e->c_merge = x->wMergeIndex; }
         } else return E_INVALIDARG;
         break;
     case DMUS_PMSGT_TIMESIG:
-        if (m->dwSize >= sizeof(DMUS_TIMESIG_PMSG)) {
+        if (msz >= sizeof(DMUS_TIMESIG_PMSG)) {
             const DMUS_TIMESIG_PMSG *x = (const DMUS_TIMESIG_PMSG *)m;
             e->ts_bpm = x->bBeatsPerMeasure; e->ts_beat = x->bBeat; e->ts_grids = x->wGridsPerBeat;
         } else return E_INVALIDARG;
         break;
-    case DMUS_PMSGT_PATCH: if (m->dwSize >= sizeof(DMUS_PATCH_PMSG)) { const DMUS_PATCH_PMSG *x = (const DMUS_PATCH_PMSG *)m; e->m_status = x->byInstrument; e->m_b1 = x->byMSB; e->m_b2 = x->byLSB; } else return E_INVALIDARG; break;
+    case DMUS_PMSGT_PATCH: if (msz >= sizeof(DMUS_PATCH_PMSG)) { const DMUS_PATCH_PMSG *x = (const DMUS_PATCH_PMSG *)m; e->m_status = x->byInstrument; e->m_b1 = x->byMSB; e->m_b2 = x->byLSB; } else return E_INVALIDARG; break;
     case DMUS_PMSGT_TRANSPOSE:
-        if (m->dwSize >= FIELD_OFFSET(DMUS_TRANSPOSE_PMSG, wMergeIndex)) {
+        if (msz >= FIELD_OFFSET(DMUS_TRANSPOSE_PMSG, wMergeIndex)) {
             const DMUS_TRANSPOSE_PMSG *x = (const DMUS_TRANSPOSE_PMSG *)m;
             e->t_transpose = x->nTranspose;
-            if (m->dwSize >= sizeof(*x)) e->t_merge = x->wMergeIndex;
+            if (msz >= sizeof(*x)) e->t_merge = x->wMergeIndex;
         } else return E_INVALIDARG;
         break;
-    case DMUS_PMSGT_CHANNEL_PRIORITY: if (m->dwSize >= sizeof(DMUS_CHANNEL_PRIORITY_PMSG)) e->priority = ((const DMUS_CHANNEL_PRIORITY_PMSG *)m)->dwChannelPriority; else return E_INVALIDARG; break;
+    case DMUS_PMSGT_CHANNEL_PRIORITY: if (msz >= sizeof(DMUS_CHANNEL_PRIORITY_PMSG)) e->priority = ((const DMUS_CHANNEL_PRIORITY_PMSG *)m)->dwChannelPriority; else return E_INVALIDARG; break;
     case DMUS_PMSGT_WAVE: {
         /* the wave track's own has the port's voice; an application's has none, and is freed when it comes due
          * (77307763: one whose punkUser is null) */
-        if (m->dwSize < sizeof(DMUS_WAVE_PMSG)) return E_INVALIDARG;
+        if (msz < sizeof(DMUS_WAVE_PMSG)) return E_INVALIDARG;
         const DMUS_WAVE_PMSG *x = (const DMUS_WAVE_PMSG *)m;
         e->w_startoff = x->rtStartOffset; e->w_dur = x->rtDuration; e->w_offset = x->lOffset; e->w_vol = x->lVolume;
         e->w_pitch = x->lPitch; e->w_flags = x->bFlags;

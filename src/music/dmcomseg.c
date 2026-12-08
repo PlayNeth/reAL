@@ -21,7 +21,7 @@ static HRESULT WINAPI seg_qi(IDirectMusicSegment8 *i, REFIID riid, void **out)
     else if (IsEqualIID(riid, &IID_IPersistStream) || IsEqualIID(riid, &IID_IPersist)) *out = &s->IPersistStream_iface;
     else if (IsEqualIID(riid, &G_SegObjectP)) *out = &s->IDirectMusicObjectP_iface;
     else if (IsEqualIID(riid, &IID_IDispatch)) {
-        if (!s->autod && !(s->autod = rm_auto_new((IUnknown *)&s->IDirectMusicSegment8_iface, RM_AUTO_SEGMENT))) { *out = NULL; return E_OUTOFMEMORY; }
+        if (!rm_auto_once(&s->autod, (IUnknown *)&s->IDirectMusicSegment8_iface, RM_AUTO_SEGMENT)) { *out = NULL; return E_OUTOFMEMORY; }
         *out = s->autod;
     }
     else { return rm_noiface(__func__, riid, out); }
@@ -903,7 +903,9 @@ static int acm_decode(const uint8_t *wfx, uint32_t wfxlen, const uint8_t *in, ui
     HACMSTREAM has;
     if (acmStreamOpen(&has, NULL, src, &dst, NULL, 0, 0, ACM_STREAMOPENF_NONREALTIME)) { free(src); return 0; }
     DWORD osize = 0;
-    if (acmStreamSize(has, inlen, &osize, ACM_STREAMSIZEF_SOURCE) || !osize) { acmStreamClose(has, 0); free(src); return 0; }
+    if (acmStreamSize(has, inlen, &osize, ACM_STREAMSIZEF_SOURCE) || !osize || osize > 0x7fffffffu - dst.nBlockAlign) {
+        acmStreamClose(has, 0); free(src); return 0;    /* (a codec's size near 4 GB wrapped the buffer's below) */
+    }
     uint8_t *ib = malloc(inlen ? inlen : 1), *ob = malloc(osize + dst.nBlockAlign);
     if (!ib || !ob) { free(ib); free(ob); acmStreamClose(has, 0); free(src); return 0; }
     memcpy(ib, in, inlen);

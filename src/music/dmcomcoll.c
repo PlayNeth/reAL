@@ -261,9 +261,12 @@ static HRESULT WINAPI colp_load(IPersistStream *i, IStream *st)
         /* the descriptor from the form's header */
         DMUS_OBJECTDESC d;
         memset(&d, 0, sizeof(d));
-        if (SUCCEEDED(colo_parse(&o->IDirectMusicObject_iface, st, &d)))
-            o->desc.dwValidData |= d.dwValidData & ~DMUS_OBJ_CLASS, o->desc.guidObject = d.guidObject,
-            o->desc.vVersion = d.vVersion, memcpy(o->desc.wszName, d.wszName, sizeof(d.wszName));
+        if (SUCCEEDED(colo_parse(&o->IDirectMusicObject_iface, st, &d))) {    /* (only what the file has: as dls_desc) */
+            o->desc.dwValidData |= d.dwValidData & ~DMUS_OBJ_CLASS;
+            if (d.dwValidData & DMUS_OBJ_OBJECT) o->desc.guidObject = d.guidObject;
+            if (d.dwValidData & DMUS_OBJ_VERSION) o->desc.vVersion = d.vVersion;
+            if (d.dwValidData & DMUS_OBJ_NAME) memcpy(o->desc.wszName, d.wszName, sizeof(d.wszName));
+        }
     } else {
         BYTE *b; DWORD n;
         if (!read_stream(st, &b, &n)) return DMUS_E_INVALIDFILE;

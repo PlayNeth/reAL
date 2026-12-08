@@ -18,6 +18,8 @@ HRESULT rm_script_source_create(REFIID riid, void **out);
 enum { RM_AUTO_PERFORMANCE, RM_AUTO_SEGMENT, RM_AUTO_SEGMENTSTATE, RM_AUTO_AUDIOPATH, RM_AUTO_CONFIG };
 IDispatch *rm_auto_new(IUnknown *outer, int kind);
 void rm_auto_free(IDispatch *d);
+/* *slot's automation, made on first use (two threads asking at once make one; the other's is freed) */
+IDispatch *rm_auto_once(IDispatch **slot, IUnknown *outer, int kind);
 /* Segment.Recompose (dmcompos 77287974 through its private interface): the segment's chords composed again */
 HRESULT rm_segment_recompose(IUnknown *seg);
 
