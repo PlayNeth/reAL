@@ -1278,6 +1278,90 @@ then zig, and tells zig by its command (`zig cc`, `ziglang cc`), not by "zig" an
   same results; the resources are the same. The DLLs still need Windows Vista (SubsystemVersion 6.0).
 - LTO was tried and left out: the same output, no faster in bench_mix, and dsound.dll 10% larger.
 
+**2.2.1 gone through in full** (every source checked, with clang's static analyzer and native fuzzing under
+AddressSanitizer of the loaders, effects and synth).  No crash an ordinary file or a well-behaved game reaches; what
+it found are races, out-of-memory paths, malformed files and bad application calls.  What only a crash or a read
+of memory that isn't the object's changes is changed unconditionally; anything else a game could see is behind
+`fixes` (reDM: DM_FIX_GUARDS, the composer's `fixes`).
+- reDM's performance:
+  - a segment trigger track's state holds its audiopath (a track the application plays itself outlived the path:
+    a use after free in Play);
+  - segments, style parts and patterns are counted atomically (a segment trigger track's load lets segments go
+    without the engine lock, a style's last release runs without it, while the transport counts the same objects);
+  - a script track re-Loaded runs its scripts' Init again on Segment::InitPlay's bare state too (the test for a
+    state that ended was "has tracks", which the bare one never has);
+  - a band track out of memory lets go of the band instead of writing through NULL;
+  - a curve's division of INT32_MIN by -1 (a file's duration of 0xffffffff) no longer faults;
+  - the notification-type list is freed with the performance; `flush_queue` no longer asks every port's latency
+    clock for a value it never used; the measure base of DM_FIX_MEASURE_NUMBER is worked out only when that fix is on.
+- Styles and the composer:
+  - the signpost track loader stopped reading at the chunk's end only for the first record (records larger than
+    12 bytes read past it from the second on);
+  - a chord-map chord table out of memory freed a block realloc had already moved;
+  - a mute track with a record size of 2 GB or more allocated until memory ran out: refused as a bad chunk;
+  - style markers are appended at a kept tail (a style with thousands of markers took 8 to 45 seconds to load;
+    the same lists);
+  - the motif's parts are sorted again under the resort lock (the segment trigger track's parse reaches it without
+    the engine lock);
+  - with fixes: the chord path search is no deeper than 4096 chords (a stack overflow on a long Compose), the
+    measure alignment gives up after a million tries (exponential in the chords off a measure line), and 0x8000
+    measures (0x7fff and a loopable shape's one more) no longer hang the signpost placement.
+- The COM layer, loader and scripts:
+  - a script loading all its content with a file missing read the freed proxy;
+  - the loader's last two references going on two threads at once (the application's and a stream's) could free
+    it twice: the application's references now hold one of the streams' count;
+  - SendPMsg and the stamps read an application message only as far as its block (a message whose dwSize was
+    raised after AllocPMsg had a SysEx read up to dwSize past it); the performance graph's StampPMsg checks the
+    whole header;
+  - ComposeSegmentFromShape calls the style through its own interface (another of its interfaces called a slot
+    past that vtable);
+  - an ACM codec's output size near 4 GB, and a script source stream positioned past its end or 4 GB long,
+    wrapped a buffer's size;
+  - a collection loaded from a file keeps the descriptor's name, GUID and version unless the file has them;
+  - the script tool reads its track's error setting under the lock; the automation objects are made once when
+    two threads ask at once (one leaked).
+- The synth and DLS:
+  - a looped wave whose step passed the loop end by more than one loop read past the wave (a note far above its
+    unity, a short loop, a pitch envelope's ramp): the position goes back as many loops as it passed;
+  - a raw wave buffer named by several wave articulations is formatted once (the ninth wrote past its block, a
+    16-bit one halved each time), and an instrument's region no longer links to one not formatted yet (its length is in bytes);
+  - an instrument's region list that loops back is refused (a region a pass until memory ran out); StopVoice of
+    0xffffffff, every note voice's id, does nothing; gm.dls next to a long path no longer overruns the buffer;
+    the DLS and MIDI-file converters' reallocs are checked;
+  - `mix_multi` mixes a batch's samples once, then each bus in one pass (the gains hold over a batch), built for
+    each format and filter: 40-48 % fewer instructions in the synth, the same output.
+- DirectSound, the mixer and the effects:
+  - a user's reAL_hrtf.bin is checked as a SOFA file is (rate 8-384 kHz, finite elevations rising ring by ring,
+    finite coefficients; a NaN elevation made every filter NaN);
+  - CMSS-3D's upmixer reads the output rate once (the render thread sets it unlocked on a reopen);
+  - the log is checked again under its lock (a line written as rl_log_shutdown closed it); REAL_INI / REAL_LOG of
+    MAX_PATH or more are ignored; module paths cut at MAX_PATH are terminated (Windows XP leaves them unterminated);
+  - the EAX 4 AGC compressor's look-ahead is clamped to its line on devices above 480 kHz (it read outside it);
+  - the dsdmo effects' truncations use cvttss2si itself (a float sample far past full scale was an undefined cast);
+    an effect whose lines couldn't be allocated stays untyped, and Clone reports it; with fixes, Gargle's 16-bit
+    product no longer wraps above about 65 kHz (DSFX_FIX_GARGLE_WRAP);
+  - the 16/32-bit output rounding truncates with cvttsd2si instead of calling floor() per sample (the same for every
+    float, checked over all of them).
+- winmm, the MIDI hook and the tools:
+  - hot-patched functions get their trampoline before the jump goes live (another thread could call the hook with
+    the original's pointer still NULL);
+  - a MIDI stream with more than 64 callbacks due at once lost the rest, MOM_DONE included (a game waiting for its
+    buffer for ever): the stream thread hands them out and comes back;
+  - a long stream event with MEVT_F_CALLBACK is sent (the flag is in the type's byte);
+  - the waveOut and stream threads start only once their events exist (a NULL event made a spinning thread);
+  - midiOutGetDevCaps takes a reDM handle as Windows takes any, reports the synth's voices (32, 48 for
+    midisynth=xp) instead of 64, and midiOutGetVolume on reDM's device id reads back what SetVolume set;
+  - the tracer and dmtrace build their paths within their buffers; the tracer's KS dump stops at the buffer it
+    passed; dmtrace's module cache is locked.
+- Tidy-ups: misplaced and stale comments (dmperf.h, spatial.h), duplicate declarations (dmi.h), named HRESULTs for
+  literals, dead stores, unused variables.
+- Left as they are, with reasons: CMSS-3D's two biquad chains in SSE lanes (no measurable gain, and -ffast-math lets
+  the scalar code round differently); `-ffp-contract=off` for every exact source (the generated code changes,
+  though i686 has no FMA); a multichannel 3D buffer in DS3DMODE_DISABLE with EAX gets no HF damping in
+  `mix_inner_mc` (whether ALchemy filters it is unknown); a script's engine freed while another script is calling
+  into it (garbage collection or a reload during a cross-script call); MCI_WAIT on Wine's mciseq opening the MIDI
+  mapper at the hook's depth.
+
 ## Remaining, in the agreed order
 
 1. ~~Surround / CMSS~~: speakers beyond stereo, CMSS-3D on quad/5.1/7.1, stereo speakers and headphones.
