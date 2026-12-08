@@ -494,6 +494,9 @@ dms_mutetrack *dms_mutetrack_load(const uint8_t *p, size_t n, int32_t *hr)
             return T;
         }
         if (!isz) break;
+        /* (a record size of 2 GB or more: the original's left grows again, and it allocates an item a pass until
+         * memory runs out.  Refused as a chunk that doesn't divide into records) */
+        if (isz > 0x7fffffffu) { left = -1; break; }
         left -= (int32_t)isz;
     }
     if (left != 0) { dms_mutetrack_free(T); return NULL; }
@@ -581,7 +584,7 @@ const uint8_t *dms_part_ts(const dms_part *pt, const dms_style *s, const dms_pat
 void dms_style_addref(dms_style *s) { if (s) __sync_add_and_fetch(&s->refs, 1); }
 static void part_release(dms_part *p)
 {
-    if (!p || --p->refs > 0) return;
+    if (!p || __sync_sub_and_fetch(&p->refs, 1) > 0) return;
     for (dms_event *e = p->events, *n; e; e = n) { n = e->next; free(e); }
     for (int v = 0; v < 32; v++) for (dms_marker *m = p->markers[v], *n; m; m = n) { n = m->next; free(m); }
     for (dms_res *r = p->res, *n; r; r = n) { n = r->next; free(r); }
@@ -590,7 +593,7 @@ static void part_release(dms_part *p)
 static void band_free(dm_band *b) { dm_band_release(b); }
 static void pattern_release(dms_pattern *p)
 {
-    if (!p || --p->refs > 0) return;
+    if (!p || __sync_sub_and_fetch(&p->refs, 1) > 0) return;
     free(p->rhythm);
     for (dms_partref *r = p->prefs, *n; r; r = n) { n = r->next; part_release(r->part); free(r); }
     for (dms_mtime *m = p->markers, *n; m; m = n) { n = m->next; free(m); }
@@ -615,7 +618,7 @@ dms_pattern *dms_pattern_copy(const dms_pattern *P)
         dms_partref *x = malloc(sizeof(*x));
         if (!x) { pattern_release(C); return NULL; }
         *x = *r; x->next = NULL;
-        if (x->part) x->part->refs++;
+        if (x->part) __sync_add_and_fetch(&x->part->refs, 1);
         *pr = x; pr = &x->next;
     }
     dms_mtime **mp = &C->markers;
@@ -811,32 +814,42 @@ static void part_remove(dms_style *s, dms_part *pt)    /* 7740be42 */
         }
 }
 
-/* 7740aa3b / 7740aaa0: inserted by time after the entries at the same time */
-static void marker_add(dms_marker **head, mtime_t t, uint16_t flags)
+/* 7740aa3b / 7740aaa0: inserted by time after the entries at the same time.  *tail is the list's last entry
+ * (NULL: an empty list), kept by the caller: markers come nearly in order, and the walk from the head for each made
+ * a big style's load quadratic (seconds at a few thousand markers).  The same place as the walk's */
+static void marker_add(dms_marker **head, dms_marker **tail, mtime_t t, uint16_t flags)
 {
     dms_marker *m = calloc(1, sizeof(*m)), *prev = NULL, *cur = *head;
     if (!m) return;
     m->t = t; m->flags = flags;
+    if (*tail && !(t < (*tail)->t)) { (*tail)->next = m; *tail = m; return; }
     while (cur && !(t < cur->t)) { prev = cur; cur = cur->next; }
     if (prev) { prev->next = m; m->next = cur; } else { m->next = *head; *head = m; }
+    if (!m->next) *tail = m;
 }
-static void mtime_add(dms_mtime **head, mtime_t t)
+static void mtime_add(dms_mtime **head, dms_mtime **tail, mtime_t t)
 {
     dms_mtime *m = calloc(1, sizeof(*m)), *prev = NULL, *cur = *head;
     if (!m) return;
     m->t = t;
+    if (*tail && !(t < (*tail)->t)) { (*tail)->next = m; *tail = m; return; }
     while (cur && !(t < cur->t)) { prev = cur; cur = cur->next; }
     if (prev) { prev->next = m; m->next = cur; } else { m->next = *head; *head = m; }
+    if (!m->next) *tail = m;
 }
 /* 7740b12d: a part's start markers into its per-variation lists and the pattern's (once per reference) */
 static void part_markers(dms_part *pt, dms_style *s, dms_pattern *p)
 {
     const uint8_t *ts = dms_part_ts(pt, s, p);
+    dms_marker *tails[32];
+    dms_mtime *ptail = p->markers;
+    for (int v = 0; v < 32; v++) { tails[v] = pt->markers[v]; while (tails[v] && tails[v]->next) tails[v] = tails[v]->next; }
+    while (ptail && ptail->next) ptail = ptail->next;
     for (dms_event *e = pt->events; e; e = e->next) {
         if (e->type != EV_MARKER || !(e->mflags & 1)) continue;
         mtime_t t = dms_grid_clocks(ts, (uint16_t)e->grid) + e->offset;
-        for (int v = 0; v < 32; v++) if (e->var & (1u << v)) marker_add(&pt->markers[v], t, e->mflags);
-        mtime_add(&p->markers, t);
+        for (int v = 0; v < 32; v++) if (e->var & (1u << v)) marker_add(&pt->markers[v], &tails[v], t, e->mflags);
+        mtime_add(&p->markers, &ptail, t);
     }
 }
 
@@ -875,7 +888,7 @@ static int load_pattern(dms_pattern *p, dms_style *s, rd r, dm_getcoll_fn getcol
                     for (int i = 0; i < s->nparts; i++)
                         if (guid_eq(&s->parts[i]->guid, &g)) {
                             part_release(pr->part);         /* (a second 'prfc': the first one's reference let go) */
-                            pr->part = s->parts[i]; pr->part->refs++; found = 1; break;
+                            pr->part = s->parts[i]; __sync_add_and_fetch(&pr->part->refs, 1); found = 1; break;
                         }
                     if (!found) return E_FAIL_;
                 }
@@ -1233,7 +1246,7 @@ dms_styletrack *dms_styletrack_clone(const dms_styletrack *T, mtime_t start, mti
         C->au_byguid = 1; C->au_all = 0;   /* 77413246: (sic) the clone auditions the part on PChannel 0 with no guid */
         C->motif = pattern_clone(T->motif, start, end);    /* 77413246 */
         if (C->motif) motif_vars(C);
-    } else if (T->motif) { C->motif = T->motif; C->motif->refs++; motif_vars(C); }     /* 7740dd73 */
+    } else if (T->motif) { C->motif = T->motif; __sync_add_and_fetch(&C->motif->refs, 1); motif_vars(C); }     /* 7740dd73 */
     dms_styletrack_pchs(C);
     return C;
 }
@@ -1244,7 +1257,7 @@ dms_styletrack *dms_motiftrack_new(dms_style *s, dms_pattern *p)
     dms_styletrack *T = calloc(1, sizeof(*T));
     dms_stynode *nd = calloc(1, sizeof(*nd));
     if (!T || !nd) { free(T); free(nd); return NULL; }
-    T->motif = p; if (p) p->refs++;
+    T->motif = p; if (p) __sync_add_and_fetch(&p->refs, 1);
     motif_vars(T);
     nd->style = s; dms_style_addref(s);
     T->styles = nd;

@@ -313,8 +313,8 @@ static int32_t chordmap_parse(dmc_chordmap *m, rd r)
                 x.p += sz;
                 dmc_sub *s = calloc(1, sizeof(*s));
                 dmc_sub **nv = realloc(v, (n + 1) * sizeof(*nv));
+                if (nv) v = nv;                 /* (before the check: v freed below must be the live block) */
                 if (!s || !nv) { free(s); hr = E_OUTOFMEMORY_; break; }
-                v = nv;
                 s->chordpat = u32(b); s->scalepat = u32(b + 4); s->invpat = u32(b + 8);
                 s->chordroot = b[12]; s->scaleroot = b[13]; s->cflags = u16(b + 14); s->levels = u32(b + 16);
                 v[n++] = s;
@@ -521,12 +521,15 @@ dmc_sptrack *dmc_sptrack_load(const uint8_t *p, size_t n, int32_t *hr)
         dmc_sp *x = calloc(1, sizeof(*x));
         if (!x) break;
         uint8_t b[12] = { 0 };
+        /* (the reads stop at the chunk's end: a record larger than 12 bytes stepped past it on its second record) */
         if (sz < 13) {
-            memcpy(b, q, (size_t)(e - q) < sz ? (size_t)(e - q) : sz);
-            q += sz;
+            size_t k = (size_t)(e - q) < sz ? (size_t)(e - q) : sz;
+            memcpy(b, q, k);
+            q += k;
         } else {
-            memcpy(b, q, (size_t)(e - q) < 12 ? (size_t)(e - q) : 12);
-            q += 12;
+            size_t k = (size_t)(e - q) < 12 ? (size_t)(e - q) : 12;
+            memcpy(b, q, k);
+            q += k;
             uint32_t sk = (uint32_t)left < 12 ? 0 : (uint32_t)left - 12;
             q = (size_t)(e - q) < sk ? e : q + sk;
         }

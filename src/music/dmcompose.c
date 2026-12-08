@@ -187,6 +187,9 @@ static void path_took(creq *R, dmc_next *x) { if (R->path && R->count >= 0 && R-
 static int path_from(dmc_entry *e, creq *R)
 {
     if (R->maxchords < R->count) { R->f_many++; return 0; }
+    /* (fixes) the recursion is as deep as the path (up to 32767 chords for a long Compose): a stack overflow on the
+     * thread composing.  No path that long is ever looked for */
+    if (g_fixes && R->count > 4096) { R->f_many++; return 0; }
     /* (fixes) the search tries every path up to the chord limit: a large, well-connected map takes exponential
      * time (an application hang).  Bounded at twenty million entries tried, past any map that finishes in reasonable time */
     if (g_fixes && ++R->visits > 20000000) return 0;
@@ -317,8 +320,12 @@ static int fits(const cnode *n, int prev)
     return !(d < n->minb || n->maxb < d);
 }
 /* 77282fd8: chords off a measure line moved to one (the way chosen at random), else to the half measure, else left */
-static int align_measures(cnode *n, int prev, int bpm)
+/* *left: (fixes) the calls it may still make for this alignment */
+static int align_measures(cnode *n, int prev, int bpm, long *left)
 {
+    /* (fixes) each chord off a measure line tries three places, each with the rest of the list after it: a list that
+     * never fits takes exponential time (an application hang at twenty-odd chords).  Bounded, as path_from */
+    if (g_fixes && --*left < 0) return 0;
     while (n) {
         cnode *nx = n->next;
         if (!nx) return fits(n, prev);
@@ -332,13 +339,13 @@ static int align_measures(cnode *n, int prev, int bpm)
             int16_t m = (int16_t)((int16_t)(s1 / bpm) * (int16_t)bpm);
             n->beat = m;
             if (r) n->beat = (int16_t)(m + bpm);
-            if (fits(n, prev) && align_measures(n->next, n->beat, bpm)) return 1;
+            if (fits(n, prev) && align_measures(n->next, n->beat, bpm, left)) return 1;
             if (!r) n->beat = (int16_t)(n->beat + bpm); else n->beat = (int16_t)(n->beat - bpm);
-            if (fits(n, prev) && align_measures(n->next, n->beat, bpm)) return 1;
+            if (fits(n, prev) && align_measures(n->next, n->beat, bpm, left)) return 1;
             if (!r) n->beat = (int16_t)(n->beat - bpm);
             n->beat = (int16_t)(n->beat + ((bpm + 1) >> 1));
             int16_t s2 = n->beat;
-            if (fits(n, prev) && align_measures(n->next, s2, bpm)) return 1;
+            if (fits(n, prev) && align_measures(n->next, s2, bpm, left)) return 1;
             n->beat = s1;
             if (!fits(n, prev)) return 0;
             nx = n->next;
@@ -454,7 +461,8 @@ static void compose_span(composer *cp, dmc_entry *entries, cstep *s, creq *R, in
     }
     cnode *ln = clist_nth(s->out, clist_count(s->out) - 1);
     if (ln && (!actmode || last <= R->beats)) push_back(&s->out, ln, R->beats - last);
-    align_measures(s->out, 0, bpm);
+    long align_left = 1000000;
+    align_measures(s->out, 0, bpm, &align_left);
     for (cnode *n = s->out; n; ) {
         if (!n->next) { clist_remove(&s->out, n); free(n); break; }
         n->measure = (int16_t)(n->beat / bpm + s->measure);
@@ -1045,7 +1053,10 @@ static void t_signposts(tshape *T)
     T->list = NULL;
     int16_t m = T->measures;
     int lv = -2;
-    if (m) do { lv++; m = (int16_t)(m >> 1); } while (m);
+    /* (fixes) 0x8000 measures (0x7fff and a loopable shape's one more) are negative here: the original's shift never
+     * reaches 0 (a hang with the engine locked).  Counted unsigned */
+    if (m && g_fixes) { uint16_t u = (uint16_t)m; do { lv++; u >>= 1; } while (u); }
+    else if (m) do { lv++; m = (int16_t)(m >> 1); } while (m);
     if (lv <= 0) lv = 1;
     if (lv > 7) lv = 7;
     uint32_t pool[7], chosen[7] = { 0 };
