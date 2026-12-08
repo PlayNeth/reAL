@@ -608,7 +608,8 @@ static HRESULT WINAPI ks_Get(IKsPropertySet *This, REFGUID set, ULONG id, LPVOID
     char hb[16], gb[96], d[600];
     HRESULT hr = CALL(HRESULT (WINAPI *)(IKsPropertySet *, REFGUID, ULONG, LPVOID, ULONG, LPVOID, ULONG, PULONG), 3)
         (This, set, id, inst, ilen, data, len, ret);
-    dump(SUCCEEDED(hr) ? data : NULL, SUCCEEDED(hr) && ret ? *ret : 0, d, sizeof(d));
+    /* (no more than the buffer: a target may report a larger size than it was given) */
+    dump(SUCCEEDED(hr) ? data : NULL, SUCCEEDED(hr) && ret ? (*ret < len ? *ret : len) : 0, d, sizeof(d));
     L("KS %p Get(%s, id %lu, len %lu) -> %s ret %lu:%s", (void *)This, GS(set), (unsigned long)id, (unsigned long)len,
       HRS(hr), ret ? (unsigned long)*ret : 0ul, d);
     return hr;
@@ -689,6 +690,7 @@ static void load_config(void)
 {
     char dir[MAX_PATH], ini[MAX_PATH + 16], exe[MAX_PATH], logf[MAX_PATH] = "", tgt[MAX_PATH] = "", v[MAX_PATH];
     GetModuleFileNameA(g_self, dir, MAX_PATH);
+    dir[MAX_PATH - 1] = 0;
     dir_of(dir);
     lstrcpyA(ini, dir); lstrcatA(ini, "dstrace.ini");
 
@@ -716,15 +718,16 @@ static void load_config(void)
 
     if (!logf[0]) {
         GetModuleFileNameA(NULL, exe, MAX_PATH);
-        lstrcpyA(logf, exe); dir_of(logf); lstrcatA(logf, "dstrace.log");
+        exe[MAX_PATH - 1] = 0;
+        lstrcpyA(logf, exe); dir_of(logf); snprintf(logf + strlen(logf), MAX_PATH - strlen(logf), "dstrace.log");
     }
     g_log = fopen(logf, "w");
 
     if (tgt[0]) {
-        if (!strchr(tgt, '\\') && !strchr(tgt, ':')) { lstrcpyA(g_target_path, dir); lstrcatA(g_target_path, tgt); }
+        if (!strchr(tgt, '\\') && !strchr(tgt, ':')) snprintf(g_target_path, MAX_PATH, "%s%s", dir, tgt);
         else lstrcpynA(g_target_path, tgt, MAX_PATH);
     } else {
-        lstrcpyA(g_target_path, dir); lstrcatA(g_target_path, "alchemy_dsound.dll");
+        snprintf(g_target_path, MAX_PATH, "%salchemy_dsound.dll", dir);
         if (GetFileAttributesA(g_target_path) == INVALID_FILE_ATTRIBUTES) {
             GetSystemDirectoryA(g_target_path, MAX_PATH);
             lstrcatA(g_target_path, "\\dsound.dll");
@@ -737,7 +740,7 @@ static void load_config(void)
 
 static HMODULE target(void)
 {
-    static LONG once;
+    static volatile LONG once;
     if (InterlockedCompareExchange(&once, 1, 0) == 0) {
         g_target = LoadLibraryA(g_target_path);
         if (g_target == g_self) { FreeLibrary(g_target); g_target = NULL; }

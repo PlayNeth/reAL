@@ -52,12 +52,11 @@ typedef struct rl_wave {
 
 static CRITICAL_SECTION s_wl;   /* the streams, everything about them */
 static rl_wave *s_waves;
-static HANDLE s_tick_thread, s_tick_wake;
+static HANDLE s_tick_wake;
 static DWORD s_vol_dev = 0xffffffff;    /* waveOutSetVolume on the device: new streams start at it */
 static double s_qpf;
 
 /* the system's winmm, for what is not ours */
-static UINT (WINAPI *o_getnumdevs)(void);
 static MMRESULT (WINAPI *o_getcapsA)(UINT_PTR, LPWAVEOUTCAPSA, UINT);
 static MMRESULT (WINAPI *o_getcapsW)(UINT_PTR, LPWAVEOUTCAPSW, UINT);
 static MMRESULT (WINAPI *o_open)(LPHWAVEOUT, UINT, LPCWAVEFORMATEX, DWORD_PTR, DWORD_PTR, DWORD);
@@ -577,10 +576,11 @@ static MMRESULT WINAPI w_write(HWAVEOUT h, LPWAVEHDR hd, UINT sz)
     }
     if (r && queued) hd->dwFlags = was;         /* (not written after all: its flags as they were) */
     /* (dec first: once s_wl is left with nothing queued, a close on another thread may free the stream) */
+    /* (the header's fields read while it is still the game's: once s_wl goes, it may be returned and freed) */
+    const unsigned long tlen = hd ? (unsigned long)hd->dwBufferLength : 0UL, tfl = hd ? (unsigned long)hd->dwFlags : 0UL;
     if (coded) LeaveCriticalSection(&w->dec);
     LeaveCriticalSection(&s_wl);
-    LOG_TRACE("waveOutWrite(%p, %p, %lu bytes, flags %lx) -> %u", (void *)h, (void *)hd,
-              hd ? (unsigned long)hd->dwBufferLength : 0UL, hd ? (unsigned long)hd->dwFlags : 0UL, r);
+    LOG_TRACE("waveOutWrite(%p, %p, %lu bytes, flags %lx) -> %u", (void *)h, (void *)hd, tlen, tfl, r);
     return r;
 }
 
@@ -807,7 +807,6 @@ static int wave_init(HMODULE sys)
         }
         *s_fns[i].orig = f;
     }
-    *(FARPROC *)&o_getnumdevs = GetProcAddress(sys, "waveOutGetNumDevs");
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
     s_qpf = (double)f.QuadPart;
@@ -816,14 +815,19 @@ static int wave_init(HMODULE sys)
     s_tick_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     s_cb_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     s_cb_ran = CreateEventA(NULL, FALSE, FALSE, NULL);
-    HANDLE cbt = CreateThread(NULL, 0, cb_thread, NULL, 0, &s_cb_tid);
-    s_tick_thread = CreateThread(NULL, 0, tick_thread, NULL, 0, NULL);
-    if (!s_tick_wake || !s_cb_wake || !s_cb_ran || !cbt || !s_tick_thread) {
+    /* (the events first: a thread waiting on a NULL one would spin) */
+    HANDLE cbt = NULL, tick = NULL;
+    if (s_tick_wake && s_cb_wake && s_cb_ran) {
+        cbt = CreateThread(NULL, 0, cb_thread, NULL, 0, &s_cb_tid);
+        tick = CreateThread(NULL, 0, tick_thread, NULL, 0, NULL);
+    }
+    if (!cbt || !tick) {
         LOG_INFO("waveOut: cannot start reAL's threads: waveOut stays the system's");
         return 0;     /* (a thread that did start waits for good: nothing is ever queued to it) */
     }
     CloseHandle(cbt);
-    SetThreadPriority(s_tick_thread, THREAD_PRIORITY_HIGHEST);
+    SetThreadPriority(tick, THREAD_PRIORITY_HIGHEST);
+    CloseHandle(tick);
     return 1;
 }
 

@@ -180,13 +180,13 @@ static void fill_caps(MIDIOUTCAPSW *w, MIDIOUTCAPSA *a)
         memset(w, 0, sizeof(*w));
         w->wMid = mid; w->wPid = pid; w->vDriverVersion = 0x0100;
         MultiByteToWideChar(CP_ACP, 0, RM_NAME, -1, w->szPname, MAXPNAMELEN);
-        w->wTechnology = MOD_SWSYNTH; w->wVoices = 64; w->wNotes = 64; w->wChannelMask = 0xffff; w->dwSupport = support;
+        w->wTechnology = MOD_SWSYNTH; w->wVoices = w->wNotes = (WORD)midi_voices(); w->wChannelMask = 0xffff; w->dwSupport = support;
     }
     if (a) {
         memset(a, 0, sizeof(*a));
         a->wMid = mid; a->wPid = pid; a->vDriverVersion = 0x0100;
         lstrcpynA(a->szPname, RM_NAME, MAXPNAMELEN);
-        a->wTechnology = MOD_SWSYNTH; a->wVoices = 64; a->wNotes = 64; a->wChannelMask = 0xffff; a->dwSupport = support;
+        a->wTechnology = MOD_SWSYNTH; a->wVoices = a->wNotes = (WORD)midi_voices(); a->wChannelMask = 0xffff; a->dwSupport = support;
     }
 }
 
@@ -223,7 +223,8 @@ static MMRESULT WINAPI h_getcapsA(UINT_PTR id, LPMIDIOUTCAPSA c, UINT sz)
 {
     ENTER();
     MMRESULT r;
-    if (!_d && is_rm_id(id) && c && sz >= sizeof(*c)) { fill_caps(NULL, c); r = 0; }
+    /* (an open handle names its device too, as on Windows) */
+    if (!_d && (is_rm_id(id) || ours((HMIDIOUT)id)) && c && sz >= sizeof(*c)) { fill_caps(NULL, c); r = 0; }
     else r = o_getcapsA(id, c, sz);
     LEAVE();
     TRACE("midi: %smidiOutGetDevCapsA(%ld) -> %u %s", IND, (long)id, r, r ? "" : c->szPname);
@@ -233,7 +234,7 @@ static MMRESULT WINAPI h_getcapsW(UINT_PTR id, LPMIDIOUTCAPSW c, UINT sz)
 {
     ENTER();
     MMRESULT r;
-    if (!_d && is_rm_id(id) && c && sz >= sizeof(*c)) { fill_caps(c, NULL); r = 0; }
+    if (!_d && (is_rm_id(id) || ours((HMIDIOUT)id)) && c && sz >= sizeof(*c)) { fill_caps(c, NULL); r = 0; }
     else r = o_getcapsW(id, c, sz);
     LEAVE();
     char name[64] = "";
@@ -255,7 +256,7 @@ static MMRESULT WINAPI h_open(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_PTR in
             LeaveCriticalSection(&s_mcs);
             if (!r) { *ph = (HMIDIOUT)o; s_host_failed = 0; midi_host(); callback(o, MOM_OPEN, 0); }
             else free(o);
-        } else { free(o); r = MMSYSERR_INVALPARAM; }
+        } else { r = o ? MMSYSERR_INVALPARAM : MMSYSERR_NOMEM; free(o); }
         LOG_INFO("midi: midiOutOpen(%d) -> reDM GM Synth (%u)", (int)id, r);
     } else r = o_open(ph, id, cb, inst, fl);
     LEAVE();
@@ -392,13 +393,14 @@ static int32_t vol_mb(WORD v)
     double mb = 2000.0 * log10((double)v / 65535.0);
     return mb < -9600 ? -9600 : (int32_t)mb;
 }
+static DWORD s_dev_volume = 0xffffffff;     /* midiOutSetVolume on reDM's device id */
 static MMRESULT WINAPI h_setvol(HMIDIOUT h, DWORD v)
 {
     ENTER();
     MMRESULT r;
     rm_midiout *o = ours(h);
     if (o || (g_cfg.midi && is_rm_id((UINT_PTR)h))) {
-        if (o) o->volume = v;
+        if (o) o->volume = v; else s_dev_volume = v;
         WORD l = LOWORD(v), rr = HIWORD(v);
         if (midi_host()) {
             EnterCriticalSection(&s_scs);
@@ -419,6 +421,7 @@ static MMRESULT WINAPI h_getvol(HMIDIOUT h, LPDWORD v)
     MMRESULT r;
     rm_midiout *o = ours(h);
     if (o) { if (v) *v = o->volume; r = v ? 0 : MMSYSERR_INVALPARAM; }
+    else if (g_cfg.midi && is_rm_id((UINT_PTR)h)) { if (v) *v = s_dev_volume; r = v ? 0 : MMSYSERR_INVALPARAM; }   /* (as SetVolume takes it) */
     else r = o_getvol(h, v);
     LEAVE();
     TRACE("midi: %smidiOutGetVolume(%p) -> %u %08lx", IND, (void *)h, r, v && !r ? (unsigned long)*v : 0UL);
@@ -520,6 +523,9 @@ static void finish_head(rm_stream *st, pending_cb *cbs, int *ncb)
 static DWORD stream_pump(rm_stream *st, pending_cb *cbs, int *ncb)
 {
     while (st->running && st->nq) {
+        /* (room for this event's callbacks, a position and a MOM_DONE: when the list is full the thread hands it out
+         * and comes straight back, rather than lose a MOM_DONE a game waits for) */
+        if (*ncb > 64 - 2) return 0;
         LPMIDIHDR h = st->q[0];
         const BYTE *d = (const BYTE *)h->lpData;
         DWORD n = h->dwBytesRecorded;
@@ -538,7 +544,7 @@ static DWORD stream_pump(rm_stream *st, pending_cb *cbs, int *ncb)
             DWORD l = ev & 0xffffff;
             len = 12 + ((l + 3) & ~3u);
             if (st->ofs + 12 + l > n) { finish_head(st, cbs, ncb); continue; }
-            if (MEVT_EVENTTYPE(ev) == MEVT_LONGMSG) {
+            if (MEVT_EVENTTYPE(ev & ~MEVT_F_CALLBACK) == MEVT_LONGMSG) {     /* (the flag is in the type's byte) */
                 const BYTE *x = d + st->ofs + 12;
                 /* a long message may carry sysex or a run of short messages */
                 for (DWORD i = 0; i < l; ) {
@@ -594,7 +600,7 @@ static DWORD WINAPI stream_thread(LPVOID p)
 /* return every queued buffer (Stop / Reset / Close) and silence; position back to 0 */
 static void stream_flush(rm_stream *st)
 {
-    pending_cb cbs[64];
+    pending_cb cbs[64];             /* (as many as the queue holds: q[64]) */
     int ncb = 0;
     EnterCriticalSection(&st->cs);
     st->running = 0;
@@ -635,9 +641,11 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
             InitializeCriticalSection(&st->cs);
             QueryPerformanceFrequency(&st->qpf);
             st->wake = CreateEventA(NULL, FALSE, FALSE, NULL);
-            EnterCriticalSection(&s_mcs);
-            for (int i = 0; i < 16; i++) if (!s_outs[i]) { s_outs[i] = o; r = 0; break; }
-            LeaveCriticalSection(&s_mcs);
+            if (st->wake) {             /* (without it the stream thread's wait fails at once: a spin) */
+                EnterCriticalSection(&s_mcs);
+                for (int i = 0; i < 16; i++) if (!s_outs[i]) { s_outs[i] = o; r = 0; break; }
+                LeaveCriticalSection(&s_mcs);
+            }
             if (!r) {
                 st->owners = 2;
                 st->thread = CreateThread(NULL, 0, stream_thread, st, 0, NULL);
@@ -649,7 +657,12 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
                 callback(o, MOM_OPEN, 0);
             }
         }
-        if (r) { if (st) { if (st->wake) CloseHandle(st->wake); free(st); } free(o); if (!ph) r = MMSYSERR_INVALPARAM; }
+        if (r) {
+            if (st && o && ph) DeleteCriticalSection(&st->cs);     /* (made only then) */
+            if (st) { if (st->wake) CloseHandle(st->wake); free(st); }
+            free(o);
+            if (!ph) r = MMSYSERR_INVALPARAM;
+        }
         LOG_INFO("midi: midiStreamOpen(%d) -> reDM GM Synth (%u)", (int)d, r);
     } else r = s_open(ph, dev, n, cb, inst, fl);
     LEAVE();
@@ -940,7 +953,7 @@ static MCIERROR WINAPI hm_strW(LPCWSTR cmd, LPWSTR ret, UINT n, HWND w)
 
 /* ------------------------------------------------------------------ install */
 #define HOOK(name, var, fn) do { void *f = (void *)GetProcAddress(mm, name); \
-        if (f) { void *t = rl_hotpatch(f, (void *)(fn), name); if (t) *(void **)&(var) = t; } } while (0)
+        if (f) rl_hotpatch(f, (void *)(fn), name, (void **)&(var)); } while (0)
 
 void rl_midi_hook(int can_load)
 {

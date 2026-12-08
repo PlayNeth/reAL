@@ -66,7 +66,7 @@ void rl_config_load(void);
 void rl_log_init(void);
 void rl_crash_logger(void);
 void rl_log_shutdown(int process_exit);    /* DLL_PROCESS_DETACH: the crash handler removed, the log closed */
-void *rl_hotpatch(void *fn, void *repl, const char *name);   /* returns a pointer that runs the original */
+void *rl_hotpatch(void *fn, void *repl, const char *name, void **orig);    /* *orig: runs the original (set first) */
 void rl_midi_hook(int can_load);
 FARPROC WINAPI reAL_winmm_bind(HMODULE sys, const char *name);   /* reAL's winmm.dll: waveout.c */
 HMODULE rl_winmm_real(HMODULE mm);         /* the winmm behind reAL's winmm.dll (or mm itself): waveout.c */

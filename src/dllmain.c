@@ -191,8 +191,9 @@ static BYTE *trampoline(void)
     return k < 4096 / 32 ? page + 32 * k : NULL;
 }
 
-/* patch fn so that it jumps to repl; returns a pointer that runs the original */
-void *rl_hotpatch(void *fn, void *repl, const char *name)
+/* patch fn so that it jumps to repl; *orig (and the return value) is a pointer that runs the original.  *orig is
+ * set before the jump goes live: another thread may call fn, and so repl, at once */
+void *rl_hotpatch(void *fn, void *repl, const char *name, void **orig)
 {
     BYTE *p = resolve_code(fn);
     DWORD old;
@@ -201,6 +202,7 @@ void *rl_hotpatch(void *fn, void *repl, const char *name)
         int pad = 1;
         for (int i = 1; i <= 5; i++) if (p[-i] != 0x90 && p[-i] != 0xCC) pad = 0;
         if (pad && VirtualProtect(p - 5, 7, PAGE_EXECUTE_READWRITE, &old)) {
+            *(void *volatile *)orig = p + 2;
             p[-5] = 0xE9;
             *(INT32 *)(p - 4) = (INT32)((BYTE *)repl - p);
             *(volatile WORD *)p = 0xF9EB;           /* jmp short -7 */
@@ -224,6 +226,7 @@ void *rl_hotpatch(void *fn, void *repl, const char *name)
     t[len] = 0xE9;
     *(INT32 *)(t + len + 1) = (INT32)((p + len) - (t + len + 5));
     FlushInstructionCache(GetCurrentProcess(), t, 32);
+    *(void *volatile *)orig = t;
     p[0] = 0xE9;
     *(INT32 *)(p + 1) = (INT32)((BYTE *)repl - (p + 5));
     for (int i = 5; i < len; i++) p[i] = 0x90;
@@ -266,9 +269,9 @@ static void music_hook_once(int can_load)
     void *a = (void *)GetProcAddress(ole, "CoCreateInstance");
     void *b = (void *)GetProcAddress(ole, "CoCreateInstanceEx");
     void *c = (void *)GetProcAddress(ole, "CoGetClassObject");
-    if (a) s_cocreate = (cocreate_fn)rl_hotpatch(a, (void *)hook_cocreate, "CoCreateInstance");
-    if (b) s_cocreateex = (cocreateex_fn)rl_hotpatch(b, (void *)hook_cocreateex, "CoCreateInstanceEx");
-    if (c) s_cogetclass = (cogetclass_fn)rl_hotpatch(c, (void *)hook_cogetclass, "CoGetClassObject");
+    if (a) rl_hotpatch(a, (void *)hook_cocreate, "CoCreateInstance", (void **)&s_cocreate);
+    if (b) rl_hotpatch(b, (void *)hook_cocreateex, "CoCreateInstanceEx", (void **)&s_cocreateex);
+    if (c) rl_hotpatch(c, (void *)hook_cogetclass, "CoGetClassObject", (void **)&s_cogetclass);
     if (!s_cocreate) LOG_INFO("music: CoCreateInstance not hooked; DirectMusic stays with Windows");
 }
 
@@ -506,6 +509,7 @@ static HRESULT music_forward(REFCLSID clsid, REFIID riid, LPVOID *out)
         if (IsEqualCLSID(clsid, s_music_classes[i].clsid)) dll = s_music_classes[i].dll;
     if (!dll) return CLASS_E_CLASSNOTAVAILABLE;
     GetModuleFileNameA(g_self, self, MAX_PATH);
+    self[MAX_PATH - 1] = 0;             /* (no terminator on Windows XP when cut) */
     path[0] = 0;
     HKEY k;
     clsid_key(clsid, key, sizeof(key));
@@ -529,6 +533,7 @@ HRESULT WINAPI DllRegisterServer(void)
 {
     char self[MAX_PATH], key[128], cur[MAX_PATH], prev[MAX_PATH];
     GetModuleFileNameA(g_self, self, MAX_PATH);
+    self[MAX_PATH - 1] = 0;
     for (size_t i = 0; i < sizeof(s_music_classes) / sizeof(s_music_classes[0]); i++) {
         HKEY k;
         clsid_key(s_music_classes[i].clsid, key, sizeof(key));

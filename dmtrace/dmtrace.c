@@ -47,12 +47,14 @@ static void init_once(void)
     g_level = GetPrivateProfileIntA("dmtrace", "level", 1, ini);
     GetPrivateProfileStringA("dmtrace", "target_dir", "", g_target_dir, MAX_PATH, ini);
     if (GetEnvironmentVariableA("DMTRACE_LEVEL", buf, sizeof(buf))) g_level = atoi(buf);
-    if (GetEnvironmentVariableA("DMTRACE_TARGET_DIR", buf, sizeof(buf))) strcpy(g_target_dir, buf);
+    if (GetEnvironmentVariableA("DMTRACE_TARGET_DIR", buf, sizeof(buf))) lstrcpynA(g_target_dir, buf, sizeof(g_target_dir));
     GetPrivateProfileStringA("dmtrace", "logfile", "", logpath, MAX_PATH, ini);
     if (!logpath[0]) {
         GetModuleFileNameA(NULL, logpath, MAX_PATH);
+        logpath[MAX_PATH - 1] = 0;
         s = strrchr(logpath, '\\'); if (s) s[1] = 0; else logpath[0] = 0;
-        strcat(logpath, "dmtrace.log");
+        if (strlen(logpath) + sizeof("dmtrace.log") <= MAX_PATH) strcat(logpath, "dmtrace.log");
+        else lstrcpynA(logpath, "dmtrace.log", MAX_PATH);
     }
     char exe[MAX_PATH]; GetModuleFileNameA(NULL, exe, MAX_PATH);
     const char *eb = strrchr(exe, '\\'); eb = eb ? eb + 1 : exe;
@@ -104,16 +106,22 @@ static int in_windows_dir(void *ra)
 {
     static struct { HMODULE m; int sys; } cache[64];
     static int ncache;
-    static char windir[MAX_PATH];
-    static size_t wl;
     HMODULE m;
     if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ra, &m))
         return 0;
-    for (int i = 0; i < ncache; i++) if (cache[i].m == m) return cache[i].sys;
-    if (!wl) { GetSystemWindowsDirectoryA(windir, MAX_PATH); strcat(windir, "\\"); wl = strlen(windir); }
-    char path[MAX_PATH];
-    int sys = m != GetModuleHandleA(NULL) && GetModuleFileNameA(m, path, MAX_PATH) && !_strnicmp(path, windir, wl);
+    /* (the cache under the lock, as any thread may ask; the module lookups outside it: they take the loader lock,
+     * which a thread in a DllMain holds while it waits for this one) */
+    EnterCriticalSection(&g_cs);
+    for (int i = 0; i < ncache; i++) if (cache[i].m == m) { int sys = cache[i].sys; LeaveCriticalSection(&g_cs); return sys; }
+    LeaveCriticalSection(&g_cs);
+    char wd[MAX_PATH], path[MAX_PATH];
+    if (!GetSystemWindowsDirectoryA(wd, MAX_PATH - 1)) wd[0] = 0;
+    if (strlen(wd) < MAX_PATH - 1) strcat(wd, "\\");
+    const size_t n = strlen(wd);
+    int sys = m != GetModuleHandleA(NULL) && GetModuleFileNameA(m, path, MAX_PATH) && !_strnicmp(path, wd, n);
+    EnterCriticalSection(&g_cs);
     if (ncache < 64) { cache[ncache].m = m; cache[ncache].sys = sys; ncache++; }
+    LeaveCriticalSection(&g_cs);
     return sys;
 }
 
@@ -438,7 +446,8 @@ static BOOL real_server(REFCLSID clsid, char *path)
         if (r != ERROR_SUCCESS) return FALSE;
     }
     char exp[MAX_PATH];
-    if (ExpandEnvironmentStringsA(val, exp, MAX_PATH)) strcpy(val, exp);
+    DWORD xn = ExpandEnvironmentStringsA(val, exp, MAX_PATH);
+    if (xn && xn <= MAX_PATH) strcpy(val, exp);     /* (a longer expansion isn't written: val as it was) */
     if (g_target_dir[0]) {
         const char *base = strrchr(val, '\\'); base = base ? base + 1 : val;
         snprintf(path, MAX_PATH, "%s\\%s", g_target_dir, base);
