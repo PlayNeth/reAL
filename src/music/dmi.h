@@ -26,7 +26,6 @@ typedef struct { uint32_t d1; uint16_t d2, d3; uint8_t d4[8]; } dm_guid;
 #endif
 #define DM_E_FAIL           ((int32_t)0x80004005)
 #define DMUS_E_CHUNKNOTFOUND_ ((int32_t)0x88781117)
-#define DMUS_E_NOT_INIT_    ((int32_t)0x88781162)
 #define DM_E_POINTER        ((int32_t)0x80004003)
 #define DM_E_NOTIMPL        ((int32_t)0x80004001)
 #define DM_E_INVALIDARG     ((int32_t)0x80070057)
@@ -457,11 +456,10 @@ dm_track *dm_track_clone(const dm_track *t, mtime_t start, mtime_t end, int *hr)
 dm_segment *dm_segment_clone(const dm_segment *s, mtime_t start, mtime_t end, int *hr);
 /* IDirectMusicTrack8::Join: `other` (a track of the same kind) appended at mtjoin, in place or into *result (a new
  * track holding [0, mtjoin) of t); ctx is the segment whose time signatures count the measures */
-dm_track *dm_track_clone(const dm_track *t, mtime_t start, mtime_t end, int *hr);
 int dm_track_join(dm_track *t, const dm_track *other, mtime_t mtjoin, dm_segment *ctx, uint32_t group, dm_track **result);
 void dm_set_clone_fix(int on);
-/* insert in segment track order (position, then sysex before band before the rest); takes over one reference */
-/* takes the caller's reference; 0 when there was no memory (the track was released) */
+/* insert in segment track order (position, then sysex before band before the rest); takes over the caller's
+ * reference; 0 when there was no memory (the track was released) */
 int dm_segment_insert_track(dm_segment *s, dm_track *t, uint32_t position, uint32_t group, uint32_t config, uint32_t priority);
 void dm_segment_release(dm_segment *s);
 

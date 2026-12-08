@@ -413,7 +413,7 @@ static int ts_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start, mtim
             }
             if (notify && nfrom < p->mt) nfrom = ts_notify(pf, ss, e, S, nfrom, p->mt, off);
         }
-        S->measbase = ts_measure_base(T, S->cur);
+        if (pf->fixes & DM_FIX_MEASURE_NUMBER) S->measbase = ts_measure_base(T, S->cur);   /* (only read then) */
         S->beat = p->beat; S->bpm = p->bpm; S->lastsig = p->mt;
         S->cur = S->cur + 1 < T->n ? S->cur + 1 : -1;
     }
@@ -854,7 +854,9 @@ static void script_drain(dm_perf *pf)
     pinit *x;
     while (!pf->ssplaying && (x = pf->pinit)) {
         pf->pinit = x->next;
-        if (x->ss->tr && pf->tops.script_init) pf->tops.script_init(pf->tctx, x->ss, x->t, x->vid);   /* (not if it ended) */
+        int live = 0;                   /* (not if it ended: its entry left the track's users, as track_replace) */
+        for (sstrack *e = x->t->users; e && !live; e = e->unext) live = e->ss == x->ss && e->pf == pf;
+        if (live && pf->tops.script_init) pf->tops.script_init(pf->tctx, x->ss, x->t, x->vid);
         ss_unref(x->ss);
         dm_track_release(x->t);
         free(x);
@@ -918,7 +920,8 @@ static void track_initplay_state(dm_perf *pf, dm_segstate *ss, sstrack *e, uint3
     case TRK_LYRICS: case TRK_SEGTRIG: {     /* 773105a3 / 773233cf (the state's audiopath, 7731ebd7) */
         evstate *S = calloc(1, sizeof(*S));
         if (!S) break;
-        if (e->t->kind == TRK_SEGTRIG) S->ap = ss->audiopath;
+        /* (a reference, as the wave track's: a track the application plays itself outlives its state's path) */
+        if (e->t->kind == TRK_SEGTRIG && (S->ap = ss->audiopath)) dm_audiopath_addref(S->ap);
         e->state = S;
         break;
     }
@@ -1246,6 +1249,7 @@ static void track_endplay_state(dm_perf *pf, sstrack *e)
     if (e->t->kind == TRK_STYLE || e->t->kind == TRK_MOTIF || e->t->kind == TRK_PATTERN) { stytrack_endplay(e); return; }
     if (e->t->kind == TRK_SEQ && e->state) { free(((seqstate *)e->state)->ev); free(((seqstate *)e->state)->cv); }
     if (e->t->kind == TRK_BAND && e->state && ((dm_bandtrack *)e->t->data)->autodl) bandtrack_download(pf, e->t->data, 1);
+    if (e->t->kind == TRK_SEGTRIG && e->state && ((evstate *)e->state)->ap) dm_audiopath_release(((evstate *)e->state)->ap);
     free(e->state);
     e->state = NULL;
 }

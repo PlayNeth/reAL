@@ -330,7 +330,7 @@ int main(int argc, char **argv)
     dm_perf_m2r(pf, mt, &rt);
     fprintf(g_out, "# start mt %d rt %lld\n", mt, (long long)rt);
     if (g_nf) fclose(g_nf);
-    { void dm_perf_debug_tmap(dm_perf *); if (getenv("TP_TMAP")) dm_perf_debug_tmap(pf); }
+    if (getenv("TP_TMAP")) dm_perf_debug_tmap(pf);
     if (getenv("TP_M2R")) { rtime_t r2; dm_perf_m2r(pf, atoi(getenv("TP_M2R")), &r2); fprintf(stderr, "m2r(%s) = %lld\n", getenv("TP_M2R"), (long long)r2); }
     fclose(g_out);
     return 0;

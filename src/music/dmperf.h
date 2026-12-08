@@ -46,8 +46,8 @@ typedef struct {
 
 dm_perf *dm_perf_new(const dm_hostops *ops, void *ctx);
 void dm_perf_free(dm_perf *pf);
-void dm_perf_end_states(dm_perf *pf);
-void dm_perf_drop_all_messages(dm_perf *pf);   /* CloseDown: every queued message freed */       /* CloseDown: every segment state shut down (tracks, segment, audiopath let go) */
+void dm_perf_end_states(dm_perf *pf);          /* CloseDown: every segment state shut down (tracks, segment, audiopath let go) */
+void dm_perf_drop_all_messages(dm_perf *pf);   /* CloseDown: every queued message freed */
 void dm_perf_reopen(dm_perf *pf);              /* Init again after CloseDown: tools' messages are sent on again */
 /* IDirectMusicPerformance::AddPort / AssignPChannelBlock / AssignPChannel */
 int dm_perf_add_port(dm_perf *pf, const dm_portops *ops, void *ctx);
@@ -101,7 +101,7 @@ void dm_perf_set_default_audiopath(dm_perf *pf, dm_audiopath *ap);
 uint32_t dm_perf_pchannels(dm_perf *pf);
 uint32_t dm_perf_port_groups(dm_perf *pf);
 int dm_perf_stop(dm_perf *pf, dm_segment *seg, dm_segstate *ss, mtime_t mt, uint32_t flags);
-/* the same, leaving the state keep alone (PlaySegmentEx stops pFrom, and the state it just made isn't part of that) */
+/* the same, leaving the state `keep` alone (PlaySegmentEx stops pFrom, and the state it just made isn't part of that) */
 int dm_perf_stop_but(dm_perf *pf, dm_segment *seg, dm_segstate *ss, dm_audiopath *ap, mtime_t mt, uint32_t flags,
                      dm_segstate *keep);
 int dm_perf_is_playing(dm_perf *pf, dm_segment *seg, dm_segstate *ss);
@@ -124,7 +124,6 @@ dm_segstate *dm_perf_primary_at(dm_perf *pf, mtime_t t);        /* 77304c92 */
 mtime_t dm_segstate_end(dm_segstate *ss);                       /* 773155db from the state's start */
 int dm_perf_pchannel_info(dm_perf *pf, uint32_t pch, int *port, uint32_t *group, uint32_t *chan);
 int dm_perf_adjust_time(dm_perf *pf, rtime_t rt);
-/* instrument download for a segment's band tracks (IDirectMusicSegment::Download / Unload) */
 /* Get/SetParam.  The parameter GUIDs the engine's tracks know (the COM layer maps GUIDs to these); PRM_ANY is
  * GUID_NULL (every track), PRM_OTHER any other GUID.  Data layouts are DirectMusic's: DMUS_TEMPO_PARAM for
  * PRM_TEMPO, DMUS_TIMESIGNATURE for PRM_TIMESIG; download parameters take a dm_dltarget, PRM_CONNECTDLS a
@@ -137,9 +136,9 @@ enum { PRM_TEMPO, PRM_PRIVTEMPO, PRM_TIMESIG, PRM_MUTE, PRM_BAND,
        PRM_CHORD, PRM_RHYTHM, PRM_COMMAND, PRM_COMMAND2, PRM_COMMANDNEXT,
        PRM_STYLE,           /* GUID_IDirectMusicStyle: a dms_style * (the getter takes a reference) */
        PRM_SEEDVAR,         /* GUID_SeedVariations */
-       PRM_STYLETS,
-       PRM_VALIDSTART,
-       PRM_VARIATIONS,      /* GUID_Variations */      /* GUID_Valid_Start_Time (DMUS_VALID_START_PARAM) */         /* dmstyle's private 76612507-4f37-4b35-8092-50484ed4ba92 (the composer's signature) */
+       PRM_STYLETS,         /* dmstyle's private 76612507-4f37-4b35-8092-50484ed4ba92 (the composer's signature) */
+       PRM_VALIDSTART,      /* GUID_Valid_Start_Time (DMUS_VALID_START_PARAM) */
+       PRM_VARIATIONS,      /* GUID_Variations */
        PRM_CHORDMAP,        /* GUID_IDirectMusicChordMap: a dmc_chordmap * (the getter takes a reference) */
        PRM_PLAYMARKER,      /* GUID_Play_Marker (DMUS_PLAY_MARKER_PARAM) */
        PRM_PATSTYLE,        /* dmstyle's private 689821f4: the pattern track's style (a dms_style *, referenced) */
@@ -175,6 +174,7 @@ int dm_segment_setparam(dm_segment *s, int prm, uint32_t group, uint32_t index, 
 rtime_t dm_perf_resolved_time(dm_perf *pf, rtime_t rt, uint32_t flags);   /* GetResolvedTime */
 int dm_perf_getparam(dm_perf *pf, int prm, uint32_t trackid, uint32_t group, uint32_t index, mtime_t mt, mtime_t *next, void *data);
 int dm_perf_setparam(dm_perf *pf, int prm, uint32_t group, uint32_t index, mtime_t mt, void *data);
+/* instrument download for a segment's band tracks (IDirectMusicSegment::Download / Unload) */
 int dm_segment_download(dm_perf *pf, dm_segment *seg);
 /* the same through an audiopath (GUID_DownloadToAudioPath / GUID_UnloadFromAudioPath: its PChannels) */
 int dm_segment_download_ap(dm_perf *pf, dm_segment *seg, dm_audiopath *ap);
@@ -207,10 +207,10 @@ void dm_perf_set_app_precision(dm_perf *pf, int extended);
                                  * them once per start or loop (the original chooses again on every play pass) */
 #define DM_FIX_STATE_TRACKCONFIG 16  /* SegmentState::SetTrackConfig with DMUS_SEG_ALLTRACKS changes every matching track
                                  * (the original looks up the track with the unchanged index: none for ALLTRACKS) */
-#define DM_FIX_PATH_OFF 64      /* deactivating an audiopath stops every state on it (the original walks the lists
-                                 * while stopping moves states between them, and can skip some) */
 #define DM_FIX_GUARDS 32        /* malformed input and bad arguments the original lets through to a hang or to bad
                                  * arithmetic are refused or bounded (a NaN master tempo, ...) */
+#define DM_FIX_PATH_OFF 64      /* deactivating an audiopath stops every state on it (the original walks the lists
+                                 * while stopping moves states between them, and can skip some) */
 void dm_perf_set_fixes(dm_perf *pf, uint32_t fixes);
 /* the transport thread's srand(time(NULL)) (wave track variations and random volume/pitch) */
 void dm_perf_set_seed(dm_perf *pf, uint32_t seed);
@@ -222,6 +222,7 @@ void dm_perf_set_groove(dm_perf *pf, int8_t g);
 /* SetGlobalParam(GUID_PerfMasterTempo) (7730c4c3): 0.01 to 100, the tempo map rebuilt from the prepared time
  * when a primary segment plays there */
 void dm_perf_set_master_tempo(dm_perf *pf, float f);
+void dm_perf_debug_tmap(dm_perf *pf);          /* debugging: the tempo map to stderr */
 /* debugging: every rand() the engine takes (thread: 1 the application's) */
 extern void (*dm_rand_hook)(int app, int value, void *caller);
 

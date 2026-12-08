@@ -1346,6 +1346,10 @@ static int curve_table(int shape, int i)
 }
 
 /* 773046e6: the value to send now; moves the curve forward (rt 0 = finished) */
+/* the curve's division (idiv): the same quotient but for INT32_MIN / -1, which faults (a file's duration of
+ * 0xffffffff with a time far enough out); that one gives INT32_MIN, as the wrapped negation would */
+static int32_t curve_div(int32_t a, int32_t b) { return b == -1 ? (int32_t)(0u - (uint32_t)a) : a / b; }
+
 static int32_t curve_value(dm_pmsg *p)
 {
     if (p->c_shape != CURVES_LINEAR && p->c_shape != CURVES_EXP && p->c_shape != CURVES_LOG && p->c_shape != CURVES_SINE) {
@@ -1360,7 +1364,7 @@ static int32_t curve_value(dm_pmsg *p)
     int R = p->c_flags & CURVEF_RESET;
     if (R && p->c_resetdur < 0 && p->mt >= p->c_dur + s + p->c_resetdur) { p->rt = 0; return p->c_reset; }
     if (p->c_dur != 0 && el < p->c_dur) {
-        int32_t i = (int32_t)(el * 193) / p->c_dur, val;
+        int32_t i = curve_div((int32_t)(el * 193), p->c_dur), val;
         if (i < 0) i = 0;
         if (i < 192) val = ((int32_t)p->c_end - (int32_t)p->c_start) * curve_table(p->c_shape, i) / 19200 + p->c_start;
         else val = p->c_end;
@@ -1384,7 +1388,7 @@ static int32_t curve_value_at(const dm_pmsg *p, mtime_t el)
     if (p->c_shape != CURVES_LINEAR && p->c_shape != CURVES_EXP && p->c_shape != CURVES_LOG && p->c_shape != CURVES_SINE)
         return p->c_end;
     if (p->c_dur == 0 || p->c_dur <= el) return p->c_end;
-    int32_t i = (el * 193) / p->c_dur;
+    int32_t i = curve_div(el * 193, p->c_dur);
     if (i < 0) i = 0;
     if (i < 192) return ((int32_t)p->c_end - p->c_start) * curve_table(p->c_shape, i) / 19200 + p->c_start;
     return p->c_end;
@@ -1776,7 +1780,8 @@ static int invalidatable(const dm_pmsg *p)
  * are sent through the tool's Flush), notes and curves that run past the cut are shortened */
 static void flush_queue(dm_perf *pf, uint32_t vid, dm_queue *q, rtime_t cut, rtime_t cut2, uint32_t fl)
 {
-    (void)dm_perf_queue_time(pf);
+    /* (the original asks for the queue time here and leaves it unused: every port's latency clock, per queue and
+     * track flushed) */
     dm_pmsg *x, *nx;
     for (x = q->head; x; x = nx) {
         nx = x->next;
@@ -2259,7 +2264,7 @@ full:
     return DM_OK;
 }
 
-/* 7731ec?? AudioPath::SetVolume: a CC7 curve to every PChannel of the path, merge index 0xffff */
+/* AudioPath::SetVolume: a CC7 curve to every PChannel of the path, merge index 0xffff */
 int dm_audiopath_set_volume(dm_audiopath *ap, int32_t vol, uint32_t dur)
 {
     if (vol < -10000 || vol > 0) return DM_E_INVALIDARG;
@@ -2456,6 +2461,7 @@ void dm_perf_free(dm_perf *pf)
         free(b);
     }
     free(pf->ports);
+    free(pf->ntypes);
     free(pf);
 }
 

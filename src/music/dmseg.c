@@ -278,11 +278,14 @@ void dm_band_release(dm_band *b)
 }
 
 void dm_bandtrack_add(dm_bandtrack *t, dm_band *b) { band_add(t, b); }
+/* the track takes over the caller's reference (let go of when out of memory) */
 static void band_add(dm_bandtrack *t, dm_band *b)
 {
     int i = 0;
     while (i < t->nbands && b->logical > t->bands[i]->logical) i++;
-    t->bands = realloc(t->bands, (t->nbands + 1) * sizeof(*t->bands));
+    dm_band **nb = realloc(t->bands, (t->nbands + 1) * sizeof(*t->bands));
+    if (!nb) { dm_band_release(b); return; }
+    t->bands = nb;
     memmove(t->bands + i + 1, t->bands + i, (t->nbands - i) * sizeof(*t->bands));
     t->bands[i] = b;
     t->nbands++;
@@ -817,7 +820,7 @@ static dm_segtrigtrack *segtrigtrack_clone(const dm_segtrigtrack *T, mtime_t sta
         if (!x) break;
         *x = *e; x->next = NULL;
         x->logical -= start; x->physical -= start;
-        if (x->seg) x->seg->refs++;
+        if (x->seg) __sync_add_and_fetch(&x->seg->refs, 1);
         *tail = x; tail = &x->next;
     }
     return C;
@@ -1341,7 +1344,11 @@ dm_segment *dm_segment_load_cb(const void *data, size_t size, const dm_loadcb *c
 dm_segment *dms_motif_segment(dms_style *st, dms_pattern *p)
 {
     const uint8_t *ts = p->ts[1] ? p->ts : st->ts;
+    /* (under the hook's lock: the style's parts are shared, and the segment trigger track's parse comes here
+     * without the engine lock while the transport may be walking them) */
+    if (dms_resort_hook) dms_resort_hook(1);
     for (dms_partref *r = p->prefs; r; r = r->next) if (r->part) dms_part_resort(r->part);
+    if (dms_resort_hook) dms_resort_hook(0);
     dm_style_srand();                   /* 7740ec38: the track's constructor */
     dms_styletrack *T = dms_motiftrack_new(st, p);
     dm_segment *s = calloc(1, sizeof(*s));
@@ -1654,7 +1661,7 @@ static int32_t markers_load(dm_marker **l, rd c)
         memcpy(b, c.p, take);
         c.p += take;
         m->t = (int32_t)u32(b);
-        *l = m; l = &m->next;           /* (prepended, then the list reversed: file order) */
+        *l = m; l = &m->next;           /* (file order) */
         left -= (int32_t)take;
         if (skip) {
             if ((uint32_t)(c.e - c.p) < skip) { hr = (int32_t)0x88781115; break; }
@@ -1819,9 +1826,11 @@ dm_segment *dm_segment_clone(const dm_segment *s, mtime_t start, mtime_t end, in
     return c;
 }
 
+/* (counted atomically: a segment trigger track's load lets its segments go without the engine lock, while the
+ * transport may be counting the same segment's states) */
 void dm_segment_release(dm_segment *s)
 {
-    if (!s || --s->refs > 0) return;
+    if (!s || __sync_sub_and_fetch(&s->refs, 1) > 0) return;
     for (int i = 0; i < s->ntracks; i++) dm_track_release(s->tracks[i].t);
     free(s->tracks); free(s->pchs); free(s->ntypes); free(s);
 }

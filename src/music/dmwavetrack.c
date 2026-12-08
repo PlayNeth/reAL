@@ -76,7 +76,7 @@ static wdl *wdl_find(dm_perf *pf, const dm_waveitem *it, uint32_t pi)
 /* 7732664a: download an item's wave to the port of its part's PChannel */
 static int wt_download_item(dm_perf *pf, dm_waveitem *it, uint32_t pch, dm_audiopath *ap)
 {
-    if (!it->wave) return (int32_t)0x88781162;
+    if (!it->wave) return DMUS_E_NOT_INIT;
     uint32_t pi, group, chan;
     int hr = wt_pchinfo(pf, ap, pch, &pi, &group, &chan);
     if (hr < 0) return hr;
@@ -295,7 +295,7 @@ static int ws_alloc_voice(dm_perf *pf, dm_wavetrack *T, wstate *S, void *dl, uin
                 use = po->ops.wave_download ? po->ops.wave_download(po->ctx, it->wave, startoff, &hr) : NULL;
                 if (!use || hr < 0) return hr < 0 ? hr : DM_E_FAIL;
                 rec = calloc(1, sizeof(*rec));
-                if (!rec) { po->ops.wave_unload(po->ctx, use); return (int32_t)0x8007000e; }
+                if (!rec) { po->ops.wave_unload(po->ctx, use); return DM_E_OUTOFMEMORY; }
                 rec->dl = use; rec->port = (int)pi;
                 rec->next = S->recs; S->recs = rec;
             }
@@ -303,7 +303,7 @@ static int ws_alloc_voice(dm_perf *pf, dm_wavetrack *T, wstate *S, void *dl, uin
         }
         if (!e) {
             e = calloc(1, sizeof(*e));
-            if (!e) return (int32_t)0x8007000e;
+            if (!e) return DM_E_OUTOFMEMORY;
             e->dl = dl; e->st = S;
             e->next = T->sdl; T->sdl = e;
         }
@@ -371,7 +371,7 @@ static int wt_initplay(dm_perf *pf, dm_segstate *ss, sstrack *e)
             uint32_t pi, group, chan;
             if (wt_pchinfo(pf, S->ap, pch, &pi, &group, &chan) >= 0 && pi < (uint32_t)pf->nports) {
                 wdl *d = wdl_find(pf, it, pi);
-                if (!d) hr = DMUS_E_NOT_INIT_;
+                if (!d) hr = DMUS_E_NOT_INIT;
                 else if (it->index != -1 && (!it->streaming || !it->nopreroll)) {
                     dm_wvoice *v = NULL;
                     ws_alloc_voice(pf, T, S, d->dl, pi, it, it->startoff, chan, group, &v);
@@ -508,7 +508,7 @@ static int wt_play(dm_perf *pf, dm_segstate *ss, sstrack *e, int64_t start, int6
                     m->w_pitch = it->pitch;
                     if (it->pitchrange) m->w_pitch += wt_rand(pf) % ((int)it->pitchrange * 2) - it->pitchrange;
                     m->w_flags = (uint8_t)it->flags;
-                    if (it->index == -1) hr = (int32_t)0x88781162;
+                    if (it->index == -1) hr = DMUS_E_NOT_INIT;
                     else {
                         dm_wvoice *v = S->voices ? S->voices[it->index] : NULL;
                         hr = DM_OK;

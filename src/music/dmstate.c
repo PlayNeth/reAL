@@ -75,7 +75,11 @@ static void track_replace(dm_track *t, int after)
     }
     for (int i = 0; i < nheld; i++) {
         dm_perf *pf = held[i].pf;
-        if (held[i].ss->tr) pf->tops.script_init(pf->tctx, held[i].ss, t, held[i].vid);   /* (not if it ended meanwhile) */
+        /* (not if it ended meanwhile: its entry left the track's users.  Not ss->tr: the bare state of a track the
+         * application plays itself has none, and its track is still playing) */
+        int live = 0;
+        for (sstrack *e = t->users; e && !live; e = e->unext) live = e->ss == held[i].ss && e->pf == pf;
+        if (live) pf->tops.script_init(pf->tctx, held[i].ss, t, held[i].vid);
         ss_unref(held[i].ss);
     }
     free(held);
@@ -195,7 +199,7 @@ static dm_segstate *ss_create(dm_perf *pf, dm_segment *seg, uint32_t flags, dm_a
     ss->tr = calloc(seg->ntracks ? seg->ntracks : 1, sizeof(*ss->tr));
     if (!ss->tr) { free(ss); return NULL; }
     ss->refs = 1;
-    ss->perf = pf; ss->seg = seg; seg->refs++;
+    ss->perf = pf; ss->seg = seg; __sync_add_and_fetch(&seg->refs, 1);
     ss->trackflags = TF_SEEK | TF_START; ss->mtstart = -1; ss->i64start = -1; ss->canstop = 1;
     ss->ntr = seg->ntracks;
     for (int i = 0; i < seg->ntracks; i++) {
@@ -907,7 +911,7 @@ static int perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start
         else if (start < lat - 1000000) return (int32_t)0x88781165;                    /* DMUS_E_TIME_PAST */
     }
     if (!ap) ap = pf->defpath;
-    if (ap && !ap->active) return (int32_t)0x88781229;      /* 7730d8b8: DMUS_E_AUDIOPATH_INACTIVE */
+    if (ap && !ap->active) return DMUS_E_AUDIOPATH_INACTIVE;     /* 7730d8b8 */
     dm_segstate *ss = ss_create(pf, seg, flags, ap);
     if (!ss) return DM_E_OUTOFMEMORY;
     ss->i64start = start; ss->flags = flags;
@@ -1162,7 +1166,7 @@ void dm_perf_invalidate(dm_perf *pf, mtime_t mt, uint32_t flags)
  * there was none */
 int dm_perf_stop_audiopath(dm_perf *pf, dm_audiopath *ap, mtime_t mt, uint32_t flags)
 {
-    int hr = (int32_t)0x80070057;
+    int hr = DM_E_INVALIDARG;
     /* collected first (stopping one changes the lists); every one of them, not the first 256 */
     dm_segstate *stack[256], **v = stack;
     int n = 0, cap = 256;

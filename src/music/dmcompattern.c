@@ -103,9 +103,9 @@ static dm_segment *loader_getseg(void *ctx, const dm_guid *g, const char *file, 
         return NULL;
     }
     rm_segment *r = o->lpVtbl == &seg_vtbl ? sgm(o) : NULL;
-    dm_engine_lock();                       /* (the engine thread counts it too; a Load may replace it) */
+    dm_engine_lock();                       /* (a Load may replace it) */
     dm_segment *x = r ? r->seg : NULL;
-    if (x) x->refs++;
+    if (x) __sync_add_and_fetch(&x->refs, 1);
     dm_engine_unlock();
     IDirectMusicSegment8_Release(o);
     return x;
