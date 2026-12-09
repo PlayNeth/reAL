@@ -9,6 +9,9 @@
  * An If condition is true when it is exactly -1. */
 #include "dmavs.h"
 #include <ole2.h>
+#include <stddef.h>
+#undef CONTAINING_RECORD
+#define CONTAINING_RECORD(addr, type, field) ((type *)((char *)(addr) - offsetof(type, field)))
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>

@@ -20,6 +20,8 @@
 #define REAL_VERSION "2.2.2"
 
 #define impl_from(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
+#undef CONTAINING_RECORD
+#define CONTAINING_RECORD(addr, type, field) impl_from(addr, type, field)
 
 /* ---------------- config ---------------- */
 typedef struct rl_config {

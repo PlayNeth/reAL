@@ -8,6 +8,8 @@
  * (reAL_winmm_bind).  What reAL does not take, or everything when the dsound.dll found is not reAL, stays the
  * system's.  reAL is loaded on that first call rather than here: loading it while the loader lock is held would run
  * its setup inside the game's DLL loading. */
+#include <stddef.h>
+#include <string.h>
 #include <windows.h>
 #include <winternl.h>
 #include <tlhelp32.h>
@@ -66,7 +68,7 @@ static void name_is_ours(HMODULE other)
     if (!nt || !GetProcAddress(nt, "wine_get_version")) return;
     PEB_LDR_DATA *ldr = NtCurrentTeb()->ProcessEnvironmentBlock->Ldr;
     for (LIST_ENTRY *e = ldr->InMemoryOrderModuleList.Flink; e != &ldr->InMemoryOrderModuleList; e = e->Flink) {
-        LDR_DATA_TABLE_ENTRY *d = CONTAINING_RECORD(e, LDR_DATA_TABLE_ENTRY, InMemoryOrderLinks);
+        LDR_DATA_TABLE_ENTRY *d = (LDR_DATA_TABLE_ENTRY *)((char *)e - offsetof(LDR_DATA_TABLE_ENTRY, InMemoryOrderLinks));
         if (d->DllBase != (void *)other) continue;
         UNICODE_STRING *base = (UNICODE_STRING *)d->Reserved4;      /* (BaseDllName) */
         static const WCHAR w[] = L"winmm.dll";
@@ -143,25 +145,29 @@ static int dll_exports(const WCHAR *path, const char *want)
     if (!b) return 0;
     int found = 0;
     const IMAGE_DOS_HEADER *dos = (const void *)b;
-    const IMAGE_NT_HEADERS32 *nt = NULL;
+    IMAGE_NT_HEADERS32 nt;
+    int has_nt = 0;
     MEMORY_BASIC_INFORMATION mi;            /* (the headers' pages: what may be read before SizeOfImage is known) */
-    if (VirtualQuery(b, &mi, sizeof(mi)) == sizeof(mi) && mi.RegionSize >= sizeof(*dos)
+    if (VirtualQuery(b, &mi, sizeof(mi)) == sizeof(mi) && mi.RegionSize >= sizeof(nt)
         && dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew > 0
-        && (SIZE_T)dos->e_lfanew <= mi.RegionSize - sizeof(IMAGE_NT_HEADERS32))
-        nt = (const void *)(b + dos->e_lfanew);
-    if (nt && nt->Signature == IMAGE_NT_SIGNATURE && nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386
-        && (nt->FileHeader.Characteristics & IMAGE_FILE_DLL)
-        && nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC
-        && nt->OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_EXPORT) {
-        DWORD size = nt->OptionalHeader.SizeOfImage;
-        DWORD ex = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
+        && (SIZE_T)dos->e_lfanew <= mi.RegionSize - sizeof(nt)) {
+        memcpy(&nt, b + dos->e_lfanew, sizeof(nt));
+        has_nt = 1;
+    }
+    if (has_nt && nt.Signature == IMAGE_NT_SIGNATURE && nt.FileHeader.Machine == IMAGE_FILE_MACHINE_I386
+        && (nt.FileHeader.Characteristics & IMAGE_FILE_DLL)
+        && nt.OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC
+        && nt.OptionalHeader.NumberOfRvaAndSizes > IMAGE_DIRECTORY_ENTRY_EXPORT) {
+        DWORD size = nt.OptionalHeader.SizeOfImage;
+        DWORD ex = nt.OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
         if (ex && ex < size && size - ex >= sizeof(IMAGE_EXPORT_DIRECTORY)) {
-            const IMAGE_EXPORT_DIRECTORY *ed = (const void *)(b + ex);
-            DWORD names = ed->AddressOfNames, count = ed->NumberOfNames;
+            IMAGE_EXPORT_DIRECTORY ed;
+            memcpy(&ed, b + ex, sizeof(ed));
+            DWORD names = ed.AddressOfNames, count = ed.NumberOfNames;
             if (names && names < size && count <= (size - names) / 4) {
-                const DWORD *name = (const void *)(b + names);
                 for (DWORD k = 0; k < count && !found; k++) {
-                    DWORD at = name[k], i = 0;
+                    DWORD at, i = 0;
+                    memcpy(&at, b + names + k * 4, sizeof(at));
                     if (at >= size) continue;
                     const char *s = (const char *)b + at;
                     while (at + i < size && want[i] && s[i] == want[i]) i++;

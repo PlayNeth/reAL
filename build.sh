@@ -4,6 +4,7 @@
 #                                         # else a MinGW gcc from PATH; else zig cc (pip install ziglang),
 #                                         # as 2.2.0 and before were built
 #   CC=... ./build.sh                     # any other MinGW-w64 compiler
+#   UBSAN=1 ./build.sh                    # instrument DLLs with UndefinedBehaviorSanitizer (llvm-mingw)
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
@@ -31,6 +32,11 @@ EXACT_SRCS="src/speakers.c src/cmss3.c src/alrv_params.c src/eax.c src/eax4fx.c 
 # reDM: the performance engine (dmperf.c includes dmtrack.c and dmstate.c), DLS, synth, reverb, COM layer
 MUSIC_SRCS="src/music/dmtheory.c src/music/dmstyload.c src/music/dmcomp.c src/music/dmcompose.c src/music/dmport.c src/music/dmapcfg.c src/music/dmperf.c src/music/dmseg.c src/music/dmwave.c src/music/dmsmf.c src/music/dmdls.c src/music/sf2dls.c src/music/msynth.c src/music/wavesrev.c src/music/dmhost.c src/music/dmcom.c src/music/dmgraph.c src/music/dmldr.c src/music/dmavs.c src/music/dmscript.c"
 CFLAGS_BASE="-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -msse2 -mfpmath=sse"
+UBSAN_FLAGS=""
+if [ "${UBSAN:-0}" = "1" ]; then
+    UBSAN_FLAGS="-g -fno-omit-frame-pointer -fsanitize=undefined -fno-sanitize=function -fno-sanitize-recover=all"
+    CFLAGS_BASE="$CFLAGS_BASE $UBSAN_FLAGS"
+fi
 # -fwrapv: the ported code (reDM's time arithmetic above all) wraps as the x86 original does; without it a signed
 # overflow, which a file's values can reach, is undefined and the compiler may assume it away
 CFLAGS_EXACT="$CFLAGS_BASE -fwrapv"
@@ -41,6 +47,8 @@ echo "CC = $CC ($(command -v "${CC%% *}" || true))"
 case "$CC" in "zig cc"*|*" zig cc"*|*"/zig cc"*|*"ziglang cc"*) ZIG=1 ;; *) ZIG= ;; esac
 if [ -n "$ZIG" ]; then
     LDFLAGS=""                          # lld honours the .def names as-is
+elif [ "${UBSAN:-0}" = "1" ]; then
+    LDFLAGS="-Wl,--kill-at -static"
 else
     LDFLAGS="-Wl,--kill-at -static -s"
 fi
@@ -149,13 +157,13 @@ echo "built build/dsound.dll"
 
 # winmm.dll: reAL's proxy for games that play waveOut (and MIDI) without DirectSound (winmm/gen.py makes its tables)
 # shellcheck disable=SC2086
-$CC -O2 -std=gnu11 -Wall -Wextra -shared -o build/winmm.dll winmm/proxy.c winmm/stubs.S $RES_WINMM winmm/winmm.def $LDFLAGS
+$CC -O2 -std=gnu11 -Wall -Wextra $UBSAN_FLAGS -shared -o build/winmm.dll winmm/proxy.c winmm/stubs.S $RES_WINMM winmm/winmm.def $LDFLAGS
 rm -f build/winmm.lib build/winmm.pdb
 echo "built build/winmm.dll"
 
 # the configurator: installs the DLLs beside it into a game's folder, keeps reAL's settings
 # shellcheck disable=SC2086
-$CC -O2 -std=gnu11 -Wall -Wextra -municode -Wl,--subsystem,windows -o build/reALcfg.exe config/reALcfg.c $RES_CFG \
+$CC -O2 -std=gnu11 -Wall -Wextra $UBSAN_FLAGS -municode -Wl,--subsystem,windows -o build/reALcfg.exe config/reALcfg.c $RES_CFG \
     $LDFLAGS -lcomctl32 -lcomdlg32 -lshell32 -ladvapi32 -lgdi32 -luxtheme -lversion
 rm -f build/reALcfg.pdb
 echo "built build/reALcfg.exe"

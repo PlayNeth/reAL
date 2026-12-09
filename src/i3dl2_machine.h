@@ -22,13 +22,17 @@ typedef struct i3m {
 
 /* the arena holds the 32-bit addresses from I3_BASE (the DLL's image base) up: the DLL's data the code reads
  * (vtables, presets, the parameter table) at their own addresses, then the object, the stack and the heap */
+typedef uint16_t __attribute__((aligned(1), may_alias)) i3_u16;
+typedef uint32_t __attribute__((aligned(1), may_alias)) i3_u32;
+typedef float    __attribute__((aligned(1), may_alias)) i3_f32;
+typedef double   __attribute__((aligned(1), may_alias)) i3_f64;
 #define I3_BASE 0x6ca40000u
 #define I3P(a) (c->mem + ((uint32_t)(a) - I3_BASE))
 #define M8(a)  (*I3P(a))
-#define M16(a) (*(uint16_t *)I3P(a))
-#define M32(a) (*(uint32_t *)I3P(a))
-#define MF(a)  (*(float *)I3P(a))
-#define MD(a)  (*(double *)I3P(a))
+#define M16(a) (*(i3_u16 *)I3P(a))
+#define M32(a) (*(i3_u32 *)I3P(a))
+#define MF(a)  (*(i3_f32 *)I3P(a))
+#define MD(a)  (*(i3_f64 *)I3P(a))
 #define ST(i)  (c->S[(c->T + (i)) & 7])
 #define FPUSH(v) do { long double fpush_v = (v); c->T = (c->T - 1) & 7; c->S[c->T] = fpush_v; } while (0)
 #define FPOP()   (c->T = (c->T + 1) & 7)
