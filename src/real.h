@@ -17,7 +17,7 @@
 #include "hrtf.h"
 #include "eax.h"
 
-#define REAL_VERSION "2.2.2"
+#define REAL_VERSION "2.2.3"
 
 #define impl_from(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
 #undef CONTAINING_RECORD
