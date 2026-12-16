@@ -641,12 +641,27 @@ its name before 2.0, is still understood.
   tops, and kmixer cuts its 16-bit output off. The tester's XP takes of Pacmania 2's song (at the synth's digital
   scale, within 0.1 dB of the offline render) sit at full scale for 7,200 to 8,000 samples in 34 s; reAL through the
   limiter did for 130 to 180, 0.4 dB lower. Not limited, reAL's does for 15,700 at XP's level (+0.05 dB): about twice
-  XP's, most of it in the song's first three seconds, at the same RMS level. Why isn't known. It isn't XP's messages
-  coming a fraction of a millisecond apart where reAL's land on one sample: with the drums struck together spread
-  over 0 to 6 samples, the offline render clips as much (16,400 to 21,000). XP's own takes differ by half as much
-  again from second to second.
+  XP's, most of it in the song's first three seconds, at the same RMS level. It isn't XP's messages coming a
+  fraction of a millisecond apart where reAL's land on one sample: with the drums struck together spread over 0 to 6
+  samples, the offline render clips as much (16,400 to 21,000). XP's own takes differ by half as much again from
+  second to second.
+  Settled for 2.2.4 with takes from an XP virtual machine of our own (5.1.2600.5512, its output recorded at 44.1 kHz
+  FLAC): its chain is flat, and every single note, chord and pan of the test files matches reAL's within 0.05 dB.
+  What differs is only a drum note struck several times at the same instant (29.mid has 1,695 of them): XP's level
+  for such a hit scatters from hit to hit, −7 to +7 dB (standard deviation 1.2 to 2.8 dB per note) about reAL's,
+  which sits at XP's average (−0.7 to +0.2 dB). The copies' overlap (see below) is what such a hit sounds as, and
+  XP decides it by when each message reaches swmidi in real time; swmidi's and mciseq's code there does what reAL
+  does. reAL renders the copies on the same frame every time, so it gives the average and not the scatter; the
+  peaks above are that scatter's loud hits. Nothing in the synth changed for it.
   With the fixes the music stays limited, as does `vista`'s (Vista's and later's audio engine has a limiter of its
   own). The limiter holds the rest of the mix 3 ms back; the music isn't.
+- `midisynth=xp` takes only Microsoft's `gm.dls` (2.3.0, `dm_gm_dls_path_ms`): XP's synth played no other set, and
+  what it sounds as was matched with that one. The file is known by its size and FNV-1a (3,440,660 bytes,
+  0xbb87d9a5); `gmdls=` naming a copy of it is used, another file is passed over with a line in the log for the same
+  places reDM looks in (the registry's GMFilePath, system32\drivers and the rest), and no SoundFont is looked for.
+  Without it the MIDI synth has no instruments. reDM's DirectMusic, and `midisynth=vista`, take `gmdls=` as before.
+  reALcfg says so while `midisynth` is `xp`: under the reDM page's settings for every game, and under a game's own
+  on the Games page.
 - `midisynth=xp` (`msynth_set_xp`): the GM synth as Windows XP's (swmidi.sys, 5.1.2600.5512) instead of DirectMusic's
   and Vista's and later's (wdmaud.drv's, the same DLS synth msynth ports), where swmidi's code differs:
   - every voice starts 1200 mB up (StartVoice: `+ 0x4b0` after the velocity term), still limited to 0 dB, and the mix
@@ -1257,10 +1272,14 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
 - A segment state the performance has let go of (77316457: its segment, performance and graph released) answers
   StampPMsg with DMUS_E_NOT_INIT and GetObjectInPath for the segment, performance and performance graph stages with
   DMUS_E_NOT_FOUND (77316019, 773163ca). (edgetest retired.)
-- Not done: a flush dropping a `DMUS_WAVEF_NOINVALIDATE` wave not started yet (77309981), the sysex track's
-  DMUS_S_END on a failed allocation (7731b7a1), a WAV segment's descriptor copied only on the loader's path, the
-  second port flush in the stop-all PChannel reset (7730a376), and Download's S_OK where no collection is found at
-  all (reDM S_FALSE: seen only with no gm.dls).
+- 2.3.0: a flush drops a wave as dmime does (77309981): one not started yet goes, `DMUS_WAVEF_NOINVALIDATE` or not,
+  and one sounding is cut at the flush unless it can't be invalidated (tooltest flushes, "flush waves"); the sysex
+  track answers DMUS_S_END when its message can't be allocated (7731b7a1); a WAV file loaded as a segment has no
+  descriptor of its own on either path (neither Load nor the loader copies the wave's GUID, name or version into
+  the segment's, as Microsoft's don't; ParseDescriptor still reads them) (segtest load, "a WAV file"); and the
+  stop-all PChannel reset flushes the ports a second time after its messages (7730a376). The Download S_FALSE noted
+  here before doesn't happen: every test segment downloads as with Microsoft's, gm.dls there or not (a test program
+  that never loaded dsound.dll had been answered by Wine's own dmime).
 
 **The toolchain: llvm-mingw** (after 2.2.0): releases are built with
 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) 20261202 (clang 23.1.7), its msvcrt build, in place of zig cc
