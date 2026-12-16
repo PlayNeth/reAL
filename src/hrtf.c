@@ -29,8 +29,18 @@ static int hfin(float f)                  /* (by its bits: safe under -ffast-mat
     return (u & 0x7f800000u) != 0x7f800000u;
 }
 
+/* a coefficient an impulse response can have: finite and below 2^20 in magnitude (larger finite ones overflowed to
+ * inf where the lookup and the resampling add them up) */
+static int hcoef(float f)
+{
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    __asm__("" : "+r"(u));
+    return (u & 0x7fffffffu) < 0x49800000u;
+}
+
 /* a user's reAL_hrtf.bin is checked as the SOFA path checks its file: a sane rate, finite elevations rising ring by
- * ring (the lookup divides by their differences), finite coefficients */
+ * ring (the lookup divides by their differences), finite coefficients of a sane size */
 int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out_rate)
 {
     const uint8_t *p = data, *end = p + size;
@@ -95,7 +105,7 @@ int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out
         }
         p += 8;
         for (int ch = 0; ch < 2; ch++) {
-            for (uint32_t k = 0; k < taps; k++) { tmp[k] = rdf(p + 4 * k); if (!hfin(tmp[k])) tmp[k] = 0.0f; }
+            for (uint32_t k = 0; k < taps; k++) { tmp[k] = rdf(p + 4 * k); if (!hcoef(tmp[k])) tmp[k] = 0.0f; }
             p += 4 * taps;
             if (ratio == 1.0) {
                 memcpy(f->coef[ch], tmp, taps * sizeof(float));
