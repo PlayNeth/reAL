@@ -127,7 +127,18 @@ open(sys.argv[1], 'wb').write(buf)
     echo "test_wavesrev + test_dsfx (all 9 effects): ok"
 fi
 
-# 4. Ground-truth DSP tests when REAL_GT is available
+# 4. Fuzzing with fixed seeds: EAX 4 effects at every device rate up to 768 kHz, the DirectSound effects at every
+#    format, and mutated reAL_hrtf.bin files (FUZZ_SEED picks other seeds)
+$HOST_CC $SAN_WRAP -Isrc -o "$OUT/fuzz_eax4" tests/fuzz_eax4.c src/eax4dsp.c src/eax.c src/eax4fx.c src/alrv_params.c -lm
+$HOST_CC $SAN_WRAP -ffp-contract=off -Isrc -o "$OUT/fuzz_dsfx" tests/fuzz_dsfx.c src/dsfx.c src/i3dl2.c src/music/wavesrev.c -lm
+$HOST_CC $SAN -Isrc -o "$OUT/fuzz_hrtf" tests/fuzz_hrtf.c src/hrtf.c -lm
+for seed in ${FUZZ_SEED:-1 2}; do
+    "$OUT/fuzz_eax4" "$seed" 300
+    "$OUT/fuzz_dsfx" "$seed" 60
+    "$OUT/fuzz_hrtf" "$seed" 150
+done
+
+# 5. Ground-truth DSP tests when REAL_GT is available
 $HOST_CC $SAN_WRAP -o "$OUT/test_alrv" tests/test_alrv.c src/alrv.c src/alrv_params.c -lm
 $HOST_CC $SAN_WRAP -o "$OUT/test_alrv_params" tests/test_alrv_params.c src/alrv_params.c -lm
 $HOST_CC $SAN_WRAP -o "$OUT/test_eax" tests/test_eax.c src/eax.c src/eax4fx.c src/alrv_params.c -lm
