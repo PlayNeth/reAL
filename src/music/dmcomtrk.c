@@ -280,7 +280,7 @@ static BOOL read_chunk(IStream *s, BYTE **data, DWORD *size)
     ULONG got = 0;
     *data = NULL; *size = 0;
     if (FAILED(IStream_Read(s, h, 8, &got)) || got != 8) return FALSE;
-    DWORD n = *(DWORD *)(h + 4);
+    DWORD n = riff_u32(h + 4);
     if (n > 0x7ffffff0u) return FALSE;      /* (a broken size: 8 + n + 1 would wrap) */
     BYTE *b = malloc(8 + (size_t)n + 1);
     if (!b) return FALSE;
@@ -294,14 +294,14 @@ static BOOL read_chunk(IStream *s, BYTE **data, DWORD *size)
 static DWORD wavetrack_noloader_stop(const BYTE *b, DWORD n)
 {
     for (DWORD off = 12; off + 12 <= n; ) {
-        DWORD sz = *(const DWORD *)(b + off + 4);
+        DWORD sz = riff_u32(b + off + 4);
         if (sz > n - off - 8) sz = n - off - 8;     /* (sizes past the data cut to it: no reading beyond, no wrapping) */
         if (!memcmp(b + off, "LIST", 4) && !memcmp(b + off + 8, "wavp", 4)) {
             for (DWORD q = off + 12; q + 12 <= off + 8 + sz; ) {
-                DWORD qs = *(const DWORD *)(b + q + 4);
+                DWORD qs = riff_u32(b + q + 4);
                 if (!memcmp(b + q, "LIST", 4) && !memcmp(b + q + 8, "wavi", 4)) {
                     DWORD r = q + 12;
-                    if (r + 8 <= n) { DWORD rs = *(const DWORD *)(b + r + 4); ULONGLONG e = (ULONGLONG)r + 16 + rs + (rs & 1); r = e < n ? (DWORD)e : n; }
+                    if (r + 8 <= n) { DWORD rs = riff_u32(b + r + 4); ULONGLONG e = (ULONGLONG)r + 16 + rs + (rs & 1); r = e < n ? (DWORD)e : n; }
                     return r < n ? r : n;
                 }
                 if (qs > off + 8 + sz - q - 8) break;

@@ -103,7 +103,7 @@ static HRESULT WINAPI cmo_parse(IDirectMusicObject *i, LPSTREAM s, LPDMUS_OBJECT
     if (!read_stream(s, &b, &n)) return DMUS_E_CHUNKNOTFOUND;
     HRESULT hr = DMUS_E_CHUNKNOTFOUND;
     if (n >= 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "DMPR", 4)) {
-        DWORD end = 8 + *(const DWORD *)(b + 4);
+        DWORD end = 8 + riff_u32(b + 4);
         if (end > n) end = n;
         if (end < 12) end = 12;         /* (a size under 4: no chunks, not a wrapped length) */
         dm_guid g;
@@ -129,7 +129,7 @@ static HRESULT WINAPI cms_isdirty(IPersistStream *i) { return S_OK; }      /* 77
 static HRESULT chordmap_load_data(dmc_chordmap *m, const BYTE *b, DWORD n)
 {
     if (n < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "DMPR", 4)) return DMUS_E_CHUNKNOTFOUND;
-    DWORD end = 8 + *(const DWORD *)(b + 4);
+    DWORD end = 8 + riff_u32(b + 4);
     if (end > n) end = n;
     if (end < 12) end = 12;
     return dmc_chordmap_load(m, b + 12, end - 12);

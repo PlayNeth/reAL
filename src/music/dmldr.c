@@ -15,6 +15,7 @@
  * goes, releases them from the loader's cache (the KEEP flag is read but never kept, so it is ignored). */
 #include "dmldr.h"
 #include "dmcom.h"
+#include "riff.h"
 #include "../real.h"
 #include <dmusicf.h>
 #include <stdlib.h>
@@ -666,7 +667,7 @@ BOOL rm_read_form(IStream *s, BYTE **data, DWORD *size)
     LARGE_INTEGER z = { { 0, 0 } };
     ULARGE_INTEGER start;
     if (FAILED(IStream_Seek(s, z, STREAM_SEEK_CUR, &start)) || !read_all(s, h, 8)) return FALSE;
-    DWORD n = *(DWORD *)(h + 4);
+    DWORD n = riff_u32(h + 4);
     if (!memcmp(h, "RIFF", 4) || !memcmp(h, "LIST", 4)) {
         /* a short form: what there is (as a stream reader would get); its size cut to the stream before allocating.
          * Its type is read whatever the size says (a descend reads it: dmime's RMID with a size of 0 is one) */
@@ -705,7 +706,7 @@ BOOL rm_read_form(IStream *s, BYTE **data, DWORD *size)
         if (cl && !read_all(s, b + got, cl)) break;
         got += cl;
         if (!read_all(s, b + got, 8)) break;
-        cl = __builtin_bswap32(*(DWORD *)(b + got + 4));
+        cl = __builtin_bswap32(riff_u32(b + got + 4));
         got += 8;
     }
     *data = b; *size = got;
@@ -753,13 +754,13 @@ void rm_desc_from_form(const BYTE *p, DWORD n, DMUS_OBJECTDESC *d)
 {
     const BYTE *e = p + n;
     while (e - p >= 8) {
-        DWORD id = *(const DWORD *)p, sz = *(const DWORD *)(p + 4);
+        DWORD id = riff_u32(p), sz = riff_u32(p + 4);
         const BYTE *c = p + 8, *ce = (DWORD)(e - c) < sz ? e : c + sz;
         DWORD cn = (DWORD)(ce - c);
-        if (id == FCC('L','I','S','T') && cn >= 4 && *(const DWORD *)c == FCC('U','N','F','O')) {
+        if (id == FCC('L','I','S','T') && cn >= 4 && riff_u32(c) == FCC('U','N','F','O')) {
             const BYTE *q = c + 4;
             while (ce - q >= 8) {
-                DWORD qid = *(const DWORD *)q, qsz = *(const DWORD *)(q + 4);
+                DWORD qid = riff_u32(q), qsz = riff_u32(q + 4);
                 const BYTE *qc = q + 8;
                 DWORD qn = (DWORD)(ce - qc) < qsz ? (DWORD)(ce - qc) : qsz;
                 if (qid == FCC('U','N','A','M')) {
@@ -792,7 +793,7 @@ HRESULT rm_desc_parse(IStream *s, DMUS_OBJECTDESC *d, DWORD form, REFCLSID cls)
     d->dwValidData = 0;
     BYTE *b; DWORD n;
     if (!rm_read_form(s, &b, &n)) return E_FAIL;
-    if (n < 12 || memcmp(b, "RIFF", 4) || *(DWORD *)(b + 8) != form) { free(b); return E_FAIL; }
+    if (n < 12 || memcmp(b, "RIFF", 4) || riff_u32(b + 8) != form) { free(b); return E_FAIL; }
     rm_desc_from_form(b + 12, n - 12, d);
     free(b);
     d->dwValidData |= DMUS_OBJ_CLASS;
@@ -1715,11 +1716,11 @@ static HRESULT r_descend(IStream *s, const rchunk *parent, rchunk *c)
     if (FAILED(IStream_Seek(s, z, STREAM_SEEK_CUR, &p))) return RIFF_END;
     if (parent && p.QuadPart >= parent->start + parent->size) return RIFF_END;
     if (!read_all(s, h, 8)) return RIFF_END;
-    c->id = *(DWORD *)h; c->size = *(DWORD *)(h + 4); c->type = 0;
+    c->id = riff_u32(h); c->size = riff_u32(h + 4); c->type = 0;
     c->start = p.QuadPart + 8;
     if (c->id == FCC('R','I','F','F') || c->id == FCC('L','I','S','T')) {
         if (!read_all(s, h, 4)) return RIFF_END;
-        c->type = *(DWORD *)h;
+        c->type = riff_u32(h);
     }
     return S_OK;
 }
@@ -1757,7 +1758,7 @@ static HRESULT ref_parse(IStream *s, const rchunk *list, DMUS_OBJECTDESC *d)
             break;
         case FCC('r','e','f','h'): {
             BYTE h[20];
-            if (SUCCEEDED(hr = r_read(s, h, 20))) { memcpy(&d->guidClass, h, 16); d->dwValidData |= *(DWORD *)(h + 16) | DMUS_OBJ_CLASS; }
+            if (SUCCEEDED(hr = r_read(s, h, 20))) { memcpy(&d->guidClass, h, 16); d->dwValidData |= riff_u32(h + 16) | DMUS_OBJ_CLASS; }
             break;
         }
         case FCC('v','e','r','s'): {
@@ -1791,7 +1792,7 @@ static HRESULT ct_item(container *c, IStream *s, const rchunk *list, IDirectMusi
     if (k.id != FCC('c','o','b','h')) { free(alias); return S_OK; }
     BYTE h[0x1c];
     if (FAILED(r_read(s, h, sizeof(h)))) { free(alias); return S_OK; }
-    DWORD ckid = *(DWORD *)(h + 20), fcc = *(DWORD *)(h + 24);
+    DWORD ckid = riff_u32(h + 20), fcc = riff_u32(h + 24);
     if (!ckid && !fcc) { free(alias); return S_OK; }
     r_ascend(s, &k);
     prev = k;

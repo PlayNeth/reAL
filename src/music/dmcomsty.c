@@ -417,27 +417,27 @@ static void style_add_cmap(sty_state *o, IDirectMusicChordMap *m, const WCHAR *r
 static void style_load_cmaps(sty_state *o, const BYTE *b, DWORD n, IDirectMusicLoader8 *l)
 {
     if (!l || n < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "DMST", 4)) return;
-    DWORD end = 8 + *(const DWORD *)(b + 4);
+    DWORD end = 8 + riff_u32(b + 4);
     if (end > n) end = n;
     /* (the chunk ends are clamped to their parents' before the next offset is taken from them: a huge size must not
      * wrap the offset back, which looped for ever) */
     for (DWORD off = 12; off + 8 <= end; ) {
-        DWORD sz = *(const DWORD *)(b + off + 4), dend = sz < end - off - 8 ? off + 8 + sz : end;
+        DWORD sz = riff_u32(b + off + 4), dend = sz < end - off - 8 ? off + 8 + sz : end;
         if (!memcmp(b + off, "LIST", 4) && dend - off >= 12 && !memcmp(b + off + 8, "prrf", 4)) {
             int first = 1;
             for (DWORD q = off + 12; q + 8 <= dend; ) {
-                DWORD qs = *(const DWORD *)(b + q + 4), qend = qs < dend - q - 8 ? q + 8 + qs : dend;
+                DWORD qs = riff_u32(b + q + 4), qend = qs < dend - q - 8 ? q + 8 + qs : dend;
                 if (!memcmp(b + q, "LIST", 4) && qend - q >= 12 && !memcmp(b + q + 8, "DMRF", 4)) {
                     DMUS_OBJECTDESC d;
                     memset(&d, 0, sizeof(d));
                     BOOL bad = FALSE;
                     for (DWORD r = q + 12; r + 8 <= qend; ) {
-                        DWORD rs = *(const DWORD *)(b + r + 4);
+                        DWORD rs = riff_u32(b + r + 4);
                         const BYTE *rd = b + r + 8;
                         DWORD avail = qend - (r + 8) < rs ? qend - (r + 8) : rs;
                         if (!memcmp(b + r, "refh", 4)) {
                             if (avail != 20) bad = TRUE;
-                            else { memcpy(&d.guidClass, rd, 16); d.dwValidData |= *(const DWORD *)(rd + 16) | DMUS_OBJ_CLASS; }
+                            else { memcpy(&d.guidClass, rd, 16); d.dwValidData |= riff_u32(rd + 16) | DMUS_OBJ_CLASS; }
                         } else if (!memcmp(b + r, "guid", 4)) {
                             if (avail != 16) bad = TRUE; else { memcpy(&d.guidObject, rd, 16); d.dwValidData |= DMUS_OBJ_OBJECT; }
                         } else if (!memcmp(b + r, "name", 4)) {

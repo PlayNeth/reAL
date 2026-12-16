@@ -8,6 +8,7 @@
 #include "dmdls.h"
 #include "dmtheory.h"
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 #include <stdio.h>
 #include <math.h>
@@ -160,7 +161,10 @@ static int wave_out(dm_perf *pf, dm_pmsg *p, rtime_t rt);
  * threads get 53-bit precision, an application thread whatever it set (64-bit under Wine).  A 32-bit x87 build
  * (DM_FPU_NATIVE) simply computes in long double and gets the same behaviour from the thread's control word; other
  * builds emulate it with pf->xprec, set while an application call runs. */
-static int64_t ftol(long double x) { return (int64_t)x; }
+static int64_t ftol(long double x)     /* (out of range or NaN: the x87's integer indefinite, as fistp gives) */
+{
+    return x > -9223372036854775808.0L && x < 9223372036854775808.0L ? (int64_t)x : INT64_MIN;
+}
 #ifdef DM_FPU_NATIVE
 #define FDIV(pf, a, b) ((long double)(a) / (b))
 #define FMUL(pf, a, b) ((long double)(a) * (b))
@@ -426,6 +430,13 @@ static void tempo_add(dm_perf *pf, double tempo, mtime_t mt, rtime_t rt)
 typedef struct { double tempo; mtime_t t; mtime_t rel; uint8_t last; } privtempo;
 typedef struct { mtime_t t; uint8_t bpm, beat; uint16_t grids; } timesig;     /* DMUS_TIMESIGNATURE */
 typedef struct { mtime_t t; double tempo; } tempoparam;                       /* DMUS_TEMPO_PARAM */
+/* an application's DMUS_TEMPO_PARAM may be only 4-byte aligned: its two fields are written by bytes (the padding
+ * between them left as it was) */
+static void put_tempo(void *data, mtime_t t, double tempo)
+{
+    memcpy((char *)data + offsetof(tempoparam, t), &t, sizeof(t));
+    memcpy((char *)data + offsetof(tempoparam, tempo), &tempo, sizeof(tempo));
+}
 
 /* IsParamSupported: tempo 7731bcb1, time signature 7731ce8c, band (dmband) 77201858, wave 77324502.  A tempo or time
  * signature track enabled or disabled by SetParam supports only the switch back (and, enabled, its parameter). */
@@ -494,9 +505,7 @@ static int track_getparam(const dm_track *t, int prm, mtime_t mt, mtime_t *next,
         if (!tt->n) return DMUS_E_NOT_FOUND;
         int prev = 0, i;
         for (i = 0; i < tt->n; i++) { if (mt < tt->items[i].mt) break; prev = i; }
-        tempoparam *o = data;
-        o->tempo = tt->items[prev].tempo;
-        o->t = tt->items[prev].mt - mt;
+        put_tempo(data, tt->items[prev].mt - mt, tt->items[prev].tempo);
         if (next) *next = i < tt->n ? tt->items[i].mt - mt : 0;
         return DM_OK;
     }
@@ -706,7 +715,7 @@ static int perf_getparam_ex(dm_perf *pf, dm_segstate *ctx, uint32_t cflags, int 
         dm_pmsg *e = pf->tmap.head;
         if (e) {
             while (e->next && e->next->mt <= mt) e = e->next;
-            if (prm == PRM_TEMPO) { tempoparam *o = data; o->t = e->mt - mt; o->tempo = e->tempo; }
+            if (prm == PRM_TEMPO) put_tempo(data, e->mt - mt, e->tempo);
             else { privtempo *o = data; o->t = e->mt - mt; o->tempo = e->tempo; }
             if (next) *next = 0;
             hr = DM_FALSE;

@@ -163,16 +163,16 @@ static HRESULT WINAPI colo_setdesc(IDirectMusicObject *i, LPDMUS_OBJECTDESC d) {
 static void dls_desc(const BYTE *b, DWORD n, DMUS_OBJECTDESC *d)
 {
     if (n < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "DLS ", 4)) return;
-    DWORD end = 8 + *(const DWORD *)(b + 4);
+    DWORD end = 8 + riff_u32(b + 4);
     if (end > n) end = n;
     for (DWORD off = 12; off + 8 <= end; ) {
-        DWORD sz = *(const DWORD *)(b + off + 4), cn = end - (off + 8) < sz ? end - (off + 8) : sz;
+        DWORD sz = riff_u32(b + off + 4), cn = end - (off + 8) < sz ? end - (off + 8) : sz;
         const BYTE *c = b + off + 8;
         if (!memcmp(b + off, "dlid", 4) && cn >= 16) { memcpy(&d->guidObject, c, 16); d->dwValidData |= DMUS_OBJ_OBJECT; }
         else if (!memcmp(b + off, "vers", 4) && cn >= 8) { memcpy(&d->vVersion, c, 8); d->dwValidData |= DMUS_OBJ_VERSION; }
         else if (!memcmp(b + off, "LIST", 4) && cn >= 4 && !memcmp(c, "INFO", 4)) {
             for (DWORD q = 4; q + 8 <= cn; ) {
-                DWORD qs = *(const DWORD *)(c + q + 4), qn = cn - (q + 8) < qs ? cn - (q + 8) : qs;
+                DWORD qs = riff_u32(c + q + 4), qn = cn - (q + 8) < qs ? cn - (q + 8) : qs;
                 if (!memcmp(c + q, "INAM", 4)) {
                     char nm[DMUS_MAX_NAME];
                     DWORD k = qn < DMUS_MAX_NAME - 1 ? qn : DMUS_MAX_NAME - 1;
@@ -197,7 +197,7 @@ static HRESULT WINAPI colo_parse(IDirectMusicObject *i, LPSTREAM s, LPDMUS_OBJEC
     if (FAILED(IStream_Read(s, h, 12, &got)) || got != 12) return DMUS_E_INVALIDFILE;
     if (memcmp(h, "RIFF", 4) || memcmp(h + 8, "DLS ", 4)) return DMUS_E_NOTADLSCOL;
     /* the collection's header chunks only (an instrument set can be large) */
-    DWORD n = *(DWORD *)(h + 4), cap = 12, len = 12;
+    DWORD n = riff_u32(h + 4), cap = 12, len = 12;
     BYTE *b = malloc(4096);
     if (!b) return E_OUTOFMEMORY;
     cap = 4096;
@@ -205,7 +205,7 @@ static HRESULT WINAPI colo_parse(IDirectMusicObject *i, LPSTREAM s, LPDMUS_OBJEC
     for (ULONGLONG used = 4; used + 8 <= n; ) {
         BYTE ch[8];
         if (FAILED(IStream_Read(s, ch, 8, &got)) || got != 8) break;
-        DWORD cs = *(DWORD *)(ch + 4);
+        DWORD cs = riff_u32(ch + 4);
         used += 8 + (ULONGLONG)cs + (cs & 1);
         BOOL want = !memcmp(ch, "dlid", 4) || !memcmp(ch, "vers", 4) || !memcmp(ch, "LIST", 4);
         if (want && !memcmp(ch, "LIST", 4)) {

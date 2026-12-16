@@ -16,6 +16,7 @@
 #include "dmavs.h"
 #include "dmldr.h"
 #include "dmcom.h"
+#include "riff.h"
 #include <activscp.h>
 /* IActiveScriptParse (the 32-bit one): defined here, as not every MinGW's libuuid has it */
 static const GUID rm_IID_IActiveScriptParse = { 0xbb1a2ae2, 0xa4f9, 0x11cf, { 0x8f, 0x20, 0x00, 0x80, 0x5f, 0x2c, 0xd0, 0x64 } };
@@ -1782,19 +1783,19 @@ typedef struct { int type; DWORD id; span data; DWORD off; } chunk;    /* type 0
 static BOOL chunk_at(span s, DWORD off, chunk *c)
 {
     if (off + 8 > s.n) return FALSE;
-    DWORD id = *(const DWORD *)(s.p + off), sz = *(const DWORD *)(s.p + off + 4);
+    DWORD id = riff_u32(s.p + off), sz = riff_u32(s.p + off + 4);
     if (sz > s.n - off - 8) sz = s.n - off - 8;
     c->off = off;
     if ((id == FOURCC_RIFF || id == FOURCC_LIST) && sz >= 4) {
         c->type = id == FOURCC_RIFF ? 0 : 1;
-        c->id = *(const DWORD *)(s.p + off + 8);
+        c->id = riff_u32(s.p + off + 8);
         c->data.p = s.p + off + 12; c->data.n = sz - 4;
     } else { c->type = 2; c->id = id; c->data.p = s.p + off + 8; c->data.n = sz; }
     return TRUE;
 }
 static DWORD chunk_next(const chunk *c, span s)
 {
-    DWORD sz = *(const DWORD *)(s.p + c->off + 4);
+    DWORD sz = riff_u32(s.p + c->off + 4);
     if (sz > s.n - c->off - 8) return s.n;          /* (a size past the data ends the list: the sum would wrap) */
     return c->off + 8 + sz + (sz & 1);
 }
@@ -1832,7 +1833,7 @@ static void ref_desc(span l, DMUS_OBJECTDESC *d)
         if (c.type != 2) continue;
         if (c.id == mmioFOURCC('r', 'e', 'f', 'h') && c.data.n >= 20) {
             memcpy(&d->guidClass, c.data.p, 16);
-            d->dwValidData |= *(const DWORD *)(c.data.p + 16) | DMUS_OBJ_CLASS;
+            d->dwValidData |= riff_u32(c.data.p + 16) | DMUS_OBJ_CLASS;
         } else if (c.id == mmioFOURCC('g', 'u', 'i', 'd') && c.data.n >= 16) {
             memcpy(&d->guidObject, c.data.p, 16); d->dwValidData |= DMUS_OBJ_OBJECT;
         } else if (c.id == mmioFOURCC('d', 'a', 't', 'e') && c.data.n >= 8) {

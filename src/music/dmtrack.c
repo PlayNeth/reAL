@@ -755,14 +755,16 @@ static int track_setparam(dm_track *t, int prm, mtime_t mt, void *data)
         if (prm != PRM_TEMPO) return DMUS_E_SET_UNSUPPORTED;
         if (!T->active) return DMUS_E_TYPE_DISABLED;
         if (!data) return DM_E_POINTER;
+        tempoparam tp;
+        memcpy(&tp, data, sizeof(tp));      /* (an application's DMUS_TEMPO_PARAM may be only 4-byte aligned) */
         int i = 0;
         while (i < T->n && T->items[i].mt < mt) i++;
-        if (i < T->n && T->items[i].mt == mt) T->items[i].tempo = ((const tempoparam *)data)->tempo;
+        if (i < T->n && T->items[i].mt == mt) T->items[i].tempo = tp.tempo;
         else {
             dm_tempoitem *n = realloc(T->items, (T->n + 1) * sizeof(*n));
             if (!n) return DM_E_OUTOFMEMORY;
             memmove(n + i + 1, n + i, (T->n - i) * sizeof(*n));
-            n[i].mt = mt; n[i].tempo = ((const tempoparam *)data)->tempo;
+            n[i].mt = mt; n[i].tempo = tp.tempo;
             T->items = n; T->n++;
         }
         T->version++;

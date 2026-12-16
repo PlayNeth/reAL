@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include "dmhost.h"
 #include "dmcom.h"
+#include "riff.h"
 #include "dmgraph.h"
 #include "dmapcfg.h"
 #include "dmport.h"

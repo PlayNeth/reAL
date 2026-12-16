@@ -564,9 +564,9 @@ static IDirectMusicGraph *segment_graph_from_data(const BYTE *b, DWORD n, HRESUL
 {
     *res = S_OK;
     if (n < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "DMSG", 4)) return NULL;
-    DWORD fsz = *(const DWORD *)(b + 4), end = fsz > n - 8 ? n : 8 + fsz;
+    DWORD fsz = riff_u32(b + 4), end = fsz > n - 8 ? n : 8 + fsz;
     for (DWORD off = 12; off + 12 <= end; ) {
-        DWORD sz = *(const DWORD *)(b + off + 4);
+        DWORD sz = riff_u32(b + off + 4);
         if (sz > end - off - 8) break;          /* (a chunk past the form's end: the last; no wrapping round) */
         if (!memcmp(b + off, "RIFF", 4) && !memcmp(b + off + 8, "DMTG", 4)) {
             IDirectMusicGraph *g = NULL;
@@ -592,9 +592,9 @@ static IUnknown *segment_apcfg_from_data(const BYTE *b, DWORD n, HRESULT *res)
 {
     *res = S_OK;
     if (n < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "DMSG", 4)) return NULL;
-    DWORD fsz = *(const DWORD *)(b + 4), end = fsz > n - 8 ? n : 8 + fsz;
+    DWORD fsz = riff_u32(b + 4), end = fsz > n - 8 ? n : 8 + fsz;
     for (DWORD off = 12; off + 12 <= end; ) {
-        DWORD sz = *(const DWORD *)(b + off + 4);
+        DWORD sz = riff_u32(b + off + 4);
         if (sz > end - off - 8) break;
         if (!memcmp(b + off, "RIFF", 4) && !memcmp(b + off + 8, "DMAP", 4)) {
             IPersistStream *ps = NULL;
@@ -622,10 +622,10 @@ static int segment_containers(IStream *st, ULONGLONG at, const BYTE *b, DWORD n,
 {
     *out = NULL;
     if (!l || n < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "DMSG", 4)) return 0;
-    DWORD fsz = *(const DWORD *)(b + 4), end = fsz > n - 8 ? n : 8 + fsz;
+    DWORD fsz = riff_u32(b + 4), end = fsz > n - 8 ? n : 8 + fsz;
     int k = 0;
     for (DWORD off = 12; off + 12 <= end; ) {
-        DWORD sz = *(const DWORD *)(b + off + 4);
+        DWORD sz = riff_u32(b + off + 4);
         if (!memcmp(b + off, "RIFF", 4) && !memcmp(b + off + 8, "DMCN", 4)) {
             LARGE_INTEGER p; p.QuadPart = (LONGLONG)(at + off);
             DMUS_OBJECTDESC d;
