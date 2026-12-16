@@ -815,6 +815,9 @@ L77: {
             if (!rec.last && tn <= pf->prepared + 0x7800) {
                 t = tn;
                 if (mtnext == 0) goto done;
+                /* (guards: a tempo track in clock time whose next time, in ms, wraps in dmime's 32-bit multiply by
+                 * 10000 gives a next time behind this one, and the original goes round between them for ever) */
+                if ((pf->fixes & DM_FIX_GUARDS) && mtnext < 0) goto done;
             } else {
                 idx++;
                 t = mt0;
