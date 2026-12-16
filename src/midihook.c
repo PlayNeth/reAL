@@ -102,14 +102,15 @@ static dm_host *midi_host(void)
     }
     /* set up before other threads see it (s_mcs, then s_scs: nothing takes them the other way round) */
     host_setup(h);
-    const char *gm = dm_gm_dls_path();
+    const char *gm = g_cfg.midi_xp ? dm_gm_dls_path_ms() : dm_gm_dls_path();
     EnterCriticalSection(&s_scs);
-    if (!s_gm) s_gm = dm_collection_from_file(gm, 1);
+    if (!s_gm && gm[0]) s_gm = dm_collection_from_file(gm, 1);
     if (s_gm) {
         need_program(h, 0);     /* (notes before any program change, and drum kit 0) */
         LOG_INFO("midi: %s: %d instruments, each program's going into the synth as the music first uses it", gm,
                  dls_count(s_gm));
-    } else LOG_INFO("midi: no GM collection (%s): the synth has no instruments; set gmdls= to a DLS file", gm);
+    } else if (!gm[0]) LOG_INFO("midi: no GM collection: the synth has no instruments; midisynth=xp needs Microsoft's gm.dls");
+    else LOG_INFO("midi: no GM collection (%s): the synth has no instruments; set gmdls= to a DLS file", gm);
     if (s_vol_set) dm_host_set_volume(h, s_vol_mb);
     s_host = h;
     LeaveCriticalSection(&s_scs);

@@ -39,7 +39,7 @@ enum { ID_LIST = 100, ID_ADD, ID_REMOVE, ID_INSTALL, ID_UNINSTALL, ID_WINMM, ID_
 enum { PAGE_GAMES = 1, PAGE_SOUND, PAGE_REDM, PAGE_REAL, NPAGES = PAGE_REAL };
 
 static HINSTANCE s_inst;
-static HWND s_wnd, s_list, s_status, s_gamebox, s_tab, s_focus;
+static HWND s_wnd, s_list, s_status, s_gamebox, s_tab, s_focus, s_xpnote, s_gxpnote;
 /* every control: the page it is on (0: all) and when it shows (0: always; 1: with a game picked; 2: with none) */
 static struct { HWND h; int page, when; } s_ctl[256];
 static int s_nctl, s_page = PAGE_GAMES, s_mk_page, s_mk_when;
@@ -374,6 +374,27 @@ static void base_value(const setting *s, WCHAR *v)
 {
     if (!ini_get_old(s_base, s->key, v)) lstrcpynW(v, s->def, MAX_PATH);
 }
+/* midisynth=xp's note, under the reDM page's settings (beside the instruments) and the game's: its MIDI takes only
+ * Microsoft's gm.dls (reAL passes over another) */
+static int set_index(const WCHAR *key)
+{
+    for (int i = 0; i < NSET; i++) if (!lstrcmpW(s_set[i].key, key)) return i;
+    return -1;
+}
+static int gset_index(const WCHAR *key)
+{
+    for (int i = 0; i < NGSET; i++) if (!lstrcmpW(s_gset[i].key, key)) return i;
+    return -1;
+}
+/* the note for a midisynth combo, from the entry picked (in a change notice the edit field still shows the last) */
+static void xpnote_set(HWND note, HWND combo)
+{
+    WCHAR v[16] = L"";
+    const LRESULT at = combo ? SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
+    if (at != CB_ERR && SendMessageW(combo, CB_GETLBTEXTLEN, (WPARAM)at, 0) < 16) SendMessageW(combo, CB_GETLBTEXT, (WPARAM)at, (LPARAM)v);
+    if (note) SetWindowTextW(note, !lstrcmpiW(v, L"xp") ? L"MIDI in XP mode always uses Microsoft's gm.dls" : L"");
+}
+static void xpnote_update(void) { xpnote_set(s_xpnote, s_set[set_index(L"midisynth")].ctl); }
 static void settings_load(void)
 {
     WCHAR v[MAX_PATH];
@@ -387,6 +408,7 @@ static void settings_load(void)
             combo_set(s->ctl, v, s->type == T_COMBO);
         } else SetWindowTextW(s->ctl, v);
     }
+    xpnote_update();
 }
 static void settings_save(void)
 {
@@ -458,6 +480,7 @@ static void game_load(int g)
         fill(s_gset[i].ctl, s_gset[i].options);
         if (ini_get_old(ini, s_gset[i].key, v) && v[0]) combo_set(s_gset[i].ctl, v, 0); else SendMessageW(s_gset[i].ctl, CB_SETCURSEL, 0, 0);
     }
+    xpnote_set(s_gxpnote, s_gset[gset_index(L"midisynth")].ctl);
     refresh_winmm(g);
 }
 static void game_save(int g)
@@ -805,6 +828,7 @@ static void create(void)
             fill(s_gset[i].ctl, s_gset[i].options);
         }
         make(L"BUTTON", L"Save for this game", WS_TABSTOP, 646, 428, 130, 28, ID_SAVEGAME);
+        s_gxpnote = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 434, 600, 18, -1);
     }
 
     /* Sound, reDM, reAL: the settings for every game, a row each in two columns (the checkboxes after the rest), as
@@ -850,6 +874,7 @@ static void create(void)
                 if (s->filter) make(L"BUTTON", L"...", WS_TABSTOP, x + labelw + cw + 4, y - 1, 30, 25, ID_BROWSE0 + i);
             }
         make(L"BUTTON", L"Save", WS_TABSTOP, 676, TOP + height - 40, 100, 28, ID_SAVE);
+        if (page == PAGE_REDM) s_xpnote = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, TOP + height - 34, 620, 18, -1);
 
         if (page != PAGE_REAL) continue;
         /* the two COM registrations (the user's, whichever the game), their buttons after the longer of the labels */
@@ -927,6 +952,8 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND: {
         const int g = selected(), id = LOWORD(wp);
         if (id >= ID_BROWSE0 && id < ID_BROWSE0 + NSET) { browse(id - ID_BROWSE0); return 0; }
+        if (HIWORD(wp) == CBN_SELCHANGE && id == ID_SET0 + set_index(L"midisynth")) { xpnote_set(s_xpnote, (HWND)lp); return 0; }
+        if (HIWORD(wp) == CBN_SELCHANGE && id == ID_GAME0 + gset_index(L"midisynth")) { xpnote_set(s_gxpnote, (HWND)lp); return 0; }
         switch (id) {
         case ID_ADD: add_game(); break;
         case ID_REMOVE:

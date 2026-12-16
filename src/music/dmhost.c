@@ -1240,10 +1240,33 @@ static const char *const linux_gm_sf2[] = {
     "/usr/share/sounds/sf2/FluidR3_GM.sf2",         /* Debian's fluid-soundfont-gm */
 };
 
-const char *dm_gm_dls_path(void)
+/* Microsoft's gm.dls (Roland's GM set as Windows ships it; every copy checked is this file): its size and FNV-1a 32 */
+#define MS_GM_SIZE 3440660u
+#define MS_GM_FNV  0xbb87d9a5u
+static int is_ms_gm(const char *path)
 {
-    static char path[MAX_PATH];
-    if (path[0]) return path;
+    HANDLE f = open_file(path);
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    DWORD hi = 0, lo = GetFileSize(f, &hi), got;
+    uint32_t h = 2166136261u, left = MS_GM_SIZE;
+    unsigned char *b = hi || lo != MS_GM_SIZE ? NULL : malloc(65536);
+    const int whole = b != NULL;
+    if (b) {
+        while (left && ReadFile(f, b, left < 65536 ? left : 65536, &got, NULL) && got) {
+            for (DWORD i = 0; i < got; i++) h = (h ^ b[i]) * 16777619u;
+            left -= got;
+        }
+        free(b);
+    }
+    CloseHandle(f);
+    return whole && !left && h == MS_GM_FNV;
+}
+
+/* ms: only Microsoft's gm.dls (the MIDI hook with midisynth=xp: XP's synth knew no other): gmdls= naming another
+ * file is passed over (logged) for the system's, and no SoundFont is looked for */
+static const char *gm_lookup(char *path, int *done, int ms)
+{
+    if (*done) return path;
     char cand[8 + sizeof(linux_gm_sf2) / sizeof(linux_gm_sf2[0])][MAX_PATH], tmp[MAX_PATH];
     int n = 0;
     if (g_cfg.gm_dls[0]) {
@@ -1286,7 +1309,7 @@ const char *dm_gm_dls_path(void)
         /* (room for the name: a path cut near MAX_PATH had it copied past tmp) */
         if (sl && (size_t)(sl + 1 - tmp) + sizeof("gm.dls") <= MAX_PATH) { strcpy(sl + 1, "gm.dls"); lstrcpynA(cand[n++], tmp, MAX_PATH); }
     }
-    {   /* Wine's own conversion of a Linux path to its DOS name (normally Z:\usr\...) */
+    if (!ms) {  /* Wine's own conversion of a Linux path to its DOS name (normally Z:\usr\...) */
         WCHAR *(CDECL *dosname)(LPCSTR) = (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "wine_get_dos_file_name");
         for (size_t i = 0; dosname && i < sizeof(linux_gm_sf2) / sizeof(linux_gm_sf2[0]); i++) {
             WCHAR *w = dosname(linux_gm_sf2[i]);
@@ -1297,10 +1320,20 @@ const char *dm_gm_dls_path(void)
     }
     for (int i = 0; i < n; i++) {
         int ok = file_exists(cand[i]);
-        LOG_INFO("music: GM collection candidate %s: %s", cand[i], ok ? "found" : "not found");
-        if (ok) { lstrcpynA(path, cand[i], MAX_PATH); return path; }
+        if (ok && ms && !is_ms_gm(cand[i])) {
+            LOG_INFO("midi: %s is not Microsoft's gm.dls: passed over, as midisynth=xp plays only that", cand[i]);
+            continue;
+        }
+        LOG_INFO("%s: GM collection candidate %s: %s", ms ? "midi" : "music", cand[i], ok ? "found" : "not found");
+        if (ok) { lstrcpynA(path, cand[i], MAX_PATH); *done = 1; return path; }
     }
-    lstrcpynA(path, cand[0], MAX_PATH);
-    LOG_INFO("music: no gm.dls found; set gmdls= in reAL.ini to a DLS or SoundFont file");
+    /* (none: the first candidate, to be logged as not opened; with ms nothing, as that one may be a file passed over) */
+    if (ms) path[0] = 0; else lstrcpynA(path, cand[0], MAX_PATH);
+    if (ms) LOG_INFO("midi: Microsoft's gm.dls not found; midisynth=xp plays only that (copy it from Windows)");
+    else LOG_INFO("music: no gm.dls found; set gmdls= in reAL.ini to a DLS or SoundFont file");
+    *done = 1;
     return path;
 }
+
+const char *dm_gm_dls_path(void)    { static char path[MAX_PATH]; static int done; return gm_lookup(path, &done, 0); }
+const char *dm_gm_dls_path_ms(void) { static char path[MAX_PATH]; static int done; return gm_lookup(path, &done, 1); }

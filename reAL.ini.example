@@ -108,7 +108,9 @@ logeax=false
 ; midisynth=xp makes it sound as Windows XP's synth (6 dB louder, no reverb even with midireverb=true; a
 ; note released at once rings on, copies of a note struck together overlap; resampled as XP did it; 46 ms
 ; later; with fixes=false loud music clips as XP's did, not limited) instead of Windows Vista's and later's
-; (midisynth=vista, the default).
+; (midisynth=vista, the default). It plays only Microsoft's own gm.dls, the set XP's synth was made for:
+; gmdls= naming a copy of it is used, another file is passed over (the log says so) for the system's gm.dls,
+; and without one the MIDI music has no instruments. reDM's DirectMusic still takes gmdls= as it is.
 ;midi=true
 ;midisynth=xp
 ;midireverb=true

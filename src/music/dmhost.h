@@ -103,5 +103,6 @@ int dm_host_reverb_set(dm_host *h, float ingain, float mix, float time, float hf
 /* a collection file through the process-wide cache; the caller gets a reference (dls_release) */
 dm_collection *dm_collection_from_file(const char *path, int gm);
 const char *dm_gm_dls_path(void);          /* gm.dls: reAL.ini [Music] GMDLS, else the system's */
+const char *dm_gm_dls_path_ms(void);       /* the same, taking only Microsoft's gm.dls (midisynth=xp); "": none */
 
 #endif
