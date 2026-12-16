@@ -707,8 +707,9 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
     }
     const int loaded = SUCCEEDED(hr);
     const int partial = g && g->partial;
+    /* (a WAV file's guid, name and version stay out of the segment's descriptor, through the loader or not: dmime's
+     * Load takes a segment form's only; its ParseDescriptor gives the WAV's, segtest load) */
     if (g && loaded && riff && !memcmp(b + 8, "DMSG", 4)) rm_desc_from_form(b + 12, n - 12, &s->desc);
-    else if (g && loaded && riff && !memcmp(b + 8, "WAVE", 4)) wave_desc_of(b, n, &s->desc);
     free(b);
     if (!g) {                               /* (nothing loaded: the segment emptied) */
         if (!(g = dm_segment_new())) return E_OUTOFMEMORY;

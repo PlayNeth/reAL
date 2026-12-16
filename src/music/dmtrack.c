@@ -447,7 +447,7 @@ static int sysex_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start, m
         if (end <= it->mt) return DM_OK;
         if (it->mt < start && !seek) break;
         dm_pmsg *m = pm_alloc(pf, 0x40 + it->len);
-        if (!m) break;
+        if (!m) return DMUS_S_END;          /* (7731b7a1: a message that can't be had ends the track) */
         m->sx_data = malloc(it->len ? it->len : 1);
         if (m->sx_data) memcpy(m->sx_data, it->data, it->len);
         m->sx_len = it->len;

@@ -1294,12 +1294,14 @@ static void pch_reset(dm_perf *pf, pchentry *e, rtime_t rt, int gm)
     }
     pf->latfloor = rt + 600000;
 }
-/* 7730a313: every assigned PChannel (a group) set back, after what the ports have is sent */
+/* 7730a313: every assigned PChannel (a group) set back, after what the ports have is sent, and the resets sent at once
+ * (7730a376) */
 static void pch_reset_all(dm_perf *pf, rtime_t rt)
 {
     flush_ports(pf);
     for (pchblock *b = pf->blocks; b; b = b->next)
         for (int i = 0; i < 16; i++) if (b->e[i].group) pch_reset(pf, &b->e[i], rt, 1);
+    flush_ports(pf);
 }
 
 /* ------------------------------------------------------------------ the output tool */
@@ -1871,7 +1873,13 @@ keep:
 drop:
         if (x->hflags & HF_ARMED) continue;
         if (!x->tool) { x->hflags |= HF_MARK; continue; }
-        if (!invalidatable(x)) continue;
+        if (x->type == PT_WAVE) {               /* 77309981 */
+            if (x->w_flags & WAVEF_OFF) {       /* a wave's off is kept: brought forward to the cut, unless it may not be */
+                if (invalidatable(x) && cut < x->rt) { x->hflags |= HF_REQUEUE; x->rt = cut; x->mt = R2M(pf, cut); }
+                continue;
+            }
+            /* (a wave still to start is dropped and flushed, DMUS_WAVEF_NOINVALIDATE or not) */
+        } else if (!invalidatable(x)) continue;
         x->hflags |= HF_MARK;
         x->flags |= PF_TOOL_FLUSH;
         tool_flush(pf, x, x->rtlast < cut ? cut : x->rtlast + 10000);   /* hdr+0x10: the time it was last processed */

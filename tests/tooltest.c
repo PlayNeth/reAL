@@ -697,6 +697,38 @@ static void flushes(void)
     IDirectMusicGraph_Release(pg);
     ngraphs = 0;
     nlog = 0;
+
+    /* wave messages: a wave still to start is dropped and flushed even with DMUS_WAVEF_NOINVALIDATE (77309981); a
+     * wave's off is kept.  One tool each, freeing what it gets (no wave behind these to play) */
+    printf("flush waves\n");
+    static const struct { BYTE flags; const char *what; } w[] = {
+        { 0, "wave" }, { DMUS_WAVEF_NOINVALIDATE, "wave noinvalidate" },
+        { DMUS_WAVEF_OFF, "wave off" }, { DMUS_WAVEF_OFF | DMUS_WAVEF_NOINVALIDATE, "wave off noinvalidate" },
+    };
+    tool *W[4];
+    IDirectMusicPerformance8_GetTime(perf, &now, NULL);
+    for (unsigned k = 0; k < 4; k++) {
+        char nm[8];
+        snprintf(nm, sizeof(nm), "W%u", k);
+        W[k] = new_tool(nm, FALSE, DMUS_PMSGF_TOOL_ATTIME, 0, NULL);
+        W[k]->act = ACT_FREE;
+        DMUS_WAVE_PMSG *m = NULL;
+        if (FAILED(IDirectMusicPerformance8_AllocPMsg(perf, sizeof(*m), (DMUS_PMSG **)&m)) || !m) { printf("  %s: no message\n", w[k].what); continue; }
+        m->dwType = DMUS_PMSGT_WAVE; m->rtTime = now + 30000000; m->dwFlags = DMUS_PMSGF_REFTIME | DMUS_PMSGF_TOOL_ATTIME;
+        m->dwPChannel = 0; m->bFlags = w[k].flags; m->rtDuration = 10000000;
+        m->pTool = TI(W[k]); IDirectMusicTool_AddRef(m->pTool);
+        printf("  %s send %08lx\n", w[k].what, IDirectMusicPerformance8_SendPMsg(perf, (DMUS_PMSG *)m));
+    }
+    Sleep(300);
+    printf("  invalidate %08lx\n", IDirectMusicPerformance8_Invalidate(perf, 0, 0));
+    /* (a second in: an off brought forward to the cut has been through its tool, one that may not be is 2 s off) */
+    Sleep(1000);
+    for (unsigned k = 0; k < 4; k++)
+        printf("  %s: soon processed %ld flushes %ld\n", w[k].what, W[k]->processed, W[k]->flushes);
+    Sleep(2500);
+    for (unsigned k = 0; k < 4; k++)
+        printf("  %s: processed %ld flushes %ld\n", w[k].what, W[k]->processed, W[k]->flushes);
+    nlog = 0;
 }
 
 /* ------------------------------------------------------------------ loading a graph ('DMTG') */

@@ -143,7 +143,7 @@ static const GUID UNKNOWN_CLASS = { 0x8f6d1a10, 0x1600, 0x4000, { 0x80, 0, 0, 0,
 /* the kinds of data: what = 0 header only, 1 no header, 2 an unknown form, 3 three bytes, 4 a track header with
  * neither chunk id nor type, 5 a track of an unknown class, 6 a tempo track and a name, category and version,
  * 7 nothing, 8 a track list with a short header, 9 a lyrics track with no data, 10 twelve bytes that are no form,
- * 11 a MIDI file (one bar of 4/4 at 96 ticks a beat, a note in it) */
+ * 11 a MIDI file (one bar of 4/4 at 96 ticks a beat, a note in it), 12 a WAV file with a guid, version and name */
 static void make(buf *f, int what)
 {
     f->n = 0;
@@ -154,6 +154,23 @@ static void make(buf *f, int what)
         static const BYTE mid[] = { 'M','T','h','d', 0,0,0,6, 0,0, 0,1, 0,96, 'M','T','r','k', 0,0,0,13,
                                     0x00, 0x90, 60, 100, 0x60, 0x80, 60, 0, 0x81, 0x40, 0xff, 0x2f, 0 };
         put(f, mid, sizeof(mid));
+        return;
+    }
+    if (what == 12) {
+        static const GUID g = { 0x12345678, 9, 10, { 11, 12, 13, 14, 15, 16, 17, 18 } };
+        WAVEFORMATEX wf = { WAVE_FORMAT_PCM, 1, 22050, 22050, 1, 8, 0 };
+        DWORD v[2] = { 0x00050006, 0x00070008 };
+        BYTE pcm[200];
+        memset(pcm, 0x80, sizeof(pcm));
+        DWORD r = open_ck(f, "RIFF", "WAVE");
+        ck(f, "fmt ", &wf, 16);
+        ck(f, "guid", &g, 16);
+        ck(f, "vers", v, 8);
+        DWORD l = open_ck(f, "LIST", "INFO");
+        ck(f, "INAM", "wavname", 8);
+        close_ck(f, l);
+        ck(f, "data", pcm, sizeof(pcm));
+        close_ck(f, r);
         return;
     }
     DWORD r = open_ck(f, "RIFF", what == 2 ? "XXXX" : "DMSG");
@@ -185,12 +202,12 @@ static void make(buf *f, int what)
 }
 static const char *const kinds[] = { "header only", "no header", "unknown form", "three bytes", "track header without ids",
                                      "unknown track class", "tempo track and descriptor", "empty", "short track header",
-                                     "lyrics track without data", "no form", "a MIDI file" };
+                                     "lyrics track without data", "no form", "a MIDI file", "a WAV file" };
 static void load(void)
 {
     buf f;
     IUnknown *u;
-    for (int what = 0; what < 12; what++) {
+    for (int what = 0; what < 13; what++) {
         IDirectMusicSegment8 *s = newseg();
         IPersistStream *ps = NULL;
         IDirectMusicSegment8_QueryInterface(s, &IID_IPersistStream, (void **)&ps);
@@ -250,6 +267,33 @@ static void load(void)
     IDirectMusicSegment8 *s = newseg();
     printf("GetAudioPathConfig(NULL) %08lx\n", IDirectMusicSegment8_GetAudioPathConfig(s, NULL));
     IDirectMusicSegment8_Release(s);
+    /* the WAV file through the loader: what its descriptor holds then */
+    make(&f, 12);
+    char tmp[MAX_PATH], path[MAX_PATH];
+    GetTempPathA(MAX_PATH, tmp);
+    snprintf(path, sizeof(path), "%ssegtest_wav.wav", tmp);
+    FILE *o = fopen(path, "wb");
+    if (o) { fwrite(f.b, 1, f.n, o); fclose(o); }
+    WCHAR wpath[MAX_PATH];
+    MultiByteToWideChar(CP_ACP, 0, path, -1, wpath, MAX_PATH);
+    IDirectMusicLoader8 *ld = NULL;
+    CoCreateInstance(&CLSID_DirectMusicLoader, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicLoader8, (void **)&ld);
+    s = NULL;
+    HRESULT hr = ld ? IDirectMusicLoader8_LoadObjectFromFile(ld, &CLSID_DirectMusicSegment, &IID_IDirectMusicSegment8, wpath, (void **)&s) : E_FAIL;
+    printf("loader: a WAV file %08lx\n", hr);
+    if (s) {
+        IDirectMusicObject *ob = NULL;
+        DMUS_OBJECTDESC d;
+        memset(&d, 0, sizeof(d)); d.dwSize = sizeof(d);
+        IDirectMusicSegment8_QueryInterface(s, &IID_IDirectMusicObject, (void **)&ob);
+        hr = ob ? IDirectMusicObject_GetDescriptor(ob, &d) : E_FAIL;
+        printf("  desc %08lx valid %lx name '%ls' version %lx.%lx guid %08lx\n", hr, d.dwValidData, d.wszName,
+               d.vVersion.dwVersionMS, d.vVersion.dwVersionLS, d.guidObject.Data1);
+        if (ob) IDirectMusicObject_Release(ob);
+        IDirectMusicSegment8_Release(s);
+    }
+    if (ld) IDirectMusicLoader8_Release(ld);
+    DeleteFileA(path);
 }
 static void desc(void)
 {
