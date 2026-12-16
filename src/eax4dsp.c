@@ -1393,6 +1393,7 @@ static const double vm_phonemes[30][8] = {   /* .rdata 0x100a70f0: 4 formant fre
     { 350.0, 1650.0, 2500.0, 3800.0, 4.0, 7.0, 21.0, 20.0 },
 };
 
+#define VM_MARGIN 0.1       /* (the phonemes keep 0.7026 or more at 44.1 kHz; mixing two at 0.1 reaches 0.075) */
 static void vm_set(fx_vmorph *v, uint32_t ph, int32_t coarse, float *f, float *q)   /* fns 0x100569d0 / 0x10056a80 */
 {
     if (ph > 29) ph = 29;
@@ -1402,6 +1403,15 @@ static void vm_set(fx_vmorph *v, uint32_t ph, int32_t coarse, float *f, float *q
         float a = (float)((double)hz * 3.1415927410125732 * tune / v->fs);
         f[j] = (float)(2.0 * (float)sin(a));
         q[j] = (float)(1.0 / vm_phonemes[ph][4 + j]);
+        /* reAL: a formant filter (a Chamberlin state variable filter) is stable while 0 < F and F * F + 2 * F * Q < 4.
+         * At 44.1 kHz and up, where ALchemy ran, every phoneme at every coarse tuning keeps 0.7 or more of that
+         * margin; at lower device rates a high formant tuned up can pass the bound (or, at the sample rate and above,
+         * turn F negative), and the output overflowed to inf/NaN.  Only those are changed: F is held 0.1 inside the
+         * bound (the mix of two phonemes the LFO makes then stays inside it too), and a formant at or above the
+         * sample rate gets F = 0, the limit it tends to there (silent). */
+        const double fmax = sqrt((double)q[j] * q[j] + 4.0 - VM_MARGIN) - q[j];
+        if (!(f[j] > 0.0f)) f[j] = 0.0f;
+        else if (f[j] > fmax) f[j] = (float)fmax;
     }
 }
 
