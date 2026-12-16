@@ -35,13 +35,21 @@ int main(int argc, char **argv)
                 const unsigned blk = ch * bits / 8;
                 dsfx *f = dsfx_new(k);
                 if (!f) { fprintf(stderr, "fuzz_dsfx: no effect of kind %d\n", k); return 1; }
-                /* (I3DL2 always with the ring fix: the original never returns at rates too low for its ring) */
-                dsfx_set_fixes(f, (rnd() & 1 ? 0 : ~0u) | (k == DSFX_I3DL2 ? DSFX_FIX_I3DL2_RING : 0));
+                /* (I3DL2 always with the ring fix: the original never returns at rates too low for its lines.  Its
+                 * NaNs, the HF filter's root and the quality set through SetParam, are run too, with each fix alone
+                 * now and then: float output is checked for them only with both their fixes, as without either XP's
+                 * own output can be NaN) */
+                const uint32_t i3nan = DSFX_FIX_I3DL2_HFROOT | DSFX_FIX_I3DL2_SETQUALITY;
+                uint32_t fixes = rnd() & 1 ? 0 : ~0u;
+                if (k == DSFX_I3DL2) {      /* (and each of the two alone, now and then) */
+                    if (fixes && rnd() % 3 == 0) fixes &= ~(rnd() & 1 ? DSFX_FIX_I3DL2_HFROOT : DSFX_FIX_I3DL2_SETQUALITY);
+                    fixes |= DSFX_FIX_I3DL2_RING;
+                }
+                dsfx_set_fixes(f, fixes);
+                const int checkfin = k != DSFX_I3DL2 || (fixes & i3nan) == i3nan;
                 if (dsfx_set_format(f, tag, ch, rates[ri], bits) < 0) { dsfx_free(f); continue; }
                 runs++;
-                /* (not I3DL2's quality through SetParam: XP's code then runs the odd qualities into inf/NaN at every
-                 * rate, which SetQuality doesn't; an open question, see docs/STATUS.md) */
-                const int np = dsfx_nparams(k) - (k == DSFX_I3DL2);
+                const int np = dsfx_nparams(k);
                 for (int it = 0; it < kiters; it++) {
                     if (rnd() % 3 == 0) {
                         float v = rnd() & 1 ? frand(-200, 20000) : frand(-2, 5);
@@ -61,8 +69,7 @@ int main(int argc, char **argv)
                     if (tag == 3) for (uint32_t i = 0; i < n * ch; i++) { float v = frand(-1.5f, 1.5f); memcpy(buf + 4 * i, &v, 4); }
                     else for (uint32_t i = 0; i < n * blk; i++) buf[i] = (uint8_t)rnd();
                     dsfx_process_at(f, buf, n, (int64_t)it * 30000);
-                    /* (I3DL2 below 1 kHz: the original's reverb gives inf/NaN at about 100-200 Hz, left as it is) */
-                    if (tag == 3 && !(k == DSFX_I3DL2 && rates[ri] < 1000))
+                    if (tag == 3 && checkfin)
                         for (uint32_t i = 0; i < n * ch; i++) {
                             float v;
                             memcpy(&v, buf + 4 * i, 4);

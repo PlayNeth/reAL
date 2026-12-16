@@ -13145,7 +13145,7 @@ L_6ca5a206:
     ST(0) = ST(0) * ST(4);   /* 6ca5a238 fmul st,st(4) */
     ST(0) = ST(0) * 4.0;   /* 6ca5a23a fmul QWORD PTR ds:0x6ca43128 */
     ST(1) = ST(1) + ST(0); FPOP();   /* 6ca5a240 faddp st(1),st */
-    ST(0) = x87_sqrt(ST(0));   /* 6ca5a242 fsqrt  */
+    ST(0) = hf_sqrt(c, ST(0));   /* 6ca5a242 fsqrt  */
     { long double t = ST(0); ST(0) = ST(1); ST(1) = t; }   /* 6ca5a244 fxch st(1) */
     ST(0) = ST(0) + ST(0);   /* 6ca5a246 fadd st(0),st */
     ST(0) = ST(0) - 2.0;   /* 6ca5a248 fsub QWORD PTR ds:0x6ca419f8 */

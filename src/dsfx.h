@@ -55,6 +55,11 @@ void dsfx_discontinuity(dsfx *f);
                                      * 1 Hz) */
 #define DSFX_FIX_I3DL2_RING 8       /* I3DL2 passes the data through unchanged at rates too low for its delay lines (the
                                      * original loops for ever there: up to about 200 Hz, 670 Hz at qualities 1, 3) */
+#define DSFX_FIX_I3DL2_HFROOT 16    /* I3DL2's HF filter at an HF reference that is a multiple of its rate (11025 at
+                                     * 22050 Hz, at half rate): a root rounding took below 0 is taken as 0 (the
+                                     * original's NaN fills the output) */
+#define DSFX_FIX_I3DL2_SETQUALITY 32 /* I3DL2's quality changed from even to odd through IMediaParams::SetParam goes on as
+                                     * SetQuality does (the original runs it on the even one's coefficients, into NaN) */
 void dsfx_set_fixes(dsfx *f, uint32_t fixes);
 /* IDirectSoundFXI3DL2Reverb's own methods (I3DL2 only: Windows XP's reverb, src/i3dl2.c) */
 int dsfx_i3dl2_set_preset(dsfx *f, uint32_t preset);

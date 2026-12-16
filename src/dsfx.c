@@ -1037,7 +1037,10 @@ void dsfx_set_fixes(dsfx *f, uint32_t fixes)
         i3dl2 *n = i3dl2_new(fx);
         if (n) { i3dl2_free(f->u.i3); f->u.i3 = n; }
     }
-    if (f->kind == DSFX_I3DL2) i3dl2_set_fixes(f->u.i3, fixes & DSFX_FIX_I3DL2_RING ? I3DL2_FIX_RING : 0);
+    if (f->kind == DSFX_I3DL2)
+        i3dl2_set_fixes(f->u.i3, (fixes & DSFX_FIX_I3DL2_RING ? I3DL2_FIX_RING : 0) |
+                                 (fixes & DSFX_FIX_I3DL2_HFROOT ? I3DL2_FIX_HFROOT : 0) |
+                                 (fixes & DSFX_FIX_I3DL2_SETQUALITY ? I3DL2_FIX_SETQUALITY : 0));
     f->fixes = fixes;
 }
 int dsfx_i3dl2_set_preset(dsfx *f, uint32_t p) { return f->kind == DSFX_I3DL2 ? i3dl2_set_preset(f->u.i3, p) : DSFX_E_INVALIDARG; }

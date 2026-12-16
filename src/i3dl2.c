@@ -50,6 +50,13 @@ struct i3dl2 {
     unsigned block;                 /* bytes per frame */
 };
 
+/* 6ca5a242's fsqrt (the HF filter's coefficient): with the fix, a radicand rounding took below 0 has the root of 0 */
+static long double hf_sqrt(i3m *c, long double v)
+{
+    if ((((i3dl2 *)c)->fixes & I3DL2_FIX_HFROOT) && v < 0.0L) v = 0.0L;
+    return x87_sqrt(v);
+}
+
 #include "i3dl2.inc"
 
 /* ------------------------------------------------------------------ the arena's heap */
@@ -206,7 +213,8 @@ i3dl2 *i3dl2_new(uint32_t fixes)
 
 void i3dl2_set_fixes(i3dl2 *r, uint32_t fixes)
 {
-    r->fixes = (r->fixes & ~I3DL2_FIX_RING) | (fixes & I3DL2_FIX_RING);
+    const uint32_t live = I3DL2_FIX_RING | I3DL2_FIX_HFROOT | I3DL2_FIX_SETQUALITY;
+    r->fixes = (r->fixes & ~live) | (fixes & live);
 }
 
 void i3dl2_free(i3dl2 *r)
@@ -242,13 +250,24 @@ int i3dl2_set_format(i3dl2 *r, unsigned tag, unsigned ch, unsigned rate, unsigne
     return hr < 0 ? hr : 0;
 }
 
+/* SetParam.  The quality (index 12) is only stored: the kernels read it as they go, so a change from an even quality
+ * to an odd one runs at once on the coefficients the odd qualities' own code had for an even one, which grow into NaN.
+ * SetQuality (6ca5aa90) is this SetParam followed by GetAllParameters and SetAllParameters, which work them out for the
+ * quality; with I3DL2_FIX_SETQUALITY such a change goes on as SetQuality does.  (From odd to odd, or to an even
+ * quality, the original runs as it should and nothing changes.) */
 int i3dl2_set_param(i3dl2 *r, int i, float v)
 {
+    i3m *c = &r->m;
     uint32_t b;
     memcpy(&b, &v, 4);
+    const int wasodd = M8(A_OBJ + O_QUALITY) & 1;
     unsigned short cw = x87_enter();
     int hr = (int)CALL(r, 0x6ca66630u, 0, A_OBJ + O_PARAMS, (uint32_t)i, b);
     x87_leave(cw);
+    if (hr >= 0 && i == 12 && (r->fixes & I3DL2_FIX_SETQUALITY) && !wasodd && (M8(A_OBJ + O_QUALITY) & 1)) {
+        uint8_t p[48];
+        if (i3dl2_get_all(r, p) >= 0) hr = i3dl2_set_all(r, p);
+    }
     return hr;
 }
 float i3dl2_get_param(const i3dl2 *r, int i)
@@ -323,8 +342,8 @@ void i3dl2_discontinuity(i3dl2 *r)
  * +0x174) while more than a block is left, then on the rest: the kernels see those blocks (which shows in 8-bit
  * at half rate, where the sample a block owes from the last is written from the low byte) */
 /* every delay line the quality runs has a length: the wrap-around loops ("sub eax,ecx" while not below the length,
- * "add eax,ecx" while negative) never end on a line of length 0, which the original makes at low rates.  (Just above
- * those rates, about 100-200 Hz, some settings give inf/NaN instead; that is left as the original has it.) */
+ * "add eax,ecx" while negative) never end on a line of length 0, which the original makes at low rates.  (The NaNs
+ * just above those rates, about 100-200 Hz, are the HF filter's: I3DL2_FIX_HFROOT.) */
 static int lines_ok(i3dl2 *r)
 {
     i3m *c = &r->m;

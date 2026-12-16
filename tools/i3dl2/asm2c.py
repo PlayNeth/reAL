@@ -279,6 +279,8 @@ def translate(fa):
             elif mn == 'fnstsw':
                 L.append('c->eax = (c->eax & 0xffff0000u) | c->fsw;')
             elif mn == 'fcos': L.append('ST(0) = x87_cos(ST(0));')
+            elif mn == 'fsqrt' and a == 0x6ca5a242:   # (the HF filter's root, which rounding can take below 0: i3dl2.c)
+                L.append('ST(0) = hf_sqrt(c, ST(0));')
             elif mn == 'fsqrt': L.append('ST(0) = x87_sqrt(ST(0));')
             elif mn == 'fldz': L.append('FPUSH(0.0L);')
             elif mn == 'fld1': L.append('FPUSH(1.0L);')
