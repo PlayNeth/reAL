@@ -416,7 +416,11 @@ code wasn't read; ALchemy itself, case by case (alprobe) and over 383 + 383 fuzz
   (`DSFX_FIX_ECHO_PANDELAY`); I3DL2 runs at the quality GetQuality reports (2) until SetQuality, where XP runs at
   half rate (`DSFX_FIX_I3DL2_QUALITY`); I3DL2 leaves the data unchanged at rates too low for its delay lines, where
   XP's code makes a line of length 0 and its wrap-around loops never end (up to about 200 Hz, and about 670 Hz at
-  the odd qualities: `DSFX_FIX_I3DL2_RING`).
+  the odd qualities: `DSFX_FIX_I3DL2_RING`); I3DL2's HF filter takes the root of 0 where XP's rounding takes it below
+  0 and fills the output with NaN, at an HF reference that is a multiple of the rate the reverb runs at (11025 at
+  22050 Hz, half rate, with room HF at -1000 for one; also the 100-200 Hz NaNs: `DSFX_FIX_I3DL2_HFROOT`); the
+  quality changed from even to odd through IMediaParams::SetParam goes on as SetQuality does, where XP runs the odd one
+  on coefficients worked out for the even one, into NaN (`DSFX_FIX_I3DL2_SETQUALITY`).
 
 **The configurator** (`config/reALcfg.c`, `build/reALcfg.exe`): what ALchemy's program is to ALchemy. Plain Win32 in
 one C file, no runtime beside it, built by `build.sh` with everything else; it runs on Windows and under Wine.
@@ -1375,10 +1379,28 @@ files, loaded at every output rate, looked up and rendered).  An ASan DLL doesn'
 - I3DL2 at rates too low for its delay lines (up to about 200 Hz, about 670 Hz at the odd qualities): XP's code
   makes a line of length 0 and its wrap-around loops never end. With fixes the data passes through unchanged there
   (DSFX_FIX_I3DL2_RING); everywhere XP returns, the output is the same.
-- Left as XP's code has them, open: just above those rates (about 100-200 Hz) some settings make I3DL2's float output
-  inf/NaN, which then stays in its lines; and quality 1 or 3 set through IMediaParams::SetParam (index 12) instead
-  of SetQuality gives inf/NaN at every rate (SetQuality's path is fine). XP's own dsdmo.dll wasn't at hand to
-  confirm under dmgt that the original does the same (`tools/dsfx/cmp.sh` with `DMDIR` on XP's DLLs).
+- Left open at 2.2.4, settled in 2.3.0 against XP's own dsdmo.dll (`tools/dsfx/cmp.sh` with `DMDIR` on it): both
+  are XP's.
+  - Quality 1 or 3 set through IMediaParams::SetParam (index 12): XP's output is inf/NaN too. SetParam only stores
+    the quality, and the kernels read it as they go; SetQuality (6ca5aa90) is that SetParam followed by
+    GetAllParameters and SetAllParameters, which work out the coefficients for it. Changed from an even quality to an
+    odd one by SetParam alone, the odd quality's own code runs at once on coefficients worked out for an even one (NaN
+    after an Init at an even quality, wrong values after a SetAllParameters at one), and its output grows into NaN
+    unless a SetAllParameters (SetQuality, SetPreset) comes first. From odd to odd, or to an even quality, it runs as
+    it should. With fixes the change from even to odd goes on as SetQuality does (`DSFX_FIX_I3DL2_SETQUALITY`): its
+    output is then SetQuality's, bit for bit, and nothing else changes (3000 random runs of qualities, presets,
+    parameters and discontinuities: none left with NaN; the only runs that differ from the fixes off are those with
+    such a change). On that broken path XP's first blocks also depend on what its heap held, so reAL's differ there
+    from XP's (2.2.4 the same).
+  - The NaNs at about 100-200 Hz: the HF filter's coefficient (6ca5a1a0) takes `fsqrt` of a value that is 0 when the
+    HF reference is a multiple of the rate the reverb runs at, and rounding can take it below 0. At 100 Hz (200-201
+    at half rate) that happens with the default reference of 5000 Hz, and at ordinary rates with references such as
+    11025 at 22050 Hz (half rate, XP's own default state) and room HF at -1000 or -9500: XP's dsdmo fills the output
+    with NaN the same. With fixes the root of such a value is 0 (`DSFX_FIX_I3DL2_HFROOT`, a hook on that one
+    instruction: `tools/i3dl2/asm2c.py` emits `hf_sqrt`); every other setting is unchanged, as only these gave NaN.
+  - dmgt runs the effect on the program's main thread, which Wine starts at 64-bit precision (0x37f), where
+    DirectSound's mixer thread is at 53 (0x27f, as `x87_enter`): at 100-201 Hz XP's dsdmo gave silence there, and
+    reAL's translation gives the same at 0x37f. Comparisons of the edge cases have to keep that in mind.
 - The EAX 4 vocal morpher's formant filters (Chamberlin state variable filters, stable while 0 < F and
   F² + 2FQ < 4): below 44.1 kHz a high formant tuned up can pass that bound, and the output overflowed to inf/NaN.
   Only such a filter is changed: F is held 0.1 inside the bound (the LFO's mix of two phonemes then stays inside
