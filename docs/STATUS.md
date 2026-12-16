@@ -414,7 +414,9 @@ code wasn't read; ALchemy itself, case by case (alprobe) and over 383 + 383 fuzz
   Notes in `docs/i3dl2_notes.md`.
 - Fixes (off with `REAL_NOFIXES` / `REDM_NOFIXES`): Echo keeps a PanDelay set before Play
   (`DSFX_FIX_ECHO_PANDELAY`); I3DL2 runs at the quality GetQuality reports (2) until SetQuality, where XP runs at
-  half rate (`DSFX_FIX_I3DL2_QUALITY`).
+  half rate (`DSFX_FIX_I3DL2_QUALITY`); I3DL2 leaves the data unchanged at rates too low for its delay lines, where
+  XP's code makes a line of length 0 and its wrap-around loops never end (up to about 200 Hz, and about 670 Hz at
+  the odd qualities: `DSFX_FIX_I3DL2_RING`).
 
 **The configurator** (`config/reALcfg.c`, `build/reALcfg.exe`): what ALchemy's program is to ALchemy. Plain Win32 in
 one C file, no runtime beside it, built by `build.sh` with everything else; it runs on Windows and under Wine.
@@ -1361,6 +1363,33 @@ of memory that isn't the object's changes is changed unconditionally; anything e
   `mix_inner_mc` (whether ALchemy filters it is unknown); a script's engine freed while another script is calling
   into it (garbage collection or a reload during a cross-script call); MCI_WAIT on Wine's mciseq opening the MIDI
   mapper at the hook's depth.
+
+**After 2.2.3: the sanitizers' gaps.** The DirectMusic suite on the UBSan DLL (`UBSAN=1 ./build.sh`), and three new
+native fuzzers in `tests/san.sh`: `fuzz_eax4` (the EAX 4 effects at every device rate up to 768 kHz), `fuzz_dsfx` (the
+DirectSound effects in every format, rate 100 Hz-200 kHz, with envelopes) and `fuzz_hrtf` (mutated reAL_hrtf.bin
+files, loaded at every output rate, looked up and rendered).  An ASan DLL doesn't run under Wine 9.0: ASan's fixed
+32-bit shadow range ([0x2fff0000, 0x3fffffff]) is already mapped in a Wine process.
+- Unchanged on x86, undefined in C: the COM layer's and the loader's RIFF parsers read sizes and ids with `riff_u32`
+  instead of DWORD casts at unaligned offsets; a DMUS_TEMPO_PARAM is copied in and out by memcpy (an application's
+  may be only 4-byte aligned); `_ftol`'s out-of-range (and NaN) result is the x87's integer indefinite, written out.
+- I3DL2 at rates too low for its delay lines (up to about 200 Hz, about 670 Hz at the odd qualities): XP's code
+  makes a line of length 0 and its wrap-around loops never end. With fixes the data passes through unchanged there
+  (DSFX_FIX_I3DL2_RING); everywhere XP returns, the output is the same.
+- Left as XP's code has them, open: just above those rates (about 100-200 Hz) some settings make I3DL2's float output
+  inf/NaN, which then stays in its lines; and quality 1 or 3 set through IMediaParams::SetParam (index 12) instead
+  of SetQuality gives inf/NaN at every rate (SetQuality's path is fine). XP's own dsdmo.dll wasn't at hand to
+  confirm under dmgt that the original does the same (`tools/dsfx/cmp.sh` with `DMDIR` on XP's DLLs).
+- The EAX 4 vocal morpher's formant filters (Chamberlin state variable filters, stable while 0 < F and
+  F² + 2FQ < 4): below 44.1 kHz a high formant tuned up can pass that bound, and the output overflowed to inf/NaN.
+  Only such a filter is changed: F is held 0.1 inside the bound (the LFO's mix of two phonemes then stays inside
+  it), and a formant at or above the sample rate gets F = 0, where F tends there. At 44.1 kHz and up every phoneme
+  at every tuning keeps 0.7026 or more, so nothing changes there.
+- reAL_hrtf.bin: coefficients of 2^20 or more are zeroed as non-finite ones are (they overflowed to inf in the
+  lookup and the resampling).
+- `tools/fuzz/native.py` (styles, chord maps and other dependencies, then segments; about 244,000 runs) found one
+  loop with no end, the original's: a tempo track playing in clock time with a next time millions of milliseconds
+  on, which dmime's 32-bit multiply by 10000 wraps to a time behind the current one, and the tempo scan goes round
+  between them. It ends under DM_FIX_GUARDS.
 
 ## Remaining, in the agreed order
 

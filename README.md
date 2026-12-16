@@ -174,6 +174,7 @@ reAL fixes what ALchemy gets wrong:
   - the AGC compressor keeps its look-ahead after being switched off and on;
   - the vocal morpher's reset no longer zeroes a formant;
   - the chorus and flanger work at 192 kHz;
+  - the vocal morpher stays stable below 44.1 kHz (there a high formant tuned up made its filters overflow to inf/NaN);
   - a slot's volume is applied after the effect.
 - **`fixes`** (on by default): where ALchemy lets through something harmful, reAL refuses a zero 3D distance, as Windows does, and keeps a runaway Doppler shift or volume out of the mix. The output limiter lets nothing through above full scale and turns every speaker down together (ALchemy's lets a sudden loud peak through to be clipped, and limits each speaker on its own, which moves a sound towards the quieter one). It also fixes flaws in Microsoft's DirectSound effects, and gives a game that writes the primary buffer itself a play cursor that moves smoothly instead of in 10 ms steps. `fixes=false` behaves as ALchemy and Microsoft's DirectSound do.
 
