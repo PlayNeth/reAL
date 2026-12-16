@@ -9,7 +9,12 @@
 typedef struct i3dl2 i3dl2;
 #define I3DL2_FIX_QUALITY 1     /* the default quality (2, as GetQuality reports it) is the one that runs; in the
                                  * original the object's own copy stays 0 until SetQuality, so it runs at half rate */
+#define I3DL2_FIX_RING 2        /* Process leaves the data as it is while a delay line it runs has length 0: the
+                                 * original makes such lines at up to about 200 Hz, and up to about 670 Hz at the
+                                 * odd qualities, and its wrap-around loops on them never end */
 i3dl2 *i3dl2_new(uint32_t fixes);
+/* the fixes that can change at any time (I3DL2_FIX_RING) */
+void i3dl2_set_fixes(i3dl2 *r, uint32_t fixes);
 void i3dl2_free(i3dl2 *r);
 /* the format (tag 1: PCM 8/16, tag 3: float 32; mono or stereo): the effect starts over with its parameters */
 int i3dl2_set_format(i3dl2 *r, unsigned tag, unsigned channels, unsigned rate, unsigned bits);

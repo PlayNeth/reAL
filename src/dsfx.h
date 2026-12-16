@@ -53,6 +53,8 @@ void dsfx_discontinuity(dsfx *f);
 #define DSFX_FIX_GARGLE_WRAP 4      /* Gargle's 16-bit product in 64 bits (the original's 32-bit sample x level x 2 wraps,
                                      * a click on loud samples, once the level can pass 32768: above about 65 kHz at
                                      * 1 Hz) */
+#define DSFX_FIX_I3DL2_RING 8       /* I3DL2 passes the data through unchanged at rates too low for its delay lines (the
+                                     * original loops for ever there: up to about 200 Hz, 670 Hz at qualities 1, 3) */
 void dsfx_set_fixes(dsfx *f, uint32_t fixes);
 /* IDirectSoundFXI3DL2Reverb's own methods (I3DL2 only: Windows XP's reverb, src/i3dl2.c) */
 int dsfx_i3dl2_set_preset(dsfx *f, uint32_t preset);

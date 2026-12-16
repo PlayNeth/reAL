@@ -30,6 +30,10 @@
 #define O_KTHIS    0x1f4
 #define O_QUALITY  0x228
 #define O_PRESET   0x3d4
+#define O_LINES    0x3e0            /* the delay lines' lengths: 16 of them 0xc apart, then two more */
+#define O_LINES_Q1 0x470            /* (the 13th and 14th, used only at the odd qualities) */
+#define O_RINGLEN  0x4b8
+#define O_RINGLEN2 0x4c4
 
 typedef struct { uint32_t va, size; } blk;
 
@@ -200,6 +204,11 @@ i3dl2 *i3dl2_new(uint32_t fixes)
     return r;
 }
 
+void i3dl2_set_fixes(i3dl2 *r, uint32_t fixes)
+{
+    r->fixes = (r->fixes & ~I3DL2_FIX_RING) | (fixes & I3DL2_FIX_RING);
+}
+
 void i3dl2_free(i3dl2 *r)
 {
     if (!r) return;
@@ -313,10 +322,23 @@ void i3dl2_discontinuity(i3dl2 *r)
 /* IMediaObjectInPlace::Process (6ca44e70) runs FBRProcess on blocks of 3 ms (at least 16 frames, 6ca45120's
  * +0x174) while more than a block is left, then on the rest: the kernels see those blocks (which shows in 8-bit
  * at half rate, where the sample a block owes from the last is written from the low byte) */
+/* every delay line the quality runs has a length: the wrap-around loops ("sub eax,ecx" while not below the length,
+ * "add eax,ecx" while negative) never end on a line of length 0, which the original makes at low rates.  (Just above
+ * those rates, about 100-200 Hz, some settings give inf/NaN instead; that is left as the original has it.) */
+static int lines_ok(i3dl2 *r)
+{
+    i3m *c = &r->m;
+    const int odd = M8(A_OBJ + O_QUALITY) & 1;
+    for (uint32_t o = O_LINES; o <= O_LINES + 15 * 0xc; o += 0xc)
+        if ((odd || o < O_LINES_Q1 || o > O_LINES_Q1 + 0xc) && (int32_t)M32(A_OBJ + o) <= 0) return 0;
+    return (int32_t)M32(A_OBJ + O_RINGLEN) > 0 && (int32_t)M32(A_OBJ + O_RINGLEN2) > 0;
+}
+
 void i3dl2_process(i3dl2 *r, void *data, uint32_t frames)
 {
     i3m *c = &r->m;
     if (!r->hasfmt || !frames) return;
+    if ((r->fixes & I3DL2_FIX_RING) && !lines_ok(r)) return;
     uint32_t n = frames * r->block;
     if (n > r->scratch_size) {
         heap_delete(r, r->scratch);
