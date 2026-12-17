@@ -89,6 +89,7 @@ int main(int argc, char **argv)
     uint32_t flags = argc > 4 ? strtoul(argv[4], NULL, 0) : 0x280;
 
     g_syn = msynth_new(RATE, 64, 1, 1);
+    msynth_set_fixes(g_syn, MS_FIX_DEFAULT_ARTIC);     /* (an instrument without articulation plays, as in reDM) */
     msynth_set_gain(g_syn, 0);
     msynth_set_mmx(g_syn, 1);
     dls_sink sk = { s_dl, s_ul };

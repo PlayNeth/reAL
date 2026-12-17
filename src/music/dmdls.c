@@ -10,7 +10,8 @@
  *  - the patch is (ulBank << 8) | (ulBank & 0x80000000) | ulInstrument; GM set instruments have
  *    DMUS_INSTRUMENT_GM_INSTRUMENT.
  * Extension chunks and copyright strings, which the synth ignores, are not sent.  dmusic refuses an instrument that
- * uses the last wave of the pool (DMUS_E_INVALIDOFFSET); that bug is not reproduced. */
+ * uses a wave whose data ends the form, the last wave of the pool as a file is laid out (DMUS_E_INVALIDOFFSET); reDM
+ * does so only with its fixes off (dls_set_fixes). */
 #include "dmdls.h"
 #include "riff.h"
 #include <stdlib.h>
@@ -36,7 +37,14 @@ typedef struct {
     blob *arts; int narts;
 } dls_instr;
 
-typedef struct { uint32_t off; const uint8_t *fmt; uint32_t fmtlen; const uint8_t *data; uint32_t len; } dls_wave;
+typedef struct {
+    uint32_t off; const uint8_t *fmt; uint32_t fmtlen; const uint8_t *data; uint32_t len;
+    int atend;                          /* a data chunk (by its size as written) reaching the form's end */
+} dls_wave;
+
+/* fixes of dmusic's flaws: on, except for comparison runs */
+static int g_fixes = 1;
+void dls_set_fixes(int on) { g_fixes = on; }
 
 struct dm_collection {
     volatile long refs;                 /* references (dls_addref / dls_release) */
@@ -205,11 +213,17 @@ dm_collection *dls_load_owned(void *data, size_t size, int gm)
                 const uint8_t *at = c.p;
                 if (!next_chunk(&c, &xid, &x, &xt)) break;
                 if (xid != FCC('L','I','S','T') || xt != FCC('w','a','v','e')) continue;
-                dls_wave w = { (uint32_t)(at - base), NULL, 0, NULL, 0 };
+                dls_wave w = { (uint32_t)(at - base), NULL, 0, NULL, 0, 0 };
                 rd y; uint32_t yid, yt;
                 while (next_chunk(&x, &yid, &y, &yt)) {
                     if (yid == FCC('f','m','t',' ')) { w.fmt = y.p; w.fmtlen = (uint32_t)(y.e - y.p); }
-                    else if (yid == FCC('d','a','t','a')) { w.data = y.p; w.len = (uint32_t)(y.e - y.p); }
+                    else if (yid == FCC('d','a','t','a')) {
+                        w.data = y.p; w.len = (uint32_t)(y.e - y.p);
+                        /* 7718b784: the data's end (its position plus its size as written) must be inside the form,
+                         * [8, 8 + the form's size - 1] (77184071), or the wave does not load */
+                        if ((uint64_t)(y.p - col->data) + riff_u32(y.p - 4) >= 8 + (uint64_t)riff_u32(col->data + 4))
+                            w.atend = 1;
+                    }
                 }
                 if (col->nwaves == col->wavecap) {      /* (grown by doubling: a large bank made it quadratic) */
                     int cap = col->wavecap ? col->wavecap * 2 : 64;
@@ -464,7 +478,20 @@ void *dls_port_download(dls_port *p, dm_collection *c, uint32_t patch, int setpa
     int ii = dls_find(c, patch);
     if (ii < 0) { *hr = DMUS_E_NOT_FOUND; return NULL; }
     const dls_instr *in = &c->ins[ii];
+    /* dmusic loads each region's wave as it builds the download: one whose data ends the form fails to (see
+     * dls_load_owned), and so does the instrument.  reAL's fixes download it */
+    int refuse = 0;
+    if (!g_fixes)
+        for (int k = 0; k < in->nrgn; k++) {
+            int wi = wave_index(c, u32(in->rgn[k].wlnk + 8));
+            if (wi >= 0 && in_ranges(in->rgn[k].rgnh, ranges, nranges) && c->waves[wi].atend) refuse = 1;
+        }
     portcoll *q = port_coll(p, c);
+    if (refuse) {
+        if (q && !q->ninst) port_letgo(q);
+        *hr = (int32_t)0x88781109;      /* DMUS_E_INVALIDOFFSET */
+        return NULL;
+    }
     dlinst *d = q ? calloc(1, sizeof(*d)) : NULL;
     uint32_t *wavid = d ? malloc((c->nwaves + 1) * sizeof(uint32_t)) : NULL;
     if (d) d->waves = malloc((in->nrgn + 1) * sizeof(int));

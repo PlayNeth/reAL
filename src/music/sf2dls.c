@@ -258,13 +258,14 @@ static void articulation(const gens *g, connlist *l)
     if (filt) {
         /* SF2's default velocity -> cutoff modulator: -2400 cents at velocity 0, none at 127 */
         add(l, SRC_NONE, 0, DST_CUTOFF, clampi(v[G_FC] - 2400, 1500, 13500) * 65536);
-        add(l, SRC_NONE, 0, DST_Q, clampi(v[G_Q], 0, 960) * 65536);
+        /* (SF2's Q goes to 960 cB, the synth's to 225: its filter tables have 16 rows, one per 15) */
+        add(l, SRC_NONE, 0, DST_Q, clampi(v[G_Q], 0, 225) * 65536);
         if (v[G_MODENV_FC]) add(l, SRC_EG2, 0, DST_CUTOFF, clampi(v[G_MODENV_FC], -12000, 12000) * 65536);
         add(l, SRC_VEL, 0, DST_CUTOFF, 2400 * 65536);
     }
     /* modulation LFO */
     if (v[G_MODLFO_PITCH] || v[G_MODLFO_VOL] || v[G_MODLFO_FC]) {
-        add(l, SRC_NONE, 0, DST_LFO_FREQ, v[G_MODLFO_FREQ] * 65536);
+        add(l, SRC_NONE, 0, DST_LFO_FREQ, hi16(v[G_MODLFO_FREQ]));
         add(l, SRC_NONE, 0, DST_LFO_DELAY, tc(v[G_MODLFO_DELAY]));
         if (v[G_MODLFO_PITCH]) add(l, SRC_LFO, 0, DST_PITCH, clampi(v[G_MODLFO_PITCH], -1200, 1200) * 65536);
         if (v[G_MODLFO_VOL]) add(l, SRC_LFO, 0, DST_GAIN, clampi(v[G_MODLFO_VOL], -120, 120) * 65536);
@@ -272,7 +273,7 @@ static void articulation(const gens *g, connlist *l)
     }
     /* vibrato LFO */
     if (v[G_VIBLFO_PITCH]) {
-        add(l, SRC_NONE, 0, DST_VIB_FREQ, v[G_VIBLFO_FREQ] * 65536);
+        add(l, SRC_NONE, 0, DST_VIB_FREQ, hi16(v[G_VIBLFO_FREQ]));
         add(l, SRC_NONE, 0, DST_VIB_DELAY, tc(v[G_VIBLFO_DELAY]));
         add(l, SRC_VIB, 0, DST_PITCH, clampi(v[G_VIBLFO_PITCH], -1200, 1200) * 65536);
     }
@@ -471,6 +472,9 @@ static int emit(out *op, sf2 *fp)
         close_chunk(&o, wv);
     }
     close_chunk(&o, wvpl);
+    /* (an empty INFO list last: dmusic refuses an instrument using a wave whose data ends the form, and with reDM's
+     * fixes off so does dmdls; a converted SoundFont has no such limit to keep) */
+    close_chunk(&o, open_list(&o, FCC('L','I','S','T'), FCC('I','N','F','O')));
     close_chunk(&o, riff);
     if (o.b) { uint32_t n = (uint32_t)ninst; memcpy(o.b + colh + 8, &n, 4); }
     free(rs); free(wl.k); free(wl.head);

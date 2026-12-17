@@ -12,8 +12,9 @@ typedef struct msynth msynth;
 msynth *msynth_new(uint32_t rate, int voices, int groups, int stereo);
 void msynth_free(msynth *s);
 
-/* DMUS_DOWNLOADINFO buffer; returns 0, 1 (instrument accepted with default articulation where dmsynth refuses it)
- * or a negative code. *handle identifies it for unload */
+/* DMUS_DOWNLOADINFO buffer; returns 0, 1 (instrument accepted with default articulation where dmsynth refuses it:
+ * MS_FIX_DEFAULT_ARTIC) or a negative code (-3: an instrument with regions without articulation, as dmsynth refuses
+ * it). *handle identifies it for unload */
 int msynth_download(msynth *s, const void *buf, uint32_t size, void **handle);
 int msynth_unload(msynth *s, void *handle);
 
@@ -57,6 +58,9 @@ int msynth_stop_voice(msynth *s, int64_t t, uint32_t voiceid);
                                  * buffer's end, guard sample included) */
 #define MS_FIX_WAVE_PASTEND 2   /* a wave voice started past the end of a wave that does not loop plays nothing (the
                                  * original starts it over from the beginning) */
+#define MS_FIX_DEFAULT_ARTIC 4  /* an instrument with regions that have no articulation, and none of its own, plays
+                                 * them with the DLS default articulation (download returns 1); the original refuses
+                                 * it (-3: DMUS_E_NOARTICULATION), and it is silent */
 void msynth_set_fixes(msynth *s, uint32_t fixes);
 
 /* options matching the synth's environment: MMX mixing paths (default on, as on any CPU with MMX) */

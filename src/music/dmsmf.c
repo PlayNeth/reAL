@@ -257,7 +257,9 @@ static int parse_event(smf *s, uint32_t ticks, ev **list, patchitem **bands)
 }
 
 /* ------------------------------------------------------------------ list processing */
-/* 7731757a: of several pitch bends at one time on a channel only the first in list order (the last read) stays */
+/* 7731757a: of several pitch bends at one time on a channel only the first in list order (the last read) stays.
+ * As the original, the walk tests each item's next one, so the head is never tested or counted: a bend at the head
+ * keeps the next bend at its time and channel too (7731759e: the loop starts at [head+0x14]) */
 static ev *dedupe_bends(ev *list)
 {
     uint32_t mask = 0;

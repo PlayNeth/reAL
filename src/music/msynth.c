@@ -480,6 +480,9 @@ static void flt_clamp(ms_fltp *f)     /* 774864d0 */
     if (f->cutoff == 0x7fff) { f->q = 0; f->vel2cut = 0; return; }
     f->cutoff = clamps(f->cutoff, 0x159f, 0x2e91);
     f->q = clamps(f->q, 0, 0xe1);
+    /* (reAL) the row index was worked out from the raw Q at 0x501 and not clamped: a Q beyond 0..225 picked a row
+     * past the 16 of ms_flt_*.  Taken from the clamped Q: the same row for every Q in range */
+    f->qidx = (int32_t)(int64_t)((float)f->q * 0.06666667f + 0.5f);
     f->vel2cut = clamps(f->vel2cut, -12800, 12800);
 }
 
@@ -732,9 +735,12 @@ static int dl_instrument(msynth *s, const void *buf, const uint32_t *ofs, uint32
     int fixed = 0;
     if (gi == 0) {
         /* dmsynth refuses an instrument with a region that has no articulation (DMUS_E_NOARTICULATION), so the
-         * instrument goes silent.  reAL fixes it: such regions get the DLS default articulation, what an empty
-         * connection list gives (no envelope times, full sustain, no modulation) */
+         * instrument goes silent.  reAL fixes it (MS_FIX_DEFAULT_ARTIC): such regions get the DLS default
+         * articulation, what an empty connection list gives (no envelope times, full sustain, no modulation) */
         ms_artic *a = NULL;
+        if (!(s->fixes & MS_FIX_DEFAULT_ARTIC))
+            for (ms_region *r = in->regions; r; r = r->next)
+                if (!r->artic) { instr_free(in); return -3; }
         for (ms_region *r = in->regions; r; r = r->next)
             if (!r->artic) {
                 if (!a) {
@@ -838,7 +844,6 @@ static int dl_wavebuf(msynth *s, const void *buf, const uint32_t *ofs, uint32_t 
     return 0;
 }
 
-static ms_wave *find_wave(msynth *s, uint32_t id);
 static void wartic_free(ms_wartic *a)      /* 774876e0 */
 {
     while (a->bufs) {
@@ -1125,20 +1130,18 @@ static void flt_coefs(v_flt *f, int64_t t, int32_t cc74, int32_t *b0, int32_t *a
     int32_t c = f->keycut + f->velcut + f->p.cutrel + lfo + eg + cc74;
     if (c >= 0) {
         int32_t i = c / 100, r = c % 100;
-        if (i >= 0) {
-            if (i > 0x57) { *b0 = ms_flt_b0[row + 88]; *a1 = ms_flt_a1[row + 88]; *a2 = ms_flt_a2[row + 88]; return; }
-            const int32_t *B = ms_flt_b0 + row + i, *A1 = ms_flt_a1 + row + i, *A2 = ms_flt_a2 + row + i;
-            if (i > 0x53) {
-                *b0 = (int32_t)((((uint32_t)(B[1] - B[0]) >> 1) * (uint32_t)r) / 0x32 + (uint32_t)B[0]);
-                *a1 = A1[0] - (int32_t)((((uint32_t)(A1[0] - A1[1]) >> 1) * (uint32_t)r) / 0x32);
-                *a2 = A2[0] - (int32_t)((((uint32_t)(A2[0] - A2[1]) >> 1) * (uint32_t)r) / 0x32);
-                return;
-            }
-            *b0 = (int32_t)(((uint32_t)(B[1] - B[0]) * (uint32_t)r) / 100 + (uint32_t)B[0]);
-            *a1 = A1[0] - (int32_t)(((uint32_t)(A1[0] - A1[1]) * (uint32_t)r) / 100);
-            *a2 = A2[0] - (int32_t)(((uint32_t)(A2[0] - A2[1]) * (uint32_t)r) / 100);
+        if (i > 0x57) { *b0 = ms_flt_b0[row + 88]; *a1 = ms_flt_a1[row + 88]; *a2 = ms_flt_a2[row + 88]; return; }
+        const int32_t *B = ms_flt_b0 + row + i, *A1 = ms_flt_a1 + row + i, *A2 = ms_flt_a2 + row + i;
+        if (i > 0x53) {
+            *b0 = (int32_t)((((uint32_t)(B[1] - B[0]) >> 1) * (uint32_t)r) / 0x32 + (uint32_t)B[0]);
+            *a1 = A1[0] - (int32_t)((((uint32_t)(A1[0] - A1[1]) >> 1) * (uint32_t)r) / 0x32);
+            *a2 = A2[0] - (int32_t)((((uint32_t)(A2[0] - A2[1]) >> 1) * (uint32_t)r) / 0x32);
             return;
         }
+        *b0 = (int32_t)(((uint32_t)(B[1] - B[0]) * (uint32_t)r) / 100 + (uint32_t)B[0]);
+        *a1 = A1[0] - (int32_t)(((uint32_t)(A1[0] - A1[1]) * (uint32_t)r) / 100);
+        *a2 = A2[0] - (int32_t)(((uint32_t)(A2[0] - A2[1]) * (uint32_t)r) / 100);
+        return;
     }
     *b0 = ms_flt_b0[row]; *a1 = ms_flt_a1[row]; *a2 = ms_flt_a2[row];
 }
@@ -1194,6 +1197,12 @@ static void da_rebase(v_da *d)
     d->data = (uint8_t *)d->src.wave->data + off * 2;
 }
 
+/* (reAL) whether a position is at or past the end, compared as a distance: the original's signed test missed a
+ * position that ran past 2^31 (a wave of nearly 0x80000 samples, one step from its end) and read before the data.
+ * The same as the original's for every position a voice reaches otherwise, negative ones (a long wave's loop moved
+ * back) included */
+static inline int past_end(int32_t end, int32_t pos) { return (int32_t)((uint32_t)pos - (uint32_t)end) >= 0; }
+
 typedef struct {
     int32_t nsamples, step, dpitch, end, looplen;
     int32_t dgain[32];
@@ -1208,9 +1217,9 @@ static uint32_t mix_stereo(v_da *d, int16_t *out, const mixargs *m, int bits8)
     int32_t accI = inc << 8, accL = gL << 8, accR = gR << 8, cnt = m->step;
     int32_t k;
     for (k = 0; k < m->nsamples; k++) {
-        if (m->end <= pos) {
+        if (past_end(m->end, pos)) {
             if (!m->looplen) break;
-            do pos -= m->looplen; while (m->end <= pos);    /* (a step of several loops) */
+            do pos -= m->looplen; while (past_end(m->end, pos));    /* (a step of several loops) */
         }
         if (--cnt == 0) {
             accI += m->dpitch; accL += m->dgain[0]; inc = accI >> 8; gL = accL >> 8;
@@ -1301,9 +1310,9 @@ static uint32_t mix_stereo_flt(v_da *d, int16_t *out, const mixargs *m, int bits
     int32_t b0 = d->b0, a1 = d->a1, a2 = d->a2;
     uint32_t k;
     for (k = 0; k < (uint32_t)m->nsamples; k++) {
-        if (m->end <= pos) {
+        if (past_end(m->end, pos)) {
             if (!m->looplen) break;
-            do pos -= m->looplen; while (m->end <= pos);    /* (a step of several loops) */
+            do pos -= m->looplen; while (past_end(m->end, pos));    /* (a step of several loops) */
         }
         if (--cnt == 0) {
             cnt = m->step;
@@ -1349,9 +1358,9 @@ static inline __attribute__((always_inline)) uint32_t mix_multi_(v_da *d, int16_
 #define FILTER(x) do { int64_t acc_ = (int64_t)(x) * b0 - (int64_t)y2 * a2; y2 = y1; acc_ += (int64_t)y1 * a1; \
                        y1 = (int32_t)(acc_ >> 30); } while (0)
     while (k < n) {
-        if (m->end <= pos) {
+        if (past_end(m->end, pos)) {
             if (!m->looplen) break;
-            do pos -= m->looplen; while (m->end <= pos);    /* (a step of several loops) */
+            do pos -= m->looplen; while (past_end(m->end, pos));    /* (a step of several loops) */
         }
         if (--cnt == 0) {
             cnt = m->step;
@@ -1360,8 +1369,10 @@ static inline __attribute__((always_inline)) uint32_t mix_multi_(v_da *d, int16_
             if (filter) { b0 += m->db0; a1 += m->da1; a2 += m->da2; }
         }
         int32_t di = inc > 0 ? inc : 1;      /* (a rate or bend down to a step of 0: no division by it) */
-        int32_t batch = (m->end - pos + di - 1) / di;
-        if (n - k < (uint32_t)batch) batch = (int32_t)(n - k);
+        /* (the samples left before the end, worked out without overflow: in 32 bits a distance plus a step past 2^31
+         * came out negative, and the batch ran on past the end.  The same count wherever the sum fits) */
+        uint64_t left = ((uint64_t)((uint32_t)m->end - (uint32_t)pos) + (uint32_t)di - 1) / (uint32_t)di;
+        int32_t batch = n - k < left ? (int32_t)(n - k) : (int32_t)left;
         if ((uint32_t)cnt < (uint32_t)batch) batch = cnt;
         cnt = cnt + 1 - batch;
         uint32_t bend = (uint32_t)batch + k;
@@ -1464,7 +1475,6 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
         m.da2 = muldiv(a2 - d->a2, (int32_t)step, (int32_t)n);
     }
     m.old = oldg;
-    uint32_t done = 0;
     for (;;) {
         if (n < 9) flags &= ~0x10;
         if (d->big) da_rebase(d);
@@ -1477,7 +1487,9 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
         } else {
             m.end = d->end;
             /* a wave voice's buffer stops two samples short of its length (guard included), one when the next
-             * buffer is ready to continue (streaming) */
+             * buffer is ready to continue (streaming).  (For a buffer of more than 0x7ffff samples m.end is rebased
+             * (da_rebase) and the length is not, so the test fails and such a voice plays through its guard sample,
+             * which stays inside the block.  dmsynth's 7748a720 is not checked against: left as ported) */
             if (d->node && d->node->w && (int32_t)d->node->w->len - 1 <= (m.end >> 12)) {
                 ms_bufnode *nx = d->node->next ? d->node->next : d->artic->bufs;
                 m.end = ((int32_t)d->node->w->len - (nx && nx->w->valid ? 1 : 2)) * 0x1000;
@@ -1506,9 +1518,8 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
         }
         if (!d->oneshot) {
             if (n <= mixed) break;
-            done += mixed << (stereo & 31);
             d->pos += d->lstart - d->lend;
-            for (uint32_t i = 0; i < nbuf; i++) bufs[i] += done;
+            for (uint32_t i = 0; i < nbuf; i++) bufs[i] += mixed << (stereo & 31);
         } else {
             if (n <= mixed) { d->played += (d->pos - startpos) >> 12; break; }
             d->played += ((d->pos - startpos) >> 12) - 1;
@@ -1527,9 +1538,10 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
                 else ((int16_t *)cw->data)[cw->len - 1] = ((int16_t *)nx->w->data)[0];
                 cw->guarded = 1;
             }
-            done += mixed << (stereo & 31);
             d->pos = 0;
-            for (uint32_t i = 0; i < nbuf; i++) bufs[i] += done;
+            /* (by what this pass mixed: the running total moved the output on too far from a third buffer on, past
+             * its end) */
+            for (uint32_t i = 0; i < nbuf; i++) bufs[i] += mixed << (stereo & 31);
         }
         n -= mixed;
     }
@@ -1545,7 +1557,6 @@ static int32_t curve_mb(const ms_curve *c, int64_t t) { return ms_cc2mb[curve_at
 /* the bus description of the Mix call in progress (77485a00 stores it in the synth for the voices) */
 static int find_bus(msynth *s, uint32_t id, uint32_t *func, int32_t *pitch, uint32_t *index);
 
-static void wartic_unref(ms_wartic *a);
 static void voice_free_wave(ms_voice *v)    /* 7748b160 */
 {
     v->active = 0;
@@ -1881,7 +1892,6 @@ static void cl_init(ms_cl *c, msynth *s)    /* 77484400 */
     cl_reset(c);
 }
 
-static void wartic_unref(ms_wartic *a);
 static void cl_free(ms_cl *c)
 {
     ms_node *p = c->q.head;
@@ -2043,7 +2053,6 @@ static void cl_sysex(ms_cl *c, int64_t t, const uint8_t *m, uint32_t len)
     }
 }
 
-static void synth_free_voice(msynth *s, ms_voice *v);
 static ms_voice *synth_steal(msynth *s, uint32_t prio);
 static void synth_insert(msynth *s, ms_voice *v);
 
@@ -2245,8 +2254,6 @@ static void synth_insert(msynth *s, ms_voice *v)     /* 77484a60: by priority */
     a->next = v;
 }
 
-static void synth_free_voice(msynth *s, ms_voice *v) { (void)s; voice_free_wave(v); }
-
 static ms_voice *synth_steal(msynth *s, uint32_t prio)  /* 774849b0 */
 {
     ms_voice *best = NULL;
@@ -2257,7 +2264,7 @@ static ms_voice *synth_steal(msynth *s, uint32_t prio)  /* 774849b0 */
         else if (v->start < best->start) best = v;
     }
     if (best) {
-        synth_free_voice(s, best);
+        voice_free_wave(best);
         best->active = 0;
         synth_remove(s, best);
     }

@@ -33,6 +33,7 @@ int main(int argc, char **argv)
     } else c = dls_load(b, n, 1);
     if (!c) { fprintf(stderr, "cannot load\n"); return 1; }
     g_syn = msynth_new(rate, 64, 1, 1);
+    msynth_set_fixes(g_syn, MS_FIX_DEFAULT_ARTIC);     /* (mkdls writes no articulation: the default one, as reDM gives it) */
     msynth_set_gain(g_syn, 0);
     dls_sink sk = { s_dl, s_ul };
     dls_port *port = dls_port_new(&sk, NULL);

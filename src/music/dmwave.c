@@ -65,7 +65,7 @@ dm_wave *dm_wave_load(const void *data, size_t size)
             if (c[0] && c[1]) {
                 if (len < 2 + 0x12) { free(w); return NULL; }
                 ufmt = c + 2;
-                if (len > 0x14 && len >= 0x18) w->skip = u32(c + 0x14);
+                if (len >= 0x18) w->skip = u32(c + 0x14);
             }
         } else if (id == FCC('g','u','i','d') && len >= 16) {
             w->guid.d1 = u32(c); w->guid.d2 = u16(c + 4); w->guid.d3 = u16(c + 6); memcpy(w->guid.d4, c + 8, 8);

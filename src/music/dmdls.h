@@ -10,6 +10,7 @@ dm_collection *dls_load_owned(void *data, size_t size, int gm);   /* takes over 
  * wrapper, a band instrument, a port's download) holds one */
 void dls_addref(dm_collection *c);
 void dls_release(dm_collection *c);
+void dls_set_fixes(int on);                 /* 0: dmusic's refusals kept (see dmdls.c); default 1 */
 int dls_count(const dm_collection *c);
 int dls_enum(const dm_collection *c, int i, uint32_t *patch, const char **name);
 int dls_find(const dm_collection *c, uint32_t patch);              /* instrument index or -1 */

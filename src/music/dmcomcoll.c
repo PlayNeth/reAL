@@ -140,7 +140,15 @@ static HRESULT WINAPI col_enum(IDirectMusicCollection *i, DWORD n, DWORD *patch,
     HRESULT hr = S_FALSE;
     if (c && dls_enum(c, (int)n, &p, &nm) >= 0) {
         if (patch) *patch = p;
-        if (name && len) MultiByteToWideChar(CP_ACP, 0, nm, -1, name, (int)len);
+        if (name && len) {
+            /* as dmusic (771844f5): the name cut to len - 1 bytes (and 63) before it is converted, so a short buffer
+             * gets the start of it, terminated, not a failed conversion that leaves it unterminated */
+            char t[64];
+            size_t k = strlen(nm), m = len < 64 ? len - 1 : 63;
+            if (k > m) k = m;
+            memcpy(t, nm, k); t[k] = 0;
+            MultiByteToWideChar(CP_ACP, 0, t, -1, name, (int)len);
+        }
         hr = S_OK;
     }
     dls_release(c);
@@ -192,8 +200,7 @@ static HRESULT WINAPI colo_parse(IDirectMusicObject *i, LPSTREAM s, LPDMUS_OBJEC
     BYTE h[12];
     ULONG got = 0;
     LARGE_INTEGER z = { { 0, 0 } };
-    ULARGE_INTEGER at;
-    if (FAILED(IStream_Seek(s, z, STREAM_SEEK_CUR, &at))) return E_FAIL;
+    if (FAILED(IStream_Seek(s, z, STREAM_SEEK_CUR, NULL))) return E_FAIL;
     if (FAILED(IStream_Read(s, h, 12, &got)) || got != 12) return DMUS_E_INVALIDFILE;
     if (memcmp(h, "RIFF", 4) || memcmp(h + 8, "DLS ", 4)) return DMUS_E_NOTADLSCOL;
     /* the collection's header chunks only (an instrument set can be large) */
@@ -253,9 +260,11 @@ static HRESULT WINAPI colp_load(IPersistStream *i, IStream *st)
     if (path) {
         char a[MAX_PATH], full[MAX_PATH], gm[MAX_PATH];
         if (!WideCharToMultiByte(CP_ACP, 0, path, -1, a, MAX_PATH, NULL, NULL)) return DMUS_E_LOADER_FAILEDOPEN;
-        if (!GetFullPathNameA(a, MAX_PATH, full, NULL)) lstrcpynA(full, a, MAX_PATH);
+        /* (a full path that does not fit returns the size it needs and leaves the buffer as it was: unterminated) */
+        DWORD r = GetFullPathNameA(a, MAX_PATH, full, NULL);
+        if (!r || r >= MAX_PATH) lstrcpynA(full, a, MAX_PATH);
         const char *g = dm_gm_dls_path();
-        if (!g || !GetFullPathNameA(g, MAX_PATH, gm, NULL)) gm[0] = 0;
+        if (!g || !(r = GetFullPathNameA(g, MAX_PATH, gm, NULL)) || r >= MAX_PATH) gm[0] = 0;
         c = dm_collection_from_file(full, gm[0] && !lstrcmpiA(full, gm));
         if (!c) return DMUS_E_NOTADLSCOL;
         /* the descriptor from the form's header */

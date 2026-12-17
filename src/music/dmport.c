@@ -595,9 +595,11 @@ static HRESULT WINAPI dd_Download(IDirectMusicPortDownload *i, IDirectMusicDownl
     HRESULT hr = S_OK;
     int got;
     if (*dlrec_find(p, b, 0)) hr = DMUS_E_ALREADY_DOWNLOADED;
-    else if ((got = dm_host_raw_download(h, b->data, b->size, &r->handle)) < 0)
+    else if ((got = dm_host_raw_download(h, b->data, b->size, &r->handle)) == -3)
+        hr = (HRESULT)0x88781129;       /* (regions without an articulation, refused by the synth: its fixes off) */
+    else if (got < 0)
         hr = type == DMUS_DOWNLOADINFO_INSTRUMENT || type == DMUS_DOWNLOADINFO_INSTRUMENT2 ? DMUS_E_BADINSTRUMENT : DMUS_E_BADWAVE;
-    else if (got == 1) {                /* (regions without an articulation) */
+    else if (got == 1) {                /* (regions without an articulation, taken by the synth: refused here) */
         dm_host_raw_unload(h, r->handle);
         hr = (HRESULT)0x88781129;
     } else {
