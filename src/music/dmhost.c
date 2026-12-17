@@ -594,7 +594,7 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
     int mono = channels == 1;
     h->syn = msynth_new(h->rate, voices ? (int)voices : 64, groups ? (int)groups : 64, !mono);
     if (h->syn) msynth_set_clock(h->syn, host_clock_ms);
-    if (h->syn) msynth_set_fixes(h->syn, MS_FIX_WAVE_END | MS_FIX_WAVE_PASTEND);
+    if (h->syn) msynth_set_fixes(h->syn, MS_FIX_WAVE_END | MS_FIX_WAVE_PASTEND | MS_FIX_DEFAULT_ARTIC);
     if (h->syn) msynth_set_gain(h->syn, 0);
     dls_sink sk = { sink_dl, sink_ul };
     h->dls = dls_port_new(&sk, h);
@@ -621,6 +621,7 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
                                           DM_FIX_PATH_OFF);
     if (!fixes) msynth_set_fixes(h->syn, 0);
     dm_wave_set_fix_length(fixes);
+    dls_set_fixes(fixes);
     dm_set_clone_fix(fixes);
     host_enter(h);                      /* (the ports alive are the engine's, under its lock) */
     int port0 = dm_perf_add_port(h->pf, &s_portops, h);
@@ -634,12 +635,18 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
     h->quit = CreateEventA(NULL, TRUE, FALSE, NULL);
     h->ev[0] = CreateEventA(NULL, FALSE, FALSE, NULL);
     h->ev[1] = CreateEventA(NULL, FALSE, FALSE, NULL);
+    if (!h->quit || !h->ev[0] || !h->ev[1]) { dm_host_free(h); return NULL; }     /* (a wait on none fails at once: a spin) */
     host_enter(h);
     sink_pass(h);
     host_leave(h);
     h->th[0] = CreateThread(NULL, 0, transport_thread, h, 0, &h->tid[0]);
     h->th[1] = CreateThread(NULL, 0, realtime_thread, h, 0, &h->tid[1]);
     h->th[2] = CreateThread(NULL, 0, sink_thread, h, 0, &h->tid[2]);
+    if (!h->th[0] || !h->th[1] || !h->th[2]) {     /* (the ones that did start stop at quit: dm_host_free waits for them) */
+        LOG_INFO("music: cannot start the host's threads (%lu)", (unsigned long)GetLastError());
+        dm_host_free(h);
+        return NULL;
+    }
     SetThreadPriority(h->th[1], THREAD_PRIORITY_TIME_CRITICAL);
     SetThreadPriority(h->th[2], THREAD_PRIORITY_HIGHEST);
     LOG_INFO("music: host %p, synth %u Hz, %u voices", (void *)h, h->rate, voices);
@@ -652,9 +659,9 @@ int dm_host_own_thread(dm_host *h)
     for (int i = 0; h && i < 3; i++) if (h->th[i] && h->tid[i] == me) return 1;
     return 0;
 }
-void dm_host_free(dm_host *h)
+int dm_host_free(dm_host *h)
 {
-    if (!h) return;
+    if (!h) return 1;
     InterlockedExchange(&h->stop, 1);
     if (h->quit) SetEvent(h->quit);
     int alive = 0;
@@ -664,7 +671,7 @@ void dm_host_free(dm_host *h)
     }
     if (alive) {    /* a thread stuck (in an application's tool): the host stays, leaked, rather than freed under it */
         LOG_INFO("music: host %p: a thread did not stop; not freed", (void *)h);
-        return;
+        return 0;
     }
     for (int i = 0; i < 2; i++) if (h->ev[i]) CloseHandle(h->ev[i]);
     if (h->quit) CloseHandle(h->quit);
@@ -687,6 +694,7 @@ void dm_host_free(dm_host *h)
     if (h->dev) rl_device_release(h->dev);
     if (h->dump) fclose(h->dump);
     free(h);
+    return 1;
 }
 
 void dm_engine_lock(void)
@@ -1159,7 +1167,8 @@ dm_collection *dm_collection_from_file(const char *path, int gm)
 {
     InitOnceExecuteOnce(&s_cinit, cinit, NULL, NULL);
     char full[MAX_PATH];
-    if (!GetFullPathNameA(path, MAX_PATH, full, NULL)) lstrcpynA(full, path, MAX_PATH);
+    const DWORD fl = GetFullPathNameA(path, MAX_PATH, full, NULL);
+    if (!fl || fl >= MAX_PATH) lstrcpynA(full, path, MAX_PATH);      /* (too long: the size it needs, full untouched) */
     CharLowerA(full);
     EnterCriticalSection(&s_ccs);
     for (int i = 0; i < 128; i++)
@@ -1276,7 +1285,7 @@ static const char *gm_lookup(char *path, int *done, int ms)
             (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "wine_get_dos_file_name") : NULL;
         WCHAR *w = dosname ? dosname(tmp) : NULL;
         if (w) {
-            WideCharToMultiByte(CP_ACP, 0, w, -1, cand[n++], MAX_PATH, NULL, NULL);
+            if (WideCharToMultiByte(CP_ACP, 0, w, -1, cand[n], MAX_PATH, NULL, NULL)) n++;     /* (too long: none) */
             HeapFree(GetProcessHeap(), 0, w);
         } else if (tmp[0] && (tmp[1] == ':' || tmp[0] == '/' || tmp[0] == '\\')) lstrcpynA(cand[n++], tmp, MAX_PATH);
         else {
@@ -1289,7 +1298,7 @@ static const char *gm_lookup(char *path, int *done, int ms)
     }
     HKEY k;
     char raw[MAX_PATH] = "";
-    DWORD sz = sizeof(raw), type = 0;
+    DWORD sz = sizeof(raw) - 1, type = 0;      /* (a value stored without its NUL keeps the last byte's) */
     if (!RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\DirectMusic", 0, KEY_READ, &k)) {
         if (RegQueryValueExA(k, "GMFilePath", NULL, &type, (BYTE *)raw, &sz) || (type != REG_SZ && type != REG_EXPAND_SZ)) raw[0] = 0;
         RegCloseKey(k);

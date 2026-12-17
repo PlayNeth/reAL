@@ -157,12 +157,18 @@ static void midi_send(const BYTE *m, uint32_t len)
     LeaveCriticalSection(&s_scs);
 }
 
+/* (the game's callback runs at depth 0: what it calls is the game's own call, not winmm's inside another one, and
+ * sees reDM's device as the game does; MOM_OPEN, MOM_DONE and MOM_CLOSE go out from inside the call causing them) */
 static void callback(rm_midiout *o, UINT msg, DWORD_PTR p1)
 {
     static BOOL (WINAPI *dcb)(DWORD_PTR, DWORD, HDRVR, DWORD, DWORD_PTR, DWORD_PTR, DWORD_PTR);
     if ((o->flags & CALLBACK_TYPEMASK) == CALLBACK_NULL) return;
     if (!dcb) *(FARPROC *)&dcb = GetProcAddress(GetModuleHandleA("winmm.dll"), "DriverCallback");
-    if (dcb) dcb(o->cb, HIWORD(o->flags & CALLBACK_TYPEMASK), (HDRVR)o, msg, o->inst, p1, 0);
+    if (!dcb) return;
+    const int depth = t_depth;
+    t_depth = 0;
+    dcb(o->cb, HIWORD(o->flags & CALLBACK_TYPEMASK), (HDRVR)o, msg, o->inst, p1, 0);
+    t_depth = depth;
 }
 
 static UINT real_devs(void);
@@ -277,7 +283,7 @@ static MMRESULT WINAPI h_close(HMIDIOUT h)
     ENTER();
     MMRESULT r;
     rm_midiout *o = ours(h);
-    if (o && o->st) { r = MMSYSERR_INVALHANDLE; }
+    if (o && o->st) r = MMSYSERR_INVALHANDLE;      /* (a stream's handle: midiStreamClose closes it) */
     else if (o) {
         all_off();
         EnterCriticalSection(&s_mcs);
@@ -400,7 +406,7 @@ static MMRESULT WINAPI h_setvol(HMIDIOUT h, DWORD v)
     ENTER();
     MMRESULT r;
     rm_midiout *o = ours(h);
-    if (o || (g_cfg.midi && is_rm_id((UINT_PTR)h))) {
+    if (o || is_rm_id((UINT_PTR)h)) {
         if (o) o->volume = v; else s_dev_volume = v;
         WORD l = LOWORD(v), rr = HIWORD(v);
         if (midi_host()) {
@@ -422,7 +428,7 @@ static MMRESULT WINAPI h_getvol(HMIDIOUT h, LPDWORD v)
     MMRESULT r;
     rm_midiout *o = ours(h);
     if (o) { if (v) *v = o->volume; r = v ? 0 : MMSYSERR_INVALPARAM; }
-    else if (g_cfg.midi && is_rm_id((UINT_PTR)h)) { if (v) *v = s_dev_volume; r = v ? 0 : MMSYSERR_INVALPARAM; }   /* (as SetVolume takes it) */
+    else if (is_rm_id((UINT_PTR)h)) { if (v) *v = s_dev_volume; r = v ? 0 : MMSYSERR_INVALPARAM; }   /* (as SetVolume takes it) */
     else r = o_getvol(h, v);
     LEAVE();
     TRACE("midi: %smidiOutGetVolume(%p) -> %u %08lx", IND, (void *)h, r, v && !r ? (unsigned long)*v : 0UL);
@@ -674,7 +680,7 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
 static MMRESULT WINAPI hs_out(HMIDISTRM h, LPMIDIHDR hd, UINT sz)
 {
     char x[200];
-    if (hd && hd->lpData) hexs(x, sizeof(x), (const BYTE *)hd->lpData, hd->dwBytesRecorded < 48 ? hd->dwBytesRecorded : 48); else x[0] = 0;
+    if (g_cfg.midi_trace && hd && hd->lpData) hexs(x, sizeof(x), (const BYTE *)hd->lpData, hd->dwBytesRecorded < 48 ? hd->dwBytesRecorded : 48); else x[0] = 0;
     ENTER();
     MMRESULT r;
     rm_stream *st = our_stream(h);
@@ -890,19 +896,25 @@ static const char *mci_name(UINT m)
 }
 static void mci_log(const char *fn, MCIDEVICEID id, UINT m, DWORD_PTR fl, DWORD_PTR p, MCIERROR r, int wide, int _d)
 {
+    if (!g_cfg.midi_trace) return;
     char extra[300] = "";
     if (m == MCI_OPEN && p) {
         char t[MAX_PATH] = "", e[MAX_PATH] = "";
         if (wide) {
             MCI_OPEN_PARMSW *o = (MCI_OPEN_PARMSW *)p;
             if ((fl & MCI_OPEN_TYPE) && !(fl & MCI_OPEN_TYPE_ID) && o->lpstrDeviceType) WideCharToMultiByte(CP_ACP, 0, o->lpstrDeviceType, -1, t, MAX_PATH, NULL, NULL);
-            if ((fl & MCI_OPEN_ELEMENT) && o->lpstrElementName) WideCharToMultiByte(CP_ACP, 0, o->lpstrElementName, -1, e, MAX_PATH, NULL, NULL);
+            if ((fl & MCI_OPEN_TYPE_ID)) snprintf(t, sizeof(t), "#%lx", (unsigned long)(DWORD_PTR)o->lpstrDeviceType);
+            /* (MCI_OPEN_ELEMENT_ID: the element is a number, not a string) */
+            if ((fl & MCI_OPEN_ELEMENT_ID)) snprintf(e, sizeof(e), "#%lx", (unsigned long)(DWORD_PTR)o->lpstrElementName);
+            else if ((fl & MCI_OPEN_ELEMENT) && o->lpstrElementName) WideCharToMultiByte(CP_ACP, 0, o->lpstrElementName, -1, e, MAX_PATH, NULL, NULL);
+            t[MAX_PATH - 1] = e[MAX_PATH - 1] = 0;  /* (a name cut short is left unterminated) */
             snprintf(extra, sizeof(extra), " type '%s' element '%s' -> id %u", t, e, o->wDeviceID);
         } else {
             MCI_OPEN_PARMSA *o = (MCI_OPEN_PARMSA *)p;
             if ((fl & MCI_OPEN_TYPE) && !(fl & MCI_OPEN_TYPE_ID) && o->lpstrDeviceType) lstrcpynA(t, o->lpstrDeviceType, MAX_PATH);
             if ((fl & MCI_OPEN_TYPE_ID)) snprintf(t, sizeof(t), "#%lx", (unsigned long)(DWORD_PTR)o->lpstrDeviceType);
-            if ((fl & MCI_OPEN_ELEMENT) && o->lpstrElementName) lstrcpynA(e, o->lpstrElementName, MAX_PATH);
+            if ((fl & MCI_OPEN_ELEMENT_ID)) snprintf(e, sizeof(e), "#%lx", (unsigned long)(DWORD_PTR)o->lpstrElementName);
+            else if ((fl & MCI_OPEN_ELEMENT) && o->lpstrElementName) lstrcpynA(e, o->lpstrElementName, MAX_PATH);
             snprintf(extra, sizeof(extra), " type '%s' element '%s' -> id %u", t, e, o->wDeviceID);
         }
     } else if (m == MCI_PLAY && p && (fl & (MCI_FROM | MCI_TO))) {
@@ -944,9 +956,11 @@ static MCIERROR WINAPI hm_strW(LPCWSTR cmd, LPWSTR ret, UINT n, HWND w)
 {
     seq_clock();
     ENTER(); MCIERROR r = m_strW(cmd, ret, n, w); LEAVE();
+    if (!g_cfg.midi_trace) return r;
     char c[300] = "", o[200] = "";
     if (cmd) WideCharToMultiByte(CP_ACP, 0, cmd, -1, c, sizeof(c), NULL, NULL);
     if (ret && n && !r) WideCharToMultiByte(CP_ACP, 0, ret, -1, o, sizeof(o), NULL, NULL);
+    c[sizeof(c) - 1] = o[sizeof(o) - 1] = 0;  /* (a string cut short is left unterminated) */
     if (g_cfg.log_level >= 3 || r || _strnicmp(c, "status", 6))
         TRACE("midi: %smciSendStringW(\"%s\") -> %lu \"%s\"", IND, c, (unsigned long)r, o);
     return r;

@@ -22,7 +22,7 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
  * port Performance::Init's AddPort(NULL) makes; it takes no waves */
 void dm_host_set_dx7port(dm_host *h, int on);
 /* not with the engine lock held, nor on one of the host's own threads (it waits for them, and they take the lock) */
-void dm_host_free(dm_host *h);
+int dm_host_free(dm_host *h);                  /* nonzero: gone (or none); 0: a thread did not stop, so the host was left (leaked) */
 int dm_host_own_thread(dm_host *h);       /* whether this thread is one of the host's */
 /* the engine lock: one for every performance (see dmhost.c); dm_host_lock(h) is the same lock */
 void dm_engine_lock(void);

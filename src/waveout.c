@@ -57,6 +57,7 @@ static DWORD s_vol_dev = 0xffffffff;    /* waveOutSetVolume on the device: new s
 static double s_qpf;
 
 /* the system's winmm, for what is not ours */
+static UINT (WINAPI *o_getnumdevs)(void);
 static MMRESULT (WINAPI *o_getcapsA)(UINT_PTR, LPWAVEOUTCAPSA, UINT);
 static MMRESULT (WINAPI *o_getcapsW)(UINT_PTR, LPWAVEOUTCAPSW, UINT);
 static MMRESULT (WINAPI *o_open)(LPHWAVEOUT, UINT, LPCWAVEFORMATEX, DWORD_PTR, DWORD_PTR, DWORD);
@@ -93,6 +94,9 @@ static rl_wave *ours(HWAVEOUT h)
 }
 /* a device id rather than a handle (waveOutGetVolume and others take either): ours is 0, or the mapper */
 static int our_id(UINT_PTR id) { return id == 0 || id == WAVE_MAPPER || id == 0xffff; }
+/* another device id, of the system's numbering (the system's winmm takes a value below its count of devices as one,
+ * never as a handle): reAL numbers the devices now, with only its own, so no such device is there */
+static int sys_id(UINT_PTR id) { return !our_id(id) && id < o_getnumdevs(); }
 
 /* ------------------------------------------------------------------ callbacks */
 /* a callback function, its registers kept whatever it does to them (ESP and EBP excepted) and the direction flag
@@ -420,6 +424,7 @@ static MMRESULT getcaps(UINT_PTR id, void *c, UINT sz, int wide)
         EnterCriticalSection(&s_wl);
         rl_wave *w = ours((HWAVEOUT)id);
         LeaveCriticalSection(&s_wl);
+        if (!w && sys_id(id)) return MMSYSERR_BADDEVICEID;     /* (waveOutGetNumDevs says 1) */
         if (!w) return wide ? o_getcapsW(id, c, sz) : o_getcapsA(id, c, sz);    /* (a handle of the system's) */
     }
     if (!c) return MMSYSERR_INVALPARAM;
@@ -729,7 +734,7 @@ static MMRESULT WINAPI w_getvol(HWAVEOUT h, LPDWORD v)
     int dev = !w && our_id((UINT_PTR)h);
     DWORD vol = w ? w->volume : s_vol_dev;
     LeaveCriticalSection(&s_wl);
-    if (!w && !dev) return o_getvol(h, v);
+    if (!w && !dev) return sys_id((UINT_PTR)h) ? MMSYSERR_BADDEVICEID : o_getvol(h, v);
     if (!v) return MMSYSERR_INVALPARAM;
     *v = vol;
     return MMSYSERR_NOERROR;
@@ -742,7 +747,7 @@ static MMRESULT WINAPI w_setvol(HWAVEOUT h, DWORD v)
     else if (our_id((UINT_PTR)h)) {
         s_vol_dev = v;
         for (rl_wave *x = s_waves; x; x = x->next) set_volume(x, v);
-    } else { LeaveCriticalSection(&s_wl); return o_setvol(h, v); }
+    } else { LeaveCriticalSection(&s_wl); return sys_id((UINT_PTR)h) ? MMSYSERR_BADDEVICEID : o_setvol(h, v); }
     LeaveCriticalSection(&s_wl);
     LOG_CALL("waveOutSetVolume(%p, %08lx)", (void *)h, (unsigned long)v);
     return MMSYSERR_NOERROR;
@@ -762,7 +767,7 @@ static MMRESULT WINAPI w_message(HWAVEOUT h, UINT m, DWORD_PTR a, DWORD_PTR b)
     EnterCriticalSection(&s_wl);
     rl_wave *w = ours(h);
     LeaveCriticalSection(&s_wl);
-    if (!w && !our_id((UINT_PTR)h)) return o_message(h, m, a, b);
+    if (!w && !our_id((UINT_PTR)h)) return sys_id((UINT_PTR)h) ? MMSYSERR_BADDEVICEID : o_message(h, m, a, b);
     if (m == DRVM_MAPPER_PREFERRED_GET) {   /* the preferred device: ours, the only one */
         if (a) *(DWORD *)a = 0;
         if (b) *(DWORD *)b = 0;
@@ -773,7 +778,7 @@ static MMRESULT WINAPI w_message(HWAVEOUT h, UINT m, DWORD_PTR a, DWORD_PTR b)
 
 /* ------------------------------------------------------------------ binding (winmm.dll, reAL's proxy) */
 static const struct { const char *name; void *fn; void **orig; } s_fns[] = {
-    { "waveOutGetNumDevs", (void *)w_getnumdevs, NULL },
+    { "waveOutGetNumDevs", (void *)w_getnumdevs, (void **)&o_getnumdevs },
     { "waveOutGetDevCapsA", (void *)w_getcapsA, (void **)&o_getcapsA },
     { "waveOutGetDevCapsW", (void *)w_getcapsW, (void **)&o_getcapsW },
     { "waveOutOpen", (void *)w_open, (void **)&o_open },
