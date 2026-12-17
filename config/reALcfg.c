@@ -46,7 +46,8 @@ static WCHAR s_gxp[64], s_gelse[1100];   /* the Games page's two notes, shown to
 static struct { HWND h; int page, when; } s_ctl[256];
 static int s_nctl, s_page = PAGE_GAMES, s_mk_page, s_mk_when;
 static int s_dpi = 96;                  /* the screen's dots per inch: sizes below are for 96 and go through S() */
-static int s_sysdpi = 96;               /* (the system's own, which its font is made for; s_dpi is less where the screen is small) */
+static int s_sysdpi = 96;               /* (what the system's font is made for: the screen's dots per inch, or more where the
+                                         * font is larger than the layout was drawn for; s_dpi is less where the screen is small) */
 #define S(v) MulDiv((v), s_dpi, 96)
 static int s_dark;                      /* the system's colours are light on dark (a dark scheme, under Wine as a rule) */
 static HFONT s_font, s_logo;
@@ -1003,23 +1004,41 @@ static void create(void)
          L"all games are on the other pages.", SS_LEFT, 28, 318, 744, 36, -1);
     s_mk_when = 1;
     {
-        int labelw = 0;
-        for (int i = 0; i < NGSET; i++) if (text_width(s_gset[i].label) + 10 > labelw) labelw = text_width(s_gset[i].label) + 10;
-        const int pitch = 744 / 3, combow = pitch - labelw - 14 < 80 ? 80 : pitch - labelw - 14;
+        /* (each column as wide as its labels and its widest choice need in the system's font, what is left over shared
+         * among the fields: a font wider than Segoe UI's, Tahoma's or Wine's, still shows "(all games)" whole) */
+        enum { GCOLS = (NGSET + GROWS - 1) / GROWS, GGAP = 12 };
+        int lw[GCOLS] = { 0 }, fw[GCOLS] = { 0 }, used = GGAP * (GCOLS - 1);
         for (int i = 0; i < NGSET; i++) {
-            /* (GROWS to a column: three columns fit the box, and "Save for this game" takes the third's empty foot) */
-            const int x = 28 + (i / GROWS) * pitch, y = 316 + (i % GROWS) * ROW;
-            make(L"STATIC", s_gset[i].label, SS_LEFT, x, y + 4, labelw, 18, -1);
+            const int c = i / GROWS, l = text_width(s_gset[i].label) + 10;
+            int f = text_width(AS_ALL) + (s_gset[i].options ? 34 : 14);       /* (a drop-down's arrow, an edit's margins) */
+            for (const WCHAR *o = s_gset[i].options; o && *o; o += lstrlenW(o) + 1)
+                if (text_width(o) + 34 > f) f = text_width(o) + 34;
+            if (l > lw[c]) lw[c] = l;
+            if (f > fw[c]) fw[c] = f;
+        }
+        for (int c = 0; c < GCOLS; c++) used += lw[c] + fw[c];
+        int gx[GCOLS];
+        for (int c = 0, x = 28; c < GCOLS; c++) {
+            fw[c] += (744 - used) / GCOLS;       /* (less than nothing in a very large font: the fields give it up) */
+            if (fw[c] < 40) fw[c] = 40;
+            gx[c] = x;
+            x += lw[c] + fw[c] + GGAP;
+        }
+        for (int i = 0; i < NGSET; i++) {
+            /* (GROWS to a column, and "Save for this game" takes the last column's empty foot) */
+            const int c = i / GROWS, x = gx[c], y = 316 + (i % GROWS) * ROW;
+            make(L"STATIC", s_gset[i].label, SS_LEFT, x, y + 4, lw[c], 18, -1);
             if (!s_gset[i].options) {
-                s_gset[i].ctl = make(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, x + labelw, y, combow, 23, ID_GAME0 + i);
+                s_gset[i].ctl = make(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, x + lw[c], y, fw[c], 23, ID_GAME0 + i);
                 SendMessageW(s_gset[i].ctl, EM_SETCUEBANNER, TRUE, (LPARAM)AS_ALL);
                 continue;
             }
-            s_gset[i].ctl = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + labelw, y, combow, 200, ID_GAME0 + i);
+            s_gset[i].ctl = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + lw[c], y, fw[c], 200, ID_GAME0 + i);
             SendMessageW(s_gset[i].ctl, CB_ADDSTRING, 0, (LPARAM)AS_ALL);
             fill(s_gset[i].ctl, s_gset[i].options);
         }
-        make(L"BUTTON", L"Save for this game", WS_TABSTOP, 646, 316 + (GROWS - 1) * ROW - 2, 130, 28, ID_SAVEGAME);
+        const int sw = text_width(L"Save for this game") + 24 > 130 ? text_width(L"Save for this game") + 24 : 130;
+        make(L"BUTTON", L"Save for this game", WS_TABSTOP, 776 - sw, 316 + (GROWS - 1) * ROW - 2, sw, 28, ID_SAVEGAME);
         s_gnotes = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 316 + GROWS * ROW + 4, 744, 36, -1);
     }
 
@@ -1245,12 +1264,23 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
     s_dpi = GetDeviceCaps(screen, LOGPIXELSX);
     ReleaseDC(NULL, screen);
     if (s_dpi < 96) s_dpi = 96;
+    /* (the layout is drawn for a font 11 dots high at 96 dots per inch, Tahoma 8 as Windows XP and Wine have it.  A
+     * larger one, Segoe UI 9 or a text size set larger, makes the whole window larger with it, so that every label
+     * and field keeps its room) */
+    NONCLIENTMETRICSW nm = { .cbSize = sizeof(nm) };
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(nm), &nm, 0)) {
+        /* (a positive height is the cell's, about 5/4 of the character's; one no larger than the layout's font at
+         * this scale, rounded as Windows rounds it, leaves the scale as it is) */
+        const LONG lh = nm.lfMessageFont.lfHeight;
+        const int h = lh < 0 ? (lh < -1000 ? 1000 : (int)-lh) : lh > 1000 ? 800 : (int)(lh * 4 + 2) / 5;
+        if (h > MulDiv(11, s_dpi, 96)) s_dpi = MulDiv(h, 96, 11);
+    }
     s_sysdpi = s_dpi;
     /* (the window cannot be resized: on a screen too small for it at this scale, a smaller scale that fits) */
     RECT area = { 0, 0, 0, 0 };
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
     while (s_dpi > 96 && area.bottom > area.top &&
-           (S(564) + S(40) > area.bottom - area.top || S(800) + S(16) > area.right - area.left)) s_dpi -= 12;
+           (S(564) + S(40) > area.bottom - area.top || S(800) + S(16) > area.right - area.left)) s_dpi = s_dpi - 12 < 96 ? 96 : s_dpi - 12;
     WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = inst, .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW),
                      .hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1)),
                      .hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1), .lpszClassName = L"reALcfg" };

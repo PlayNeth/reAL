@@ -473,7 +473,10 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 - Its resources as llvm-mingw's `windres` makes them are byte for byte zig's (2.2.0 and before).
 - Its sizes are for 96 dots per inch and are scaled to the screen's as it starts (the manifest says it is
   DPI-aware, so Windows does not stretch it blurred); under Wine at 144 the window is half as large again, sharp.
-  A second screen of another scale is Windows' to stretch.
+  A second screen of another scale is Windows' to stretch. They are drawn for a font 11 dots high at 96 (Tahoma 8,
+  Windows XP's and Wine's); since 2.3.1 a larger system font (Segoe UI 9, a larger text size, a Wine set up with
+  another) makes the whole window larger with it, as 2.3.0's Games page cut "(all games)" short in one. The Games
+  page's columns are as wide as their labels and widest choices need, what is left shared among the fields.
 - Its icon (`config/reALcfg.ico`: the AL of the wordmark in white on the marine blue, the bar under it) is drawn
   at eight sizes by `tools/mkicon.py`. The README's wordmark (`docs/logo.png`, and `logo-dark.png` for a dark
   theme) is drawn by `tools/mklogo.py`, in the configurator's colours.
