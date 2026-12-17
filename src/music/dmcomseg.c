@@ -572,7 +572,11 @@ static IDirectMusicGraph *segment_graph_from_data(const BYTE *b, DWORD n, HRESUL
             IDirectMusicGraph *g = NULL;
             HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, 8 + sz);
             IStream *st = NULL;
-            if (!hg || FAILED(rm_graph_create(&IID_IDirectMusicGraph, (void **)&g))) { if (hg) GlobalFree(hg); return NULL; }
+            if (!hg || FAILED(rm_graph_create(&IID_IDirectMusicGraph, (void **)&g))) {     /* (out of memory: the Load's) */
+                if (hg) GlobalFree(hg);
+                *res = E_OUTOFMEMORY;
+                return NULL;
+            }
             memcpy(GlobalLock(hg), b + off, 8 + sz);
             GlobalUnlock(hg);
             if (SUCCEEDED(CreateStreamOnHGlobal(hg, TRUE, &st))) {
@@ -580,7 +584,7 @@ static IDirectMusicGraph *segment_graph_from_data(const BYTE *b, DWORD n, HRESUL
                 if (FAILED(hr)) LOG_INFO("music: a segment's tool graph: Load %08lx", hr);
                 *res = hr;
                 IStream_Release(st);
-            } else GlobalFree(hg);
+            } else { GlobalFree(hg); *res = E_OUTOFMEMORY; }
             return g;
         }
         off += 8 + sz + (sz & 1);
@@ -638,7 +642,8 @@ static int segment_containers(IStream *st, ULONGLONG at, const BYTE *b, DWORD n,
             if (SUCCEEDED(IStream_Seek(st, p, STREAM_SEEK_SET, NULL)) &&
                 SUCCEEDED(IDirectMusicLoader8_GetObject(l, &d, &IID_IDirectMusicObject, (void **)&o)) && o) {
                 IDirectMusicObject **a = realloc(*out, (k + 1) * sizeof(*a));
-                if (a) { *out = a; a[k++] = o; } else IDirectMusicObject_Release(o);
+                if (a) { *out = a; a[k++] = o; }
+                else { IDirectMusicLoader8_ReleaseObject(l, o); IDirectMusicObject_Release(o); }    /* (as the others are, after) */
             }
         }
         if (sz > end - off - 8) break;          /* (past the form's end: the last; no wrapping round) */
@@ -688,7 +693,7 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
         free(cont);
         if (!g) hr = DMUS_E_UNSUPPORTED_STREAM;
         else if (g->loaderr) hr = g->loaderr;
-        else if (gr && FAILED(ghr)) hr = ghr;
+        else if (FAILED(ghr)) hr = ghr;
         else if (FAILED(chr)) hr = chr;                 /* (77312b28: its configuration's failure is the Load's) */
         if (FAILED(hr)) {
             if (gr) IDirectMusicGraph_Release(gr);

@@ -130,33 +130,10 @@ uint32_t dm_segstate_repeats(dm_segstate *ss) { return ss->repeats; }       /* G
 mtime_t dm_segstate_offset(dm_segstate *ss) { return ss->mtoffset; }        /* (+0x60) */
 mtime_t dm_segstate_start_point(dm_segstate *ss) { return ss->startpoint; }   /* GetStartPoint 77315e8c (+0x70) */
 
-/* 773156d6: perf time t in the state's own time, unrolling loops; nonzero when outside the segment */
-static int ss_outside(const dm_segstate *s, mtime_t t)
-{
-    mtime_t pos = t - s->mtstart + s->startpoint, span = s->loopend - s->loopstart;
-    /* (span: guard added.  The repeats at once, as ss_fold: one step a repeat, up to about 1e9 of them) */
-    if (span > 0 && s->loopend <= pos && s->repeats) {
-        uint64_t k = (uint64_t)((int64_t)pos - s->loopend) / (uint64_t)span + 1;
-        if (k > s->repeats) k = s->repeats;
-        pos = (mtime_t)((int64_t)pos - (int64_t)k * span);
-    }
-    return pos < 0 || s->length <= pos;
-}
-
-/* GetSegmentState 77304d68 / 77304c92: the primary segment state playing at music time t: a playing one (list 3)
- * that has t inside it, else a finished one (list 6) whose span [start, last] has t, else a queued one (list 0) that
- * has t inside it */
-dm_segstate *dm_perf_get_segstate(dm_perf *pf, mtime_t t)
-{
-    dm_segstate *found = NULL;
-    for (dm_segstate *s = pf->lists[6]; s; s = s->lnext)
-        if (s->mtstart <= t && !(s->mtlast < t)) { found = s; break; }
-    for (dm_segstate *s = pf->lists[3]; s; s = s->lnext) if (!ss_outside(s, t)) return s;
-    if (found) return found;
-    for (dm_segstate *s = pf->lists[0]; s; s = s->lnext) if (!ss_outside(s, t)) return s;
-    return NULL;
-}
-
+/* GetSegmentState 77304d68 / 77304c92: the primary segment state playing at music time t (primary_at, the same
+ * function of the original's: a playing one that has t inside it, else a finished one whose span [start, last] has
+ * t, else a queued one that has t inside it) */
+dm_segstate *dm_perf_get_segstate(dm_perf *pf, mtime_t t) { return primary_at(pf, t); }
 
 /* 77312e8c: a clock time from the segment's start as ticks, by the segment's own tempo track (120 without one).
  * (As dmime: each stretch between tempo changes is taken at the tempo before it, the first at 120.) */
@@ -623,11 +600,23 @@ static void ss_mark_dirty_all(dm_perf *pf)
     for (int k = 3; k <= 5; k++) for (dm_segstate *s = pf->lists[k]; s; s = s->lnext) if (s->started) s->trackflags |= TF_DIRTY;
 }
 
-/* 7730c7c8: advance a state to the prepare target */
+/* a script Init run here (script_drain, or one run at once: track_initplay_state) may let the lock go
+ * (tops_script_init), and meanwhile another thread may stop states, move them between the lists or end them all
+ * (CloseDown): nonzero when the state is still the list's to play on */
+static int ss_still(dm_perf *pf, dm_segstate *ss, int k, uint32_t inits)
+{
+    return pf->inits == inits || (pf->played && list_find(pf, ss) == k);
+}
+
+/* 7730c7c8: advance a state to the prepare target.  (Held while it does: see ss_still) */
 static void ss_advance(dm_perf *pf, int k, dm_segstate *ss)
 {
     if (!pf->played || pf->inplay || !ss) return;
+    ss->refs++;
+    /* (from here on: an Init run in a piece - at once, without fixes - counts as well as one the drains run) */
+    const uint32_t inits = pf->inits;
     script_drain(pf);                   /* (a state made in the last piece is Init'ed before any state plays on) */
+    if (!ss_still(pf, ss, k, inits)) goto out;
     pf->inside_c7c8 = 1;
     int hr = DM_OK;
     if (!ss->started) {
@@ -640,6 +629,7 @@ static void ss_advance(dm_perf *pf, int k, dm_segstate *ss)
                 run_early(pf);
                 if (pf->ops.signal) pf->ops.signal(pf->ctx, DM_THREAD_REALTIME);
                 script_drain(pf);
+                if (!ss_still(pf, ss, k, inits)) goto done;
                 if (hr == DM_OK && pf->target - ss->mtlast >= 200) { hr = ss_play(pf, ss, 200); run_early(pf); }
             }
             for (int j = 4; j <= 5; j++)
@@ -652,13 +642,14 @@ static void ss_advance(dm_perf *pf, int k, dm_segstate *ss)
             mtime_t chunk = span <= 0x300 ? span : 0x300;
             span -= chunk;
             script_drain(pf);
+            if (!ss_still(pf, ss, k, inits)) goto done;
             hr = ss_play(pf, ss, chunk);
             run_early(pf);
         }
     }
     /* a segment trigger track's PlaySegment while it played may have aborted it into another list already: that list
      * keeps it (moving it again would link it into two lists, and the retire pass would end it twice) */
-    if (list_find(pf, ss) != k) { pf->inside_c7c8 = 0; return; }
+    if (list_find(pf, ss) != k) goto done;
     if (hr == DMUS_S_END || (ss->mtstop != 0 && ss->mtstop <= ss->mtlast)) {
         if (ss->mtstop != 0 && ss->mtstop == ss->mtlast) ss_abort(pf, ss, ss->mtstop - 1);
         mtime_t last = ss->mtlast;
@@ -674,7 +665,27 @@ static void ss_advance(dm_perf *pf, int k, dm_segstate *ss)
             perf_notify(pf, NOTIF_MUSICSTOPPED, last, NULL);
         }
     }
+done:
     pf->inside_c7c8 = 0;
+out:
+    ss_unref(ss);
+}
+
+/* the states of list k advanced in turn.  (When a script Init may have let the lock go, the next one is taken only if
+ * it is still in the list - held meanwhile - else the walk stops there: those left are advanced on the next pass) */
+static void ss_advance_list(dm_perf *pf, int k)
+{
+    for (dm_segstate *s = pf->lists[k], *nx; s; s = nx) {
+        nx = s->lnext;
+        const uint32_t inits = pf->inits;
+        if (nx) nx->refs++;
+        ss_advance(pf, k, s);
+        if (nx) {
+            const int gone = pf->inits != inits && !(pf->played && list_find(pf, nx) == k);
+            ss_unref(nx);
+            if (gone) break;
+        }
+    }
 }
 
 /* 77315edc: re-seek a state to perf time t */
@@ -780,8 +791,8 @@ static void start_secondary(dm_perf *pf, dm_segstate *ss)
         list_insert(pf, 4, ss);
         if (!(ss->flags & SEGF_NOINVALIDATE)) { track_control(pf); invalidate(pf, ss->mtstart, 0); }
     } else list_insert(pf, 5, ss);
-    for (dm_segstate *s = pf->lists[5], *nx; s; s = nx) { nx = s->lnext; ss_advance(pf, 5, s); }
-    for (dm_segstate *s = pf->lists[4], *nx; s; s = nx) { nx = s->lnext; ss_advance(pf, 4, s); }
+    ss_advance_list(pf, 5);
+    ss_advance_list(pf, 4);
 }
 
 /* 7730ca85: start a primary state.  It replaces the primary playing at its start: states queued behind it are
@@ -892,17 +903,26 @@ static void start_primary(dm_perf *pf, dm_segstate *ss)
     }
 }
 
-/* PlaySegmentEx 7730d51c / 7730d2ee */
-static int perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm_audiopath *ap, dm_segstate **out)
+/* PlaySegmentEx 7730d51c / 7730d2ee up to InitPlay (77311cea, at 7730d378): the flags and start it goes by, and what
+ * fails it before the state is made.  The pFrom state's end (ss_end) brings its length in clock time up to date in
+ * the state; pure: worked out on a copy, so nothing but the arguments changes */
+static int play_prep(dm_perf *pf, dm_segment *seg, uint32_t *pflags, int64_t *pstart, dm_audiopath **pap, dm_segstate *from,
+                     int pure)
 {
+    uint32_t flags = *pflags;
+    int64_t start = *pstart;
+    dm_audiopath *ap = *pap;
     if (!pf->nports) return DMUS_E_NOT_INIT;
     if (flags & SEGF_DEFAULT) flags = (flags & ~SEGF_DEFAULT) | seg->resolution;
+    /* 7730d666: a segment in clock time (DMUS_SEGIOF_CLOCKTIME) plays without DMUS_SEGF_QUEUE, _CONTROL, _ALIGN and
+     * _AUTOTRANSITION (its GRID, BEAT and MEASURE stay) */
     if (seg->ioflags & 2) flags &= 0xffeefcff;
-    {   /* 7730d6f8: a secondary segment queued (DMUS_SEGF_SECONDARY | DMUS_SEGF_QUEUE) after a state given as pFrom
-         * starts at that state's end */
-        dm_segstate *from = pf->playfrom;
-        pf->playfrom = NULL;
-        if (from && (flags & 0x180) == 0x180) { start = ss_end(from, from->mtstart); flags &= ~(uint32_t)SEGF_REFTIME; }
+    /* 7730d6f8: a secondary segment queued (DMUS_SEGF_SECONDARY | DMUS_SEGF_QUEUE) after a state given as pFrom starts
+     * at that state's end */
+    if (from && (flags & 0x180) == 0x180) {
+        if (pure) { dm_segstate copy = *from; start = ss_end(&copy, copy.mtstart); }
+        else start = ss_end(from, from->mtstart);
+        flags &= ~(uint32_t)SEGF_REFTIME;
     }
     if (flags & SEGF_CONTROL) flags |= SEGF_SECONDARY;
     if (start != 0 && !(flags & SEGF_ALIGN)) {
@@ -912,6 +932,22 @@ static int perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start
     }
     if (!ap) ap = pf->defpath;
     if (ap && !ap->active) return DMUS_E_AUDIOPATH_INACTIVE;     /* 7730d8b8 */
+    *pflags = flags; *pstart = start; *pap = ap;
+    return DM_OK;
+}
+int dm_perf_play_check(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm_audiopath *ap, dm_segstate *from)
+{
+    pf->xprec = pf->appxprec;           /* (the application's call, as dm_perf_play) */
+    return play_prep(pf, seg, &flags, &start, &ap, from, 1);
+}
+
+/* PlaySegmentEx 7730d51c / 7730d2ee */
+static int perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm_audiopath *ap, dm_segstate **out)
+{
+    dm_segstate *from = pf->playfrom;
+    pf->playfrom = NULL;
+    int hr = play_prep(pf, seg, &flags, &start, &ap, from, 0);
+    if (hr < 0) return hr;
     dm_segstate *ss = ss_create(pf, seg, flags, ap);
     if (!ss) return DM_E_OUTOFMEMORY;
     ss->i64start = start; ss->flags = flags;
@@ -941,9 +977,12 @@ static int perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start
 int dm_perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm_audiopath *ap, dm_segstate **out)
 {
     pf->xprec = pf->appxprec;           /* (here, not in perf_play: a segment trigger track plays on the transport's) */
+    /* (as it was after: a play from inside another call of the application's - a script Init's - leaves that one
+     * the application's rand(); a script Init that lets the lock go keeps it too, dm_perf_thread_leave) */
+    const int was = pf->apprand;
     pf->apprand = 1;
     int hr = perf_play(pf, seg, flags, start, ap, out);
-    pf->apprand = 0;
+    pf->apprand = was;
     pf->playfrom = NULL;
     script_drain(pf);
     return hr;
@@ -990,6 +1029,8 @@ static void stop_state(dm_perf *pf, dm_segstate *ss, mtime_t mt, int flush)
         tempo_rebuild(pf, ss, mt, 1);
         list_insert(pf, 9, ss);
     }
+    /* (7730de97: as the original, a Stop on a state that has finished already, with nothing else playing, sends
+     * MUSICSTOPPED again: ab stays 0 for one in list 9 or in none, and is 0 for one in lists 6-8 the time cuts) */
     if (!pf->lists[3] && !pf->lists[5] && !pf->lists[0] && !pf->lists[2] && !pf->lists[4] && !pf->lists[1]) {
         pf->stopped = 1;
         if (ab != 1) perf_notify(pf, NOTIF_MUSICSTOPPED, mt, NULL);
@@ -1079,6 +1120,7 @@ uint32_t dm_perf_transport(dm_perf *pf)
     /* (closed down: dmime's thread is gone until Init.  This one stays, and must leave where the transport had got to
      * alone: taken on from the old clock base, the first segment after Init would be played up to there at once) */
     if (pf->closed) return 100;
+    const uint32_t opens = pf->opens;
     rtime_t now = clock_now(pf);
     mtime_t target = R2M(pf, now + (rtime_t)(uint32_t)(pf->prepare_ms * 10000));
     if (pf->tempochanged) {
@@ -1094,6 +1136,7 @@ uint32_t dm_perf_transport(dm_perf *pf)
             /* the state whose end holds the target back with nothing left of it to play, and where it was */
             dm_segstate *held = NULL;
             mtime_t heldat = 0;
+            const uint32_t inits = pf->inits;
             if (p && p->started) {
                 mtime_t span = target - p->mtlast, avail = ss_avail(p, span);
                 if (avail < span) { pf->target += avail - span; if (avail <= 0) { held = p; heldat = p->mtlast; } }
@@ -1118,8 +1161,12 @@ uint32_t dm_perf_transport(dm_perf *pf)
                 dm_segstate *h2 = pf->lists[3];
                 if (!(h2->flags & (0x10000000 | SEGF_NOINVALIDATE))) invalidate(pf, h2->mtstart, 0);
             }
-            for (dm_segstate *s = pf->lists[4], *nx; s; s = nx) { nx = s->lnext; ss_advance(pf, 4, s); }
-            for (dm_segstate *s = pf->lists[5], *nx; s; s = nx) { nx = s->lnext; ss_advance(pf, 5, s); }
+            ss_advance_list(pf, 4);
+            ss_advance_list(pf, 5);
+            /* (closed down - and maybe started again - while a script Init let the lock go: where the transport had
+             * got to stays as CloseDown or Init left it, the target worked out here being on the old clock base) */
+            if (pf->closed || pf->opens != opens) return 100;
+            if (pf->inits != inits) held = NULL;    /* (a script Init let the lock go: it may be gone) */
             if (dirty) { ss_mark_dirty_all(pf); track_control(pf); }
             pf->prepared = pf->target;
             /* (a state already past its end - a file's start point beyond its length, lengths that wrap - holds the
@@ -1138,10 +1185,13 @@ uint32_t dm_perf_transport(dm_perf *pf)
         dm_segstate *s;
         while ((s = pf->lists[k]) && s->i64start <= lat + pf->bumper + (rtime_t)(uint32_t)(pf->prepare_ms * 10000) + 2000000) {
             pf->lists[k] = s->lnext; s->lnext = NULL;
+            s->refs++;                  /* (held: a script Init in its first piece may let the lock go) */
             if (k == 0) start_primary(pf, s); else start_secondary(pf, s);
             /* a REFTIME start not due yet (past the horizon, or the latency time for a secondary) went back to its
              * list: it waits for a later pass (taking it again now would loop for ever) */
-            if (list_find(pf, s) == k) break;
+            const int wait = list_find(pf, s) == k;
+            ss_unref(s);
+            if (wait) break;
         }
     }
     for (int k = 6; k < 10; k++)
@@ -1179,10 +1229,10 @@ int dm_perf_stop_audiopath(dm_perf *pf, dm_audiopath *ap, mtime_t mt, uint32_t f
                 if (v == stack) memcpy(nv, stack, sizeof(stack));
                 v = nv; cap *= 2;
             }
-            v[n++] = s;
+            v[n++] = s; s->refs++;      /* (held, as dm_audiopath_activate's) */
         }
 full:
-    for (int i = 0; i < n; i++) hr = dm_perf_stop(pf, NULL, v[i], mt, flags);
+    for (int i = 0; i < n; i++) { hr = dm_perf_stop(pf, NULL, v[i], mt, flags); ss_unref(v[i]); }
     if (v != stack) free(v);
     return hr;
 }

@@ -38,8 +38,11 @@ typedef struct {
     IDirectMusicGraph *graph;       /* 'DMTG': the paths made from it get a clone (7731f0f2) */
 } apc;
 
-/* the configuration object (AddRef'd) behind an IUnknown, or NULL if it is not one of ours */
-const apc *rm_apcfg_data(IUnknown *u, IUnknown **holder);
+/* the configuration behind an IUnknown, or NULL if it is not one of ours: the object AddRef'd into *holder and its
+ * lock held (a path made from it writes its buffers' mix-in flags, and a Load on another thread rewrites it), until
+ * rm_apcfg_unlock(holder) */
+apc *rm_apcfg_lock(IUnknown *u, IUnknown **holder);
+void rm_apcfg_unlock(IUnknown *holder);
 HRESULT rm_apcfg_create(REFIID riid, void **out);
 
 #endif

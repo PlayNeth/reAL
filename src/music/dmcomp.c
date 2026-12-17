@@ -378,18 +378,9 @@ void dmc_cmtrack_free(dmc_cmtrack *T)
     free(T);
 }
 
-static void wstr_utf8(char *out, size_t max, rd c)
-{
-    size_t k = 0;
-    for (const uint8_t *p = c.p; p + 1 < c.e && k + 4 < max; p += 2) {
-        uint32_t ch = u16(p);
-        if (!ch) break;
-        if (ch < 0x80) out[k++] = (char)ch;
-        else if (ch < 0x800) { out[k++] = (char)(0xc0 | ch >> 6); out[k++] = (char)(0x80 | (ch & 0x3f)); }
-        else { out[k++] = (char)(0xe0 | ch >> 12); out[k++] = (char)(0x80 | ((ch >> 6) & 0x3f)); out[k++] = (char)(0x80 | (ch & 0x3f)); }
-    }
-    out[k] = 0;
-}
+/* a reference's WCHAR file or name as UTF-8 (ldr_get, dmcom.c, gives it back to the loader through CP_UTF8; a
+ * surrogate pair as one character, a lone one as U+FFFD) */
+#define wstr_utf8(o, m, c) riff_utf16_to_utf8(o, m, (riff_rd){ (c).p, (c).e })     /* (riff.h) */
 
 static int cmnode_cmp(const void *a, const void *b) { return ((const dmc_cmnode *)a)->t < ((const dmc_cmnode *)b)->t; }
 

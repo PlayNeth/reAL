@@ -59,4 +59,30 @@ static inline riff_rd riff_list_body(const riff_chunk *c)
     return b;
 }
 
+/* a UTF-16LE string of a chunk (to its NUL or end) as UTF-8 into out[max]: what reference names travel as, to the
+ * loader's CP_UTF8 (pairs joined, a lone surrogate U+FFFD, cut at a whole character); dmseg, dmcomp and dmstyload */
+static inline void riff_utf16_to_utf8(char *out, size_t n, riff_rd c)
+{
+    size_t k = 0;
+    for (const uint8_t *p = c.p; p + 1 < c.e; p += 2) {
+        uint32_t ch = (uint32_t)(p[0] | p[1] << 8);
+        const uint32_t lo = p + 3 < c.e ? (uint32_t)(p[2] | p[3] << 8) : 0;
+        if (!ch) break;
+        if (ch >= 0xd800 && ch < 0xdc00 && lo >= 0xdc00 && lo < 0xe000) {
+            ch = 0x10000 + ((ch - 0xd800) << 10) + (lo - 0xdc00u);
+            p += 2;
+        } else if (ch >= 0xd800 && ch < 0xe000) ch = 0xfffd;            /* (a lone surrogate) */
+        const size_t len = ch < 0x80 ? 1 : ch < 0x800 ? 2 : ch < 0x10000 ? 3 : 4;
+        if (k + len >= n) break;
+        if (len == 1) out[k++] = (char)ch;
+        else if (len == 2) { out[k++] = (char)(0xc0 | ch >> 6); out[k++] = (char)(0x80 | (ch & 0x3f)); }
+        else if (len == 3) { out[k++] = (char)(0xe0 | ch >> 12); out[k++] = (char)(0x80 | ((ch >> 6) & 0x3f)); out[k++] = (char)(0x80 | (ch & 0x3f)); }
+        else {
+            out[k++] = (char)(0xf0 | ch >> 18); out[k++] = (char)(0x80 | ((ch >> 12) & 0x3f));
+            out[k++] = (char)(0x80 | ((ch >> 6) & 0x3f)); out[k++] = (char)(0x80 | (ch & 0x3f));
+        }
+    }
+    if (n) out[k] = 0;
+}
+
 #endif

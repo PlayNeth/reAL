@@ -732,8 +732,7 @@ HRESULT rm_desc_get(const DMUS_OBJECTDESC *mine, REFCLSID cls, DMUS_OBJECTDESC *
 HRESULT rm_desc_set(DMUS_OBJECTDESC *mine, DMUS_OBJECTDESC *in, BOOL loaded)
 {
     if (!in || IsBadReadPtr(in, sizeof(DMUS_OBJECTDESC))) return E_POINTER;
-    if (in->dwSize && (in->dwSize < sizeof(DMUS_OBJECTDESC) || IsBadReadPtr(in, in->dwSize))) return E_INVALIDARG;
-    if (in->dwSize < sizeof(DMUS_OBJECTDESC)) return E_INVALIDARG;
+    if (in->dwSize < sizeof(DMUS_OBJECTDESC) || IsBadReadPtr(in, in->dwSize)) return E_INVALIDARG;
     DWORD v = in->dwValidData, took = 0;
     if (v & DMUS_OBJ_CLASS) took |= DMUS_OBJ_CLASS;
     if (loaded && (v & DMUS_OBJ_LOADED)) took |= DMUS_OBJ_LOADED;
@@ -1347,7 +1346,7 @@ static HRESULT WINAPI ldr_releaseobj(IDirectMusicLoader8 *i, IDirectMusicObject 
         lclass *c = e->cls;
         ld_drop_stream(&e->d);
         if (!(e->flags & EF_GC)) {
-            IDirectMusicObject_Release(e->obj); e->obj = NULL;
+            ldr_drop(L, e->obj, FALSE); e->obj = NULL;     /* (let go of once the lock is: its last Release may call back) */
             e->d.valid &= ~DMUS_OBJ_LOADED;
         } else if (SUCCEEDED(hr = entry_replace(e))) ldr_retire(L, e);
         if (ld_noloc(&e->d)) class_remove(c, NULL);
@@ -1647,6 +1646,7 @@ static ULONG WINAPI ct_release(IDirectMusicContainer *i)
 static HRESULT WINAPI ct_enum(IDirectMusicContainer *i, REFGUID cls, DWORD idx, DMUS_OBJECTDESC *d, WCHAR *alias)
 {
     container *c = cto(i);
+    /* (the alias checked for MAX_PATH bytes, as 7738635c does, though MAX_PATH WCHARs are written) */
     if ((d && IsBadWritePtr(d, 4)) || (alias && IsBadWritePtr(alias, MAX_PATH)) || IsBadReadPtr(cls, sizeof(GUID))) return E_POINTER;
     if (c->zombie) return S_ZOMBIE;
     DWORD k = 0;
@@ -1752,7 +1752,7 @@ static HRESULT ref_parse(IStream *s, const rchunk *list, DMUS_OBJECTDESC *d)
             if (SUCCEEDED(hr = r_read(s, d->wszName, n))) { d->dwValidData |= DMUS_OBJ_NAME; d->wszName[63] = 0; }
             break;
         case FCC('d','a','t','e'): if (SUCCEEDED(hr = r_read(s, &d->ftDate, 8))) d->dwValidData |= DMUS_OBJ_DATE; break;
-        case FCC('c','a','t',' '):
+        case FCC('c','a','t','g'):
             n = c.size < 0x80 ? c.size : 0x80;
             if (SUCCEEDED(hr = r_read(s, d->wszCategory, n))) { d->dwValidData |= DMUS_OBJ_CATEGORY; d->wszCategory[63] = 0; }
             break;
@@ -1838,7 +1838,7 @@ static HRESULT ct_load(container *c, IStream *s, IDirectMusicLoader *l)
 {
     rchunk form, k;
     HRESULT hr;
-    do { if (FAILED(hr = r_descend(s, NULL, &form))) return hr; } while (0);
+    if (FAILED(hr = r_descend(s, NULL, &form))) return hr;
     if (form.id != FCC('R','I','F','F') || form.type != FCC('D','M','C','N')) return RIFF_END;
     c->desc.dwValidData = 0;
     while ((hr = r_descend(s, &form, &k)) == S_OK) {
@@ -1872,7 +1872,7 @@ static HRESULT ct_load(container *c, IStream *s, IDirectMusicLoader *l)
         } else if (k.id == FCC('d','a','t','e')) {
             if (FAILED(hr = r_read(s, &c->desc.ftDate, 8))) break;
             c->desc.dwValidData |= DMUS_OBJ_DATE;
-        } else if (k.id == FCC('c','a','t',' ')) {
+        } else if (k.id == FCC('c','a','t','g')) {
             if (FAILED(hr = r_read(s, c->desc.wszCategory, k.size < 0x80 ? k.size : 0x80))) break;
             c->desc.wszCategory[DMUS_MAX_CATEGORY - 1] = 0;
             c->desc.dwValidData |= DMUS_OBJ_CATEGORY;
@@ -1923,7 +1923,7 @@ static HRESULT WINAPI co_parse(IDirectMusicObject *i, IStream *s, DMUS_OBJECTDES
         } else if (k.id == FCC('d','a','t','e')) {
             if (FAILED(hr = r_read(s, &d->ftDate, 8))) break;
             d->dwValidData |= DMUS_OBJ_DATE;
-        } else if (k.id == FCC('c','a','t',' ')) {
+        } else if (k.id == FCC('c','a','t','g')) {
             if (FAILED(hr = r_read(s, d->wszCategory, k.size < 0x80 ? k.size : 0x80))) break;
             d->dwValidData |= DMUS_OBJ_CATEGORY;
         } else if (k.id == FCC('v','e','r','s')) {

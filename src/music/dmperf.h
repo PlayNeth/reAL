@@ -10,6 +10,12 @@
 
 typedef struct dm_perf dm_perf;
 void dm_perf_srand(dm_perf *pf);          /* srand(time(NULL)) on the thread playing now */
+/* what of the performance is the running thread's (which rand() it uses, its time precision), kept while it lets the
+ * lock go, as another thread's call in between sets its own: leave before the unlock (it leaves the transport's
+ * rand(), which the transport takes without setting it), enter once locked again */
+typedef struct { int apprand, xprec; } dm_perf_thread;
+void dm_perf_thread_leave(dm_perf *pf, dm_perf_thread *t);
+void dm_perf_thread_enter(dm_perf *pf, const dm_perf_thread *t);
 typedef struct dm_segstate dm_segstate;
 typedef struct dm_audiopath dm_audiopath;
 
@@ -85,6 +91,9 @@ int dm_perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm
 /* PlaySegmentEx's pFrom when it is a state: a secondary segment queued (SECONDARY | QUEUE) starts at its end */
 int dm_perf_play_from(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm_audiopath *ap, dm_segstate **out,
                       dm_segstate *from);
+/* what the same play would fail with before its state is made (DMUS_E_NOT_INIT, _TIME_PAST, _AUDIOPATH_INACTIVE), or
+ * DM_OK: the performance and the states are left as they were (the COM layer clones the segment's graph before the lock only for a play that gets there) */
+int dm_perf_play_check(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start, dm_audiopath *ap, dm_segstate *from);
 
 /* audiopaths (standard ones are configurations too): n virtual PChannels virt[], drum[] (NULL: none; 1 drums on 10,
  * 3 the drum channel), nbus[i] buses at buses + 32 * i (NULL / 0: the channel keeps its buses) */

@@ -144,6 +144,11 @@ struct rm_perf {
     CRITICAL_SECTION gcs;
     struct rm_perf *pnext;                  /* reAL: the performances with a host (s_perfs) */
 };
+/* PlaySegment's clone of the segment's graph, made with the lock let go as InitPlay's (77311d79, before the lock at
+ * 7730d3b2), the graph it is of (held by the play) and the performance playing: the state the play makes takes it
+ * (tops_state_graph), on the same thread.  The thread's own: another thread's play, in a script Init's let-go of the
+ * lock, has its own */
+static __thread struct { rm_perf *p; IDirectMusicGraph *clone, *src; } t_play;
 
 typedef struct {
     IDirectMusicCollection IDirectMusicCollection_iface;
@@ -235,12 +240,14 @@ static ULONG WINAPI dmu_release(IDirectMusic8 *i)
     if (!r) { rm_ports_disown(dmu(i)); free(dmu(i)); }
     return r;
 }
+/* 7718abe1: the caps checked first (a dwSize under DMUS_PORTCAPS's, or one not writable: E_INVALIDARG), then the
+ * index (past the ports: S_FALSE); the whole DMUS_PORTCAPS written, its dwSize the structure's */
 static HRESULT WINAPI dmu_enumport(IDirectMusic8 *i, DWORD n, LPDMUS_PORTCAPS c)
 {
-    if (n || !c) return S_FALSE;
-    DWORD sz = c->dwSize;
-    memset(c, 0, sz);
-    c->dwSize = sz;
+    if (!c || IsBadReadPtr(c, 4) || c->dwSize < sizeof(*c) || IsBadWritePtr(c, c->dwSize)) return E_INVALIDARG;
+    if (n) return S_FALSE;
+    memset(c, 0, sizeof(*c));
+    c->dwSize = sizeof(*c);
     c->dwFlags = DMUS_PC_DLS | DMUS_PC_DLS2 | DMUS_PC_SOFTWARESYNTH | DMUS_PC_DIRECTSOUND | DMUS_PC_AUDIOPATH | DMUS_PC_WAVE;
     c->guidPort = CLSID_DirectMusicSynth;
     c->dwClass = DMUS_PC_OUTPUTCLASS;
@@ -316,12 +323,19 @@ static HRESULT ldr_get(IDirectMusicLoader8 *l, REFCLSID cls, REFIID iid, const d
     d.dwValidData = DMUS_OBJ_CLASS;
     d.guidClass = *cls;
     if (g) { memcpy(&d.guidObject, g, sizeof(GUID)); d.dwValidData |= DMUS_OBJ_OBJECT; }
+    /* (the parsers carry a reference's WCHAR file and name as UTF-8: back as they were; cut to the descriptor's
+     * sizes, terminated) */
     if (file) {
-        MultiByteToWideChar(CP_ACP, 0, file, -1, d.wszFileName, DMUS_MAX_FILENAME);
+        MultiByteToWideChar(CP_UTF8, 0, file, -1, d.wszFileName, DMUS_MAX_FILENAME);
+        d.wszFileName[DMUS_MAX_FILENAME - 1] = 0;
         d.dwValidData |= DMUS_OBJ_FILENAME;
         if (file[0] && (file[1] == ':' || file[0] == '\\')) d.dwValidData |= DMUS_OBJ_FULLPATH;
     }
-    if (name) { MultiByteToWideChar(CP_ACP, 0, name, -1, d.wszName, DMUS_MAX_NAME); d.dwValidData |= DMUS_OBJ_NAME; }
+    if (name) {
+        MultiByteToWideChar(CP_UTF8, 0, name, -1, d.wszName, DMUS_MAX_NAME);
+        d.wszName[DMUS_MAX_NAME - 1] = 0;
+        d.dwValidData |= DMUS_OBJ_NAME;
+    }
     return IDirectMusicLoader8_GetObject(l, &d, iid, out);
 }
 
@@ -331,7 +345,15 @@ static dm_collection *loader_getcoll(void *ctx, const dm_guid *g, const char *fi
     IDirectMusicLoader8 *l = ctx;
     BOOL gm = !g || !memcmp(g, &RM_GUID_DefaultGMCollection, sizeof(GUID));
     if (!l) {                           /* (a stream of the application's own: no loader to ask) */
-        if (file) { dm_collection *c = dm_collection_from_file(file, 0); if (c) return c; }
+        if (file) {                     /* (the file name is UTF-8: to the ANSI path the collection cache keeps) */
+            WCHAR w[MAX_PATH];
+            char a[MAX_PATH];
+            dm_collection *c = NULL;
+            if (MultiByteToWideChar(CP_UTF8, 0, file, -1, w, MAX_PATH) &&
+                WideCharToMultiByte(CP_ACP, 0, w, -1, a, MAX_PATH, NULL, NULL))
+                c = dm_collection_from_file(a, 0);
+            if (c) return c;
+        }
         return gm ? dm_collection_from_file(dm_gm_dls_path(), 1) : NULL;
     }
     IDirectMusicCollection *o = NULL;

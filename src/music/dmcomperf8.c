@@ -468,11 +468,29 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
         dm_host_unlock(p->host);
         return live ? (HRESULT)0x8878122c : (HRESULT)0x8878122b;
     }
+    /* 7730d2ee: InitPlay (77311cea) clones the segment's graph - its tools' Clone, the application's code - before the
+     * performance's lock (7730d3b2), once the play has got past what fails it before (DMUS_E_TIME_PAST, an inactive
+     * audiopath): so here, with the engine let go, for a play that would get there.  The state the play makes takes
+     * the clone (tops_state_graph); one not taken (the play failing after all, the graph set again meanwhile) goes */
+    IDirectMusicGraph *gsrc = NULL, *clone = NULL;
+    dm_host_lock(p->host);
+    {
+        rm_state *fs0 = from ? unsafe_state(from) : NULL;
+        if (g->graph && dm_perf_play_check(dm_host_perf(p->host), g->seg, flags, start, a ? a->ap : NULL,
+                                           fs0 ? fs0->ss : NULL) >= 0) { gsrc = g->graph; IDirectMusicGraph_AddRef(gsrc); }
+    }
+    dm_host_unlock(p->host);
+    if (gsrc && FAILED(rm_graph_clone(gsrc, &clone))) clone = NULL;
     dm_segstate *ss = NULL;
     dm_host_lock(p->host);
     dm_perf *pf = dm_host_perf(p->host);
     rm_state *fst = from ? unsafe_state(from) : NULL;
+    /* (a play from inside this one - a script Init's PlaySegment - keeps its own: as it was after) */
+    const typeof(t_play) was = t_play;
+    t_play.p = p; t_play.clone = clone; t_play.src = clone ? gsrc : NULL;
     int hr = dm_perf_play_from(pf, g->seg, flags, start, a ? a->ap : NULL, &ss, fst ? fst->ss : NULL);
+    IDirectMusicGraph *unused = t_play.clone;
+    t_play = was;
     /* (let go of with the state; the play keeps its own reference until the state's wrapper has taken one: a
      * CloseDown meanwhile may let the state go) */
     if (own && hr >= 0) { IDirectMusicAudioPath_AddRef(own); dm_segstate_hold(ss, own); }
@@ -487,6 +505,8 @@ static HRESULT pf_play(rm_perf *p, IUnknown *src, DWORD flags, __int64 start, ID
         if (fg || (fs && fs->ss) || fa) dm_perf_stop_but(pf, fg ? fg->seg : NULL, fs ? fs->ss : NULL, fa ? fa->ap : NULL, t, 0, ss);
     }
     dm_host_unlock(p->host);
+    dm_host_release_later(unused);              /* (the application's tools: not under the lock) */
+    dm_host_release_later(gsrc);
     LOG_CALL("music: PlaySegment(%s, flags %lx, %lld) -> %08x", name, (unsigned long)flags, (long long)start, hr);
     if (hr < 0) { if (own) IDirectMusicAudioPath_Release(own); return hr; }
     rm_state *n = calloc(1, sizeof(*n));   /* (made before the lock, put in under it: a tool may make one meanwhile) */
@@ -534,8 +554,9 @@ static HRESULT WINAPI pf_playex(IDirectMusicPerformance8 *i, IUnknown *src, WCHA
     rm_segment *to = unsafe_segment(src);
     rm_state *fs = from ? unsafe_state(from) : NULL;
     /* the flags as PlaySegmentEx goes by them, before it looks for a transition: the segment's default resolution
-     * for DMUS_SEGF_DEFAULT (7730d63f), none of the musical ones for a segment in clock time (7730d660, which takes
-     * DMUS_SEGF_AUTOTRANSITION with them), and a secondary segment queued after a state starts at its end (7730d6f8) */
+     * for DMUS_SEGF_DEFAULT (7730d63f), no DMUS_SEGF_QUEUE, CONTROL, ALIGN or AUTOTRANSITION for a segment in clock
+     * time (7730d660: its GRID, BEAT and MEASURE stay), and a secondary segment queued after a state starts at its end
+     * (7730d6f8) */
     DWORD eff = flags;
     int after = 0;
     mtime_t fromend = 0;
@@ -747,14 +768,14 @@ static HRESULT WINAPI pf_createpath(IDirectMusicPerformance8 *i, IUnknown *cfg, 
     if (!out) return E_POINTER;
     *out = NULL;
     IUnknown *holder = NULL;
-    const apc *c = rm_apcfg_data(cfg, &holder);
+    apc *c = rm_apcfg_lock(cfg, &holder);
     if (!c) {
         LOG_INFO("music: CreateAudioPath: not an audiopath configuration of ours");
         return E_INVALIDARG;
     }
     rm_path *a = NULL;
-    HRESULT hr = cfg_path(p, (apc *)c, act, &a);
-    IUnknown_Release(holder);
+    HRESULT hr = cfg_path(p, c, act, &a);
+    rm_apcfg_unlock(holder);
     LOG_CALL("music: CreateAudioPath(%p) -> %08lx (%p)", (void *)cfg, (unsigned long)hr, (void *)a);
     if (SUCCEEDED(hr)) *out = &a->IDirectMusicAudioPath_iface;
     return hr;

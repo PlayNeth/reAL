@@ -1,4 +1,5 @@
-/* reDM, included by dmcom.c: IDirectMusicPatternTrack (774019c8). */
+/* reDM, included by dmcom.c: IDirectMusicPatternTrack (774019c8), and the loader hooks the engine's tracks take
+ * their references through (wave, segment trigger, script and style tracks). */
 /* ------------------------------------------------------------------ IDirectMusicPatternTrack (774019c8) */
 static rm_track *ptk(IDirectMusicPatternTrack *i) { return impl_from(i, rm_track, IDirectMusicPatternTrack_iface); }
 static HRESULT WINAPI ptk_qi(IDirectMusicPatternTrack *i, REFIID r, void **o) { return trk_qi(&ptk(i)->IDirectMusicTrack8_iface, r, o); }
@@ -76,6 +77,7 @@ static void prm_out(int prm, int hr, void *p)
     }
 }
 
+/* ------------------------------------------------------------------ the tracks' references through the loader */
 /* a wave track item's reference (773248af: the loader's GetObject of a DirectSoundWave by guid, file or name) */
 static dm_wave *loader_getwave(void *ctx, const dm_guid *g, const char *file, const char *name)
 {

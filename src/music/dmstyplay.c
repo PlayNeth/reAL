@@ -220,7 +220,9 @@ static mtime_t st_mbnotify(dm_perf *pf, stystate *S, mtime_t from, mtime_t to, m
 static void st_mute_update(dm_perf *pf, stystate *S, uint32_t pch, mtime_t t, mtime_t off)
 {
     if (S->ti->pchschanged && st_mute_reset(S) < 0) return;
-    for (int i = 0; i < S->nmute; i++) {
+    /* (the changed flag is the track's: the first state to look clears it, and another state's cache keeps its old
+     * size, so its PChannels are read no further than the track has them now) */
+    for (int i = 0; i < S->nmute && i < S->ti->npchs; i++) {
         if (S->ti->pchs[i] != pch || S->mute[i].t < 0 || t < S->mute[i].t) continue;
         mtime_t next = 0;
         dms_muteparam mp = { S->ti->pchs[i], 0, 0 };
@@ -436,6 +438,13 @@ static int st_variation(dm_perf *pf, stystate *S, const dms_pattern *pat, const 
             if ((match & bit) && !part_marker_at(part, i, mark, 1, onchord)) { match &= ~bit; count--; }
         }
         if (!match) { match = saved; count = scount; }
+    }
+    /* (with no variation fit for the chord the count is 16 for all 32: the marker pass, taking away up to 31, can
+     * leave none or fewer, and the choice below divides by it (by zero with no beat's seed).  The count taken from
+     * what is left then) */
+    if (pf && (pf->fixes & DM_FIX_GUARDS) && count <= 0) {
+        count = 0;
+        for (int i = 0; i < 32; i++) if (match & (1u << i)) count++;
     }
     uint8_t cur = S->var[idx];
     if (!fnew) {
@@ -1161,11 +1170,12 @@ static int st_set_pattern(stystate *S, dms_pattern *p, mtime_t t)
     return DM_OK;
 }
 
-static int8_t perf_groove(dm_perf *pf, int *ok) { *ok = pf && pf->hasgroove; return pf && pf->hasgroove ? pf->groove : 0; }
+static int8_t perf_groove(dm_perf *pf) { return pf && pf->hasgroove ? pf->groove : 0; }  /* (0 when unset) */
 
 /* 7740b74f: the pattern for t: the style's patterns filtered by the criteria (1 rhythm, 2 commands, 3 the first
  * command, then for DirectX 8 styles 4 embellishment and 5 groove), the longest and widest first, then by the
- * destination groove (7); one of those left (st_pick) */
+ * destination groove (7); one of those left (st_pick).  seg: the segment asked when there is no performance, as
+ * dmstyle's takes it (reDM's callers pass none) */
 static int32_t st_choose(dm_perf *pf, const dms_style *s, int force, mtime_t t, mtime_t off, stystate *S, dm_segment *seg,
                          dms_pattern **out, int32_t *measlen, mtime_t *next)
 {
@@ -1179,8 +1189,7 @@ static int32_t st_choose(dm_perf *pf, const dms_style *s, int force, mtime_t t, 
     int32_t maxm = 0;
     for (int i = 0; i < s->npatterns; i++) if ((int32_t)s->patterns[i]->measures > maxm) maxm = s->patterns[i]->measures;
     if (!maxm) return STY_E_POINTER;
-    int gok;
-    int8_t groove = pf ? perf_groove(pf, &gok) : 0;
+    int8_t groove = perf_groove(pf);
     dms_cmdparam2 cur = { 0, 0, 0, 0, 0 };
     int32_t r28 = pf ? perf_getparam(pf, PRM_COMMAND2, group, DM_SEG_ANYTRACK, t + off, next, &cur)
                      : dm_segment_getparam(seg, PRM_COMMAND2, group, DM_SEG_ANYTRACK, t, next, &cur);
@@ -1364,8 +1373,7 @@ static int32_t st_play(dm_perf *pf, stystate *S, mtime_t start, mtime_t end, mti
         int32_t ml = S->style ? sty_meas(st_ts(S)) : 0;
         int32_t r = STY_E_FAIL;
         if (fdirty || (tflags & TF_FLUSH)) {
-            int gok;
-            int8_t groove = perf_groove(pf, &gok);
+            int8_t groove = perf_groove(pf);
             uint8_t cmd = S->cmd[0];
             dms_cmdparam2 cp = { 0, 0, 0, 0, 0 };
             if (S->style) r = st_getcommand(S->style, start, off, pf, NULL, S->group, &cp, &cmd);

@@ -91,7 +91,10 @@ static void pf_teardown(rm_perf *p)
     dm_engine_unlock();
     rm_port_detach(p->port);
     rm_port_release(p->port);
-    dm_host_free(p->host);
+    /* (a thread of the host's that did not stop - in an application's tool - leaves the host leaked: the
+     * performance stays with it, as the host's engine calls back with it (dm_perf_set_toolops), and so does what
+     * those calls reach through it) */
+    if (!dm_host_free(p->host)) return;
     for (int k = 1; k < DM_MAXPORTS; k++) rm_port_release(p->slot[k]);  /* (CreatePort'ed: their synths may go now) */
     if (p->dm) IDirectMusic8_Release(p->dm);
     if (p->pregraph) IDirectMusicGraph_Release(p->pregraph);

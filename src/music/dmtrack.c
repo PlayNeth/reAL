@@ -88,6 +88,8 @@ static void seq_tscache(dm_segstate *ss, sstrack *e, seqstate *S, mtime_t t)
             mtime_t ns = ts.t + t;
             S->mbase = S->measlen ? (int32_t)((uint32_t)(ns - S->tsstart) / (uint32_t)S->measlen) : 0;
             S->tsstart = ns;
+            /* (77319807: the next change as GetParam gives it, from t, though it is held against the time asked
+             * next: the original's, and so is how often this reads the time signature again) */
             S->tsnext = next ? next : 0x7fffffff;
             if (ts.beat) S->beatlen = 0xc00 / (int32_t)ts.beat;
             S->measlen = ts.bpm * S->beatlen;
@@ -837,13 +839,13 @@ static void track_unlink(sstrack *e)
     e->linked = 0;
 }
 
-/* script Inits put off (track_initplay_state), run by script_drain once no pass is under way */
+/* script Inits put off (track_initplay_state), run by script_drain once no piece is under way (pf->ssplaying) */
 typedef struct pinit { struct pinit *next; dm_segstate *ss; dm_track *t; uint32_t vid; } pinit;
 static void ss_unref(dm_segstate *ss);
 static void script_defer(dm_perf *pf, dm_segstate *ss, dm_track *t, uint32_t vid)
 {
     pinit *x = calloc(1, sizeof(*x));
-    if (!x) { pf->tops.script_init(pf->tctx, ss, t, vid); return; }    /* (no memory: now, as before) */
+    if (!x) { pf->inits++; pf->tops.script_init(pf->tctx, ss, t, vid); return; }    /* (no memory: now, as before) */
     x->ss = ss; ss->refs++;
     x->t = t; dm_track_addref(t);
     x->vid = vid;
@@ -858,7 +860,7 @@ static void script_drain(dm_perf *pf)
         pf->pinit = x->next;
         int live = 0;                   /* (not if it ended: its entry left the track's users, as track_replace) */
         for (sstrack *e = x->t->users; e && !live; e = e->unext) live = e->ss == x->ss && e->pf == pf;
-        if (live && pf->tops.script_init) pf->tops.script_init(pf->tctx, x->ss, x->t, x->vid);
+        if (live && pf->tops.script_init) { pf->inits++; pf->tops.script_init(pf->tctx, x->ss, x->t, x->vid); }
         ss_unref(x->ss);
         dm_track_release(x->t);
         free(x);
@@ -934,11 +936,12 @@ static void track_initplay_state(dm_perf *pf, dm_segstate *ss, sstrack *e, uint3
         if (!noscript && pf->tops.script_init) {
             /* (with fixes: a state made in the middle of another's play pass - a segment trigger track's - whose
              * script Init lets the lock go: put off until that piece is over (script_drain, before any state plays
-             * on), as another thread may change the states while the lock is let go) */
+             * on), as another thread may change the states while the lock is let go.  Where it runs, the state being
+             * advanced and the next in its list are held and looked for again after: ss_advance, ss_advance_list) */
             if ((pf->fixes & DM_FIX_GUARDS) && pf->ssplaying && ss && pf->tops.script_blocks &&
                 pf->tops.script_blocks(pf->tctx, e->t))
                 script_defer(pf, ss, e->t, e->vid);
-            else pf->tops.script_init(pf->tctx, ss, e->t, e->vid);
+            else { pf->inits++; pf->tops.script_init(pf->tctx, ss, e->t, e->vid); }
         }
         break;
     }
@@ -1319,10 +1322,11 @@ void *dm_track_direct_init(dm_perf *pf, dm_segstate *ss, dm_track *t, uint32_t s
     e->vid = id; e->group = 0xffffffff; e->cfg = 0x38;
     if (ss) ss->refs++;
     e->dnext = pf->direct; pf->direct = e;
+    const int was = pf->apprand;
     pf->apprand = 1;                    /* (all on the application's thread: its rand()) */
     if (t->kind == TRK_WAVE) { track_link(pf, ss, e, segflags); *hr = wt_initplay(pf, ss, e); }
     else track_initplay(pf, ss, e, segflags);
-    pf->apprand = 0;
+    pf->apprand = was;
     return e;
 }
 /* the state ended on its performance and off the list; the segment state let go of */
@@ -1330,9 +1334,10 @@ static void direct_end_state(dm_perf *pf, sstrack *e)
 {
     for (sstrack **p = &pf->direct; *p; p = &(*p)->dnext) if (*p == e) { *p = e->dnext; break; }
     e->dnext = NULL;
+    const int was = pf->apprand;
     pf->apprand = 1;
     track_endplay(pf, e);
-    pf->apprand = 0;
+    pf->apprand = was;
     if (e->ss) ss_unref(e->ss);
     e->ss = NULL; e->pf = NULL;
 }

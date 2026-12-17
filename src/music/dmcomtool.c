@@ -84,6 +84,10 @@ static void *tops_state_graph(void *ctx, dm_segstate *ss)
     dm_segment *g = dm_segstate_segment(ss);
     rm_segment *s = g ? g->wrapper : NULL;
     IDirectMusicGraph *sg = s ? s->graph : NULL, *c = NULL;
+    rm_perf *p = ctx;
+    /* (PlaySegment's state: the clone it made before the lock, of this graph.  Others - a segment trigger track's
+     * states, made in the transport's pass - clone here, under the lock) */
+    if (sg && t_play.clone && t_play.p == p && t_play.src == sg) { c = t_play.clone; t_play.clone = NULL; return c; }
     if (sg) rm_graph_clone(sg, &c);             /* 77311d79: through the graph's private Clone */
     return c;
 }
@@ -189,9 +193,10 @@ static void tops_script_init(void *ctx, dm_segstate *ss, dm_track *t, uint32_t v
         IUnknown *sc = e->script;
         IUnknown_AddRef(sc);
         BOOL let = rm_script_init_blocks(sc);
-        if (let) dm_host_unlock(p->host);
+        dm_perf_thread th;
+        if (let) { dm_perf_thread_leave(dm_host_perf(p->host), &th); dm_host_unlock(p->host); }
         rm_script_track_init(sc, (IDirectMusicPerformance *)&p->IDirectMusicPerformance8_iface, st, vid, T->errnotify);
-        if (let) dm_host_lock(p->host);
+        if (let) { dm_host_lock(p->host); dm_perf_thread_enter(dm_host_perf(p->host), &th); }
         dm_host_release_later(sc);
         if (T != t->data) break;        /* (the track loaded again meanwhile) */
     }

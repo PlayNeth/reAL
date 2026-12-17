@@ -124,6 +124,9 @@ struct dm_perf {
     volatile uint32_t dxver;                    /* +0x370 */
     dm_segstate *ssplaying; uint32_t cfgplaying;   /* +0x374 +0x378 */
     struct pinit *pinit;                        /* (script Inits put off until the transport's pass is over) */
+    uint32_t inits;                             /* (script Inits run: one may let the lock go) */
+    uint32_t opens;                             /* (CloseDowns and Inits again: the clock's base and the transport's
+                                                 * place start over) */
     sstrack *direct;                            /* reAL: the tracks the application plays itself (InitPlay) */
     int autodl;
     int firstport;          /* the port the application added first (dmime's port 0: its table in the order added) */
@@ -751,9 +754,10 @@ int dm_perf_getparam(dm_perf *pf, int prm, uint32_t trackid, uint32_t group, uin
                 for (int i = 0; i < s->ntr; i++) if (s->tr[i].vid == trackid) { ctx = s; cf = s->tr[i].cfg & 7; break; }
             }
     if ((prm == PRM_TEMPO || prm == PRM_PRIVTEMPO || prm == PRM_TIMESIG) && !data) return DM_E_POINTER;
+    const int was = pf->apprand;        /* (a call made from inside another: as it was after) */
     pf->apprand = 1;                    /* (called from the application) */
     int hr = perf_getparam_ex(pf, ctx, cf, prm, group, index, mt, next, data);
-    pf->apprand = 0;
+    pf->apprand = was;
     return hr;
 }
 
@@ -952,9 +956,10 @@ static rtime_t resolved_time(dm_perf *pf, rtime_t rt, uint32_t flags)
 /* GetResolvedTime from the application: its rand() for a style's pattern choice is the application thread's */
 rtime_t dm_perf_resolved_time(dm_perf *pf, rtime_t rt, uint32_t flags)
 {
+    const int was = pf->apprand;
     pf->apprand = 1;
     rtime_t r = resolved_time(pf, rt, flags);
-    pf->apprand = 0;
+    pf->apprand = was;
     return r;
 }
 
@@ -1007,8 +1012,8 @@ static int perf_stamp(dm_perf *pf, dm_pmsg *p)
 }
 
 /* 7731ef40: the audiopath's StampPMsg: its graph first (on virtual PChannels), then virtual to performance PChannels
- * and the performance's; a broadcast to the audiopath is cloned to every PChannel of the path (the original takes
- * the first); notes on an inactive path are killed */
+ * and the performance's; a broadcast to the audiopath is cloned to every PChannel of the path after the first, which
+ * the message itself takes (7731f015); notes on an inactive path are killed */
 static int ap_stamp(dm_perf *pf, dm_audiopath *ap, dm_pmsg *p)
 {
     if (!ap->active && (p->type == PT_NOTE || p->type == PT_WAVE)) { p->pch = PCH_KILL_ME; return DMUS_E_AUDIOPATH_INACTIVE; }
@@ -1043,6 +1048,9 @@ static int ss_stamp(dm_perf *pf, dm_segstate *ss, dm_pmsg *p)
     if (ss->graph && pf->tops.stamp) {
         int hr = pf->tops.stamp(pf->tctx, ss->graph, DM_GRAPH_STATE, ss, p);
         if (hr == DM_OK) { p->tool = 2; return hr; }
+        /* (7731606a tests the state's own version, the segment's as InitPlay made it (77311d24: 0 for a segment
+         * never asked for IDirectMusicSegment2/8): 0 returns even DMUS_S_LAST_TOOL.  The performance's version
+         * tested here is never 0, so a last tool always goes on, as for a DirectX 7/8 segment) */
         if (hr >= 0 && (pf->dxver == 0 || hr != DMUS_S_LAST_TOOL)) return hr;
     }
     if (p->pch == PCH_BROADCAST_SEGMENT && ss->seg) {
@@ -2396,6 +2404,8 @@ void dm_style_srand(void) { g_apprnd = g_timefn ? (uint32_t)g_timefn() : (uint32
 /* srand(time(NULL)) on the thread the performance is running on now (the application's or the transport's) */
 void dm_perf_srand(dm_perf *pf) { *(pf->apprand ? &g_apprnd : &pf->rnd) = g_timefn ? (uint32_t)g_timefn() : (uint32_t)time(NULL); }
 void (*dm_rand_hook)(int app, int value, void *caller);
+void dm_perf_thread_leave(dm_perf *pf, dm_perf_thread *t) { t->apprand = pf->apprand; t->xprec = pf->xprec; pf->apprand = 0; }
+void dm_perf_thread_enter(dm_perf *pf, const dm_perf_thread *t) { pf->apprand = t->apprand; pf->xprec = t->xprec; }
 
 
 /* CloseDown (77308c70): every message freed (the states, graphs and audiopaths they name let go), and with them
@@ -2422,12 +2432,14 @@ void dm_perf_drop_all_messages(dm_perf *pf)
     pf->played = 0;
     pf->target = 0;
     pf->closed = 1;
+    pf->opens++;
 }
 
 /* Init or InitAudio again after CloseDown, as dmime's start over (77303d4d and the threads' start 7730f05e): the
  * clock's base is now, so music time starts from 0 again; the master tempo is 1; messages go back to the queues */
 void dm_perf_reopen(dm_perf *pf)
 {
+    pf->opens++;
     pf->closed = 0;
     pf->latfloor = 0;
     pf->lastnoteon = 0;

@@ -39,7 +39,8 @@ typedef struct { int name, dispid; } global;        /* dispid -1: a script varia
 typedef struct { int kind, line, a, b; } stmt;      /* 0 end, 1 if (a: clause, b: next), 2 assignment, 3 call */
 typedef struct { int kind, expr, body; } clause;    /* 0 end, 1 else, 2 if/elseif */
 typedef struct { int set, ref, expr; } assign;
-typedef struct { int kind, data, args; } call;      /* kind 0: a name, 1: a reference's last property */
+typedef struct { int kind, data, args, rt; } call;  /* kind 0: a name, 1: a reference's last property; rt: the
+                                                     * script's routine a name calls, or -1 (reAL: found once) */
 typedef struct { int local, chain, index; } ref;
 
 #define VEC(T) struct { T *p; int n, cap; }
@@ -477,7 +478,7 @@ static int expression(parser *P, int r, symtab *locals, void *outv, int inparen,
                 if (P->hr < 0 || p_accept(P)) { free(tg.name); goto fail; }
                 if (P->L->tok == T_LPAREN) {
                     /* (dmscript pushes the call whatever its arguments did, losing an error in them: the parse
-                     * goes on, and a later error, or none, is what Load reports) */
+                     * goes on, and a later error, or none, is what Load reports; -1 then, which call_do refuses) */
                     int c = call_parse(P, r, locals, &tg, 1);
                     free(tg.name);
                     if (set_hr(P, VPUSH(infix, 3, c))) goto fail;
@@ -562,24 +563,26 @@ out:
     return ret;
 }
 
-/* 0040d250: a call: a plain name (its routine or method looked up when it runs) or a reference's last property */
+/* 0040d250: a call: a plain name (its routine or method looked up when it runs) or a reference's last property
+ * (-1 when it failed to parse: an expression keeps it, and it fails when it runs rather than running the script's
+ * first call) */
 static int call_parse(parser *P, int r, symtab *locals, target *t, int paren)
 {
     int kind, data;
     if (t->plain) {
         int v = P->proplist.n, off = 0;
         int x = sym_find(P->g, &P->props, 1, t->name, &v, &off);
-        if (x < 0) { P->hr = x; return 0; }
-        if (x == 1 && set_hr(P, VPUSH(P->proplist, off))) return 0;
+        if (x < 0) { P->hr = x; return -1; }
+        if (x == 1 && set_hr(P, VPUSH(P->proplist, off))) return -1;
         kind = 0; data = off;
     } else { kind = 1; data = t->ref; }
-    if (P->depth >= MAXNEST) { perror_(P, 0); return 0; }
+    if (P->depth >= MAXNEST) { perror_(P, 0); return -1; }
     P->depth++;
     int args = arguments(P, r, locals, paren);
     P->depth--;
-    if (P->hr < 0) return 0;
+    if (P->hr < 0) return -1;
     int n = P->g->calls.n;
-    if (set_hr(P, VPUSH(P->g->calls, kind, data, args))) return 0;
+    if (set_hr(P, VPUSH(P->g->calls, kind, data, args, -1))) return -1;
     return n;
 }
 
@@ -779,6 +782,15 @@ HRESULT avs_parse(const WCHAR *src, IDispatch *global, avs_engine **out, avs_err
     script(&P);
     free(P.routines.e.p); free(P.globals.e.p); free(P.props.e.p); free(P.proplist.p); free(P.ops.p);
     if (P.hr < 0) { prog_free(&e->g); free(e); return P.hr; }
+    /* (reAL) the routine each plain call names, looked up once rather than at every call (the first by name, as
+     * call_do's lookup was; the script's routines are fixed once parsed) */
+    for (int c = 0; c < e->g.calls.n; c++) {
+        call *k = &e->g.calls.p[c];
+        if (k->kind != 0) continue;
+        const char *n = pool_str(&e->g, k->data);
+        for (int j = 0; j < e->g.routines.n; j++)
+            if (!_stricmp(n, pool_str(&e->g, e->g.routines.p[j].name))) { k->rt = j; break; }
+    }
     e->named = global;
     if (global) IDispatch_AddRef(global);
     *out = e;
@@ -1056,11 +1068,29 @@ static HRESULT run(exec *x, int s, EXCEPINFO *ei, int frame);
 static HRESULT eval(exec *x, VARIANT *out, int e, EXCEPINFO *ei, int frame);
 
 /* how deep routines (of any script, the calls between scripts included) run on this thread: a script calling
- * itself for ever stops with a runtime error before the thread's stack runs out */
+ * itself for ever stops with a runtime error before the thread's stack runs out. A call level's stack use depends
+ * on what the routine nests (an If in a Do in a Select ... each a level of run), so the stack is bounded too: the
+ * outermost call notes how low this thread's stack may go, STACKSPARE short of the end of the thread's reserved
+ * stack (however large the thread's reserve; FALLBACKSTACK below the outermost call if that cannot be found).  A
+ * plain call level takes some 230 to 280 bytes (run, eval, call_do, call_routine) */
 #define MAXCALLS 1000
-static DWORD s_depth_tls = TLS_OUT_OF_INDEXES;
+#define STACKSPARE (64 * 1024)
+#define FALLBACKSTACK (256 * 1024)
+static DWORD s_depth_tls = TLS_OUT_OF_INDEXES, s_floor_tls = TLS_OUT_OF_INDEXES;
 static INIT_ONCE s_depth_once = INIT_ONCE_STATIC_INIT;
-static BOOL CALLBACK depth_start(INIT_ONCE *o, void *p, void **c) { s_depth_tls = TlsAlloc(); return TRUE; }
+static BOOL CALLBACK depth_start(INIT_ONCE *o, void *p, void **c)
+{
+    s_depth_tls = TlsAlloc();
+    s_floor_tls = TlsAlloc();
+    return TRUE;
+}
+static UINT_PTR stack_floor(UINT_PTR sp)
+{
+    MEMORY_BASIC_INFORMATION mi;
+    if (VirtualQuery((void *)sp, &mi, sizeof(mi)) && mi.AllocationBase && (UINT_PTR)mi.AllocationBase < sp)
+        return (UINT_PTR)mi.AllocationBase + STACKSPARE;
+    return sp > FALLBACKSTACK ? sp - FALLBACKSTACK : 0;
+}
 
 /* 0040adde: a routine of the script, its variables on the stack while it runs */
 static HRESULT call_routine(exec *x, int r, EXCEPINFO *ei)
@@ -1070,6 +1100,12 @@ static HRESULT call_routine(exec *x, int r, EXCEPINFO *ei)
     InitOnceExecuteOnce(&s_depth_once, depth_start, NULL, NULL);
     INT_PTR depth = s_depth_tls != TLS_OUT_OF_INDEXES ? (INT_PTR)TlsGetValue(s_depth_tls) : 0;
     if (depth >= MAXCALLS) return rt_error(ei, 0, L"Out of stack space", NULL, NULL);
+    if (s_floor_tls != TLS_OUT_OF_INDEXES) {
+        char here;
+        UINT_PTR sp = (UINT_PTR)&here;
+        if (!depth) TlsSetValue(s_floor_tls, (void *)stack_floor(sp));
+        else if (sp < (UINT_PTR)TlsGetValue(s_floor_tls)) return rt_error(ei, 0, L"Out of stack space", NULL, NULL);
+    }
     routine rt = x->g->routines.p[r];
     int base = x->n;
     hr = stack_push(x, rt.nlocals);
@@ -1096,9 +1132,7 @@ static HRESULT call_do(exec *x, int ci, int want, EXCEPINFO *ei, int frame)
     HRESULT hr;
     if (c.kind == 0) {
         noff = c.data;
-        const char *n = name_of(x, noff);
-        for (int k = 0; k < g->routines.n; k++)
-            if (!_stricmp(n, name_of(x, g->routines.p[k].name))) { hr = call_routine(x, k, ei); goto out; }
+        if (c.rt >= 0) { hr = call_routine(x, c.rt, ei); goto out; }
         d = x->named;
     } else {
         int t = g->refs.p[c.data].chain;

@@ -458,12 +458,19 @@ HRESULT rm_apcfg_create(REFIID riid, void **out)
     return hr;
 }
 
-const apc *rm_apcfg_data(IUnknown *u, IUnknown **holder)
+apc *rm_apcfg_lock(IUnknown *u, IUnknown **holder)
 {
     IDirectMusicObject *o = NULL;
     *holder = NULL;
     if (!u || FAILED(IUnknown_QueryInterface(u, &IID_IDirectMusicObject, (void **)&o))) return NULL;
     if (o->lpVtbl != (IDirectMusicObjectVtbl *)&ob_vtbl) { IDirectMusicObject_Release(o); return NULL; }
     *holder = (IUnknown *)o;
+    EnterCriticalSection(&from_obj(o)->cs);
     return &from_obj(o)->cfg;
+}
+void rm_apcfg_unlock(IUnknown *holder)
+{
+    if (!holder) return;
+    LeaveCriticalSection(&from_obj((IDirectMusicObject *)holder)->cs);
+    IUnknown_Release(holder);
 }

@@ -1410,8 +1410,10 @@ dm_segment *dmc_template_from_shape(unsigned measures, unsigned shape, int intro
 }
 
 /* 7740b2ae (dmstyle's private interface): the n-th time all the style's patterns for the command and groove range
- * (lo/hi the level less/plus half the range) can start at, by their start markers; 1 (S_FALSE) when there is none */
-static int style_valid_start(const dms_style *st, unsigned n, const cmdsp *c, mtime_t *out)
+ * (lo/hi the level less/plus half the range) can start at, by their start markers; S_FALSE when there is none.
+ * Asked for n = 0, 1, ... until there is none, each walk repeating the one before it: here walked once, every time
+ * put to b in turn (the same times), their number returned */
+static int style_valid_starts(const dms_style *st, const cmdsp *c, buf *b)
 {
     int lo = (int)c->groove - (c->range >> 1), hi = (int)(c->range >> 1) + c->groove;
     if (lo < 0) lo = 0;
@@ -1426,10 +1428,9 @@ static int style_valid_start(const dms_style *st, unsigned n, const cmdsp *c, mt
                  (cmd == 4 && p->embellish == 8) || (cmd == 0 && p->embellish == 0) || (eh && eh == cmd);
         if (ok && p->markers) ptr[k++] = p->markers;
     }
-    if (!k) return 1;
+    if (!k) return 0;
     mtime_t cur = 0;
-    for (unsigned j = 0; ; j++) {
-        if (n < j) break;
+    for (int j = 0; ; j++) {
         mtime_t mn = ptr[0]->t, mx = mn;
         for (int i = 0; i < k; i++) { if (ptr[i]->t < mn) mn = ptr[i]->t; if (mx < ptr[i]->t) mx = ptr[i]->t; }
         for (;;) {
@@ -1438,17 +1439,16 @@ static int style_valid_start(const dms_style *st, unsigned n, const cmdsp *c, mt
             mtime_t nm = mx;
             for (int i = 0; i < k; i++) {
                 if (ptr[i]->t >= cur) continue;
-                if (!(ptr[i] = ptr[i]->next)) return 1;
+                if (!(ptr[i] = ptr[i]->next)) return j;
                 mtime_t v = ptr[i]->t;
                 if (v < nm) nm = v;
                 if (cur < v) cur = v;
             }
             mn = nm; mx = cur;
         }
-        if (j < n) for (int i = 0; i < k; i++) if (!(ptr[i] = ptr[i]->next)) return 1;
+        put32(b, (uint32_t)cur);
+        for (int i = 0; i < k; i++) if (!(ptr[i] = ptr[i]->next)) return j + 1;
     }
-    *out = cur;
-    return 0;
 }
 /* 77283810 / 77281e6b: the marker track ('MARK' with 'vals') of the valid starts for the first command (empty and E_FAIL
  * without one) */
@@ -1456,9 +1456,7 @@ static dm_track *marker_track(const dms_style *st, const cmdsp *c, int *hr)
 {
     buf b = { 0 };
     put(&b, "vals", 4); put32(&b, 0); put32(&b, 4);
-    int n = 0;
-    mtime_t t;
-    while (!style_valid_start(st, (unsigned)n, c, &t)) { put32(&b, (uint32_t)t); n++; }
+    int n = style_valid_starts(st, c, &b);
     if (!n || !b.p) {                   /* E_FAIL: the track stays empty (it is inserted all the same) */
         free(b.p);
         *hr = DM_E_FAIL;
@@ -1953,7 +1951,9 @@ int dmc_segment_compose_ex(dm_segment *s, mtime_t mt, dm_segment *from, dm_segme
             else { fl[i] |= 1; joined = 1; dm_track_release(cur); cur = fc; }
         }
         seg_replace(st, cur);
-        jt[i] = cur;
+        jt[i] = cur;                    /* (held: the compose can replace it, and a track made at its address then
+                                         * would pass for it below) */
+        dm_track_addref(cur);
     }
     mtime_t len = s->length;
     if (joined) s->length = tolen + len + fromlen;
@@ -1970,6 +1970,7 @@ int dmc_segment_compose_ex(dm_segment *s, mtime_t mt, dm_segment *from, dm_segme
         }
         s->length = len;
     }
+    for (int i = 0; i < n; i++) if (jt[i]) dm_track_release(jt[i]);
     free(jt); free(fl);
     return hr;
 }

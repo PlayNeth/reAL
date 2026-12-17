@@ -259,7 +259,8 @@ int dms_chord_setparam(dms_chordtrack *T, mtime_t t, const dm_chord_key *k)
 }
 
 /* 77402be0: Clone [start, end): times moved to 0, measures relative to the first chord taken; the last chord before
- * start (if none falls on it) put first at 0 */
+ * start (if none falls on it) put first at 0.  A copy's silent flag is not taken: dmstyle's copies (+0x08 to +0x10,
+ * the name and the subchords) leave the constructor's 0 at +0x14 (774027ca) */
 static dms_chord *chord_copy(const dms_chord *s)
 {
     dms_chord *c = calloc(1, sizeof(*c));
@@ -1026,18 +1027,7 @@ void dms_styletrack_free(dms_styletrack *T)
     free(T);
 }
 
-static void wstr_utf8(char *out, size_t max, rd c)
-{
-    size_t k = 0;
-    for (const uint8_t *p = c.p; p + 1 < c.e && k + 4 < max; p += 2) {
-        uint32_t ch = u16(p);
-        if (!ch) break;
-        if (ch < 0x80) out[k++] = (char)ch;
-        else if (ch < 0x800) { out[k++] = (char)(0xc0 | ch >> 6); out[k++] = (char)(0x80 | (ch & 0x3f)); }
-        else { out[k++] = (char)(0xe0 | ch >> 12); out[k++] = (char)(0x80 | ((ch >> 6) & 0x3f)); out[k++] = (char)(0x80 | (ch & 0x3f)); }
-    }
-    out[k] = 0;
-}
+#define wstr_utf8(o, m, c) riff_utf16_to_utf8(o, m, c)     /* (riff.h) */
 
 void (*dms_resort_hook)(int enter);
 

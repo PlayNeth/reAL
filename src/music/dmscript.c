@@ -599,6 +599,18 @@ typedef struct {
     WCHAR **names[2];                   /* +0x48 routines, +0x54 variables (EnumRoutine / EnumVariable) */
     UINT nnames[2];
     BOOL built[2];
+    LONG ref;                           /* (reAL: the script's, and one for each call another script is in, so the
+                                         * engine outlives a zombie or reload while another thread is in it) */
+    struct named_item *named;           /* (reAL: the "DirectMusic" item the engine was given, freed with it) */
+    /* (reAL) what a running routine reaches, the manager's own references to the script's: a zombie or reload
+     * in the middle of a call (script_reset) lets the script's go, these stay until the last reference to the
+     * manager does (mgr_destroy) */
+    IDirectMusicPerformance8 *perf;     /* (from Init) */
+    IDispatch *perfdisp;
+    IUnknown *composer;
+    ldr8p *loader;                      /* (from Load) */
+    struct proxy **items;
+    UINT nitems;
 } manager;
 
 struct proxy {                          /* 00407303: one of the container's objects */
@@ -614,9 +626,10 @@ struct proxy {                          /* 00407303: one of the container's obje
     IDirectMusicPerformance8 *dlperf;   /* +0x374 where it was downloaded */
 };
 
-typedef struct {                        /* the "DirectMusic" item (00402534) */
+typedef struct named_item {             /* the "DirectMusic" item (00402534) */
     IDispatch IDispatch_iface;
     rm_script *s;
+    manager *m;                         /* (reAL: the engine's, whose content and performance it reads) */
 } named_item;
 
 struct rm_script {
@@ -670,9 +683,9 @@ static manager *current(void) { return s_tls == TLS_OUT_OF_INDEXES ? NULL : TlsG
 static int script_context(script_ctx *c)
 {
     manager *m = current();
-    if (!m || !m->s->perf) return 0;
-    c->perf = m->s->perf;
-    c->composer = (IDirectMusicComposer *)m->s->composer;
+    if (!m || !m->perf) return 0;
+    c->perf = m->perf;
+    c->composer = (IDirectMusicComposer *)m->composer;
     c->t = m->tstart;
     c->flags = m->tflags;
     return 1;
@@ -805,7 +818,7 @@ static HRESULT WINAPI px_invoke(IDispatch *i, DISPID id, REFIID r, LCID l, WORD 
     if (!x->loaded) hr = proxy_load(x, TRUE);
     if (SUCCEEDED(hr)) {
         manager *m = current();
-        IDirectMusicPerformance8 *perf = m ? m->s->perf : NULL;
+        IDirectMusicPerformance8 *perf = m ? m->perf : NULL;
         hr = perf ? proxy_prepare(x, perf, &what) : E_FAIL;
         if (SUCCEEDED(hr)) return hr;
     }
@@ -903,7 +916,7 @@ static HRESULT WINAPI nm_typeinfo(IDispatch *i, UINT n, LCID l, ITypeInfo **o) {
 /* 0040db51: the constants (1000 on), the performance's methods, the content (2000 on, 1-based) */
 static HRESULT WINAPI nm_ids(IDispatch *i, REFIID r, LPOLESTR *names, UINT n, LCID l, DISPID *ids)
 {
-    rm_script *s = nmi(i)->s;
+    manager *s = nmi(i)->m;             /* (the content as the engine's manager holds it) */
     if ((n && !names) || (n && !ids)) return E_POINTER;
     if (!IsEqualIID(r, &IID_NULL)) return DISP_E_UNKNOWNINTERFACE;
     if (!n) return S_OK;
@@ -934,7 +947,7 @@ static HRESULT property_check(REFIID r, WORD f, DISPPARAMS *p, VARIANT *res, UIN
 static HRESULT WINAPI nm_invoke(IDispatch *i, DISPID id, REFIID r, LCID l, WORD f, DISPPARAMS *p, VARIANT *res,
                                 EXCEPINFO *ei, UINT *argerr)     /* 0040dbc9 */
 {
-    rm_script *s = nmi(i)->s;
+    manager *s = nmi(i)->m;             /* (the performance and content as the engine's manager holds them) */
     if (!s->perfdisp) return E_NOTINIT;
     if (id < 1000) return IDispatch_Invoke(s->perfdisp, id, r, l, f, p, res, ei, argerr);
     HRESULT hr = property_check(r, f, p, res, argerr);
@@ -1029,6 +1042,7 @@ static void mgr_free_do(manager *m)
     if (m->disp) IDispatch_Release(m->disp);
     if (m->as) { IActiveScript_Close(m->as); IActiveScript_Release(m->as); }      /* 00404006 */
     avs_free(m->eng);
+    free(m->named);
     mgr_clear(m);
     for (int k = 0; k < 2; k++) {
         for (UINT j = 0; j < m->nnames[k]; j++) SysFreeString(m->names[k][j]);
@@ -1036,14 +1050,29 @@ static void mgr_free_do(manager *m)
     }
     free(m);
 }
+/* (reAL) the manager's own references to the script's content, loader and performance */
+static HRESULT mgr_take(manager *m, rm_script *s)
+{
+    m->ref = 1;
+    m->named = s->named; s->named = NULL;
+    if (m->named) m->named->m = m;
+    if (s->loader) { m->loader = s->loader; m->loader->lpVtbl->AddRefP(m->loader); }
+    if (s->nitems) {
+        if (!(m->items = malloc(s->nitems * sizeof(*m->items)))) return E_OUTOFMEMORY;
+        for (UINT k = 0; k < s->nitems; k++) { m->items[k] = s->items[k]; px_addref(&s->items[k]->IDispatch_iface); }
+        m->nitems = s->nitems;
+    }
+    return S_OK;
+}
 /* 00404609: the engine with the script's text parsed against the "DirectMusic" item */
 static manager *mgr_new_avs(rm_script *s, const WCHAR *src, HRESULT *hr, DMUS_SCRIPT_ERRORINFO *err)
 {
     manager *m = calloc(1, sizeof(*m));
     if (!m) { *hr = E_OUTOFMEMORY; return NULL; }
     m->s = s;
+    if (FAILED(*hr = mgr_take(m, s))) return m;
     avs_error e;
-    *hr = avs_parse(src, &s->named->IDispatch_iface, &m->eng, &e);
+    *hr = avs_parse(src, &m->named->IDispatch_iface, &m->eng, &e);
     if (FAILED(*hr)) {
         if (e.desc) mgr_store(m, e.scode, e.line, e.col, e.source, e.desc, e.text);
         *hr = mgr_report(m, *hr, err);
@@ -1294,6 +1323,79 @@ static HRESULT mgr_get(manager *m, const WCHAR *name, VARIANT *v, DMUS_SCRIPT_ER
 static HRESULT mgr_enum(manager *m, int routines, DWORD idx, WCHAR *name, UINT *count)
 { mop o = { OP_ENUM, m }; o.routines = routines; o.idx = idx; o.out = name; o.count = count; return mop_go(&o); }
 static void mgr_free(manager *m) { if (!m) return; mop o = { OP_FREE, m }; mop_go(&o); }
+/* (reAL) what a manager held, let go of once its engine is (mgr_destroy) */
+typedef struct {
+    IDirectMusicPerformance8 *perf;
+    IDispatch *perfdisp;
+    IUnknown *composer;
+    ldr8p *loader;
+    proxy **items;
+    UINT nitems;
+    HMODULE pin;                        /* (a thread pool's: reAL kept loaded until it has run) */
+} mheld;
+static void mheld_release(mheld *h)     /* (in script_reset's order) */
+{
+    if (h->perf) IDirectMusicPerformance8_Release(h->perf);
+    if (h->perfdisp) IDispatch_Release(h->perfdisp);
+    if (h->loader) h->loader->lpVtbl->ReleaseP(h->loader);
+    if (h->composer) IUnknown_Release(h->composer);
+    for (UINT k = 0; k < h->nitems; k++) px_release(&h->items[k]->IDispatch_iface);
+    free(h->items);
+}
+static void CALLBACK mheld_job(PTP_CALLBACK_INSTANCE inst, void *arg)
+{
+    mheld *h = arg;
+    HMODULE pin = h->pin;
+    mheld_release(h);
+    free(h);
+    if (pin) FreeLibraryWhenCallbackReturns(inst, pin);
+}
+/* (reAL) the engine closed and freed (on the scripts' thread for an Active Scripting one), then the references it
+ * held let go of on the thread that let the manager go, as script_reset let them go before.  On the scripts' thread
+ * itself (the last hold an OLE script's call into another script had, or a release re-entered from a routine) they
+ * go to a thread pool's thread instead: the scripts' thread never waits on a performance or loader, nor lets go of
+ * one inside a routine that is still running */
+static void mgr_destroy(manager *m)
+{
+    if (!m) return;
+    mheld h = { m->perf, m->perfdisp, m->composer, m->loader, m->items, m->nitems, NULL };
+    mgr_free(m);
+    if (!h.perf && !h.perfdisp && !h.composer && !h.loader && !h.nitems) { free(h.items); return; }
+    if (s_worker.thread && GetCurrentThreadId() == s_worker.tid) {
+        mheld *d = malloc(sizeof(*d));
+        if (d) {
+            *d = h;
+            if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR)(void *)mheld_job, &d->pin))
+                d->pin = NULL;
+            if (TrySubmitThreadpoolCallback(mheld_job, d, NULL)) return;
+            if (d->pin) FreeLibrary(d->pin);
+            free(d);
+        }
+        LOG_INFO("music: script: no thread to let go of a script's references on: let go of on the scripts' thread");
+    }
+    mheld_release(&h);
+}
+/* (reAL) the script's engine held for a call that does not take the script's lock: another script's call into it
+ * (sd_ids / sd_invoke) takes no lock, as that would deadlock two scripts calling each other on two threads, or a
+ * call waiting on the scripts' thread with the lock held while that thread calls in; s_mgrlock is held only to
+ * read s->mgr and count the reference, never across a call, so it cannot deadlock. script_reset lets the script's
+ * reference go: the last one frees the engine, after the call that held it has returned. */
+static SRWLOCK s_mgrlock = SRWLOCK_INIT;
+static manager *mgr_hold(rm_script *s)
+{
+    AcquireSRWLockShared(&s_mgrlock);
+    manager *m = s->mgr;
+    if (m) InterlockedIncrement(&m->ref);
+    ReleaseSRWLockShared(&s_mgrlock);
+    return m;
+}
+static void mgr_drop(manager *m) { if (m && !InterlockedDecrement(&m->ref)) mgr_destroy(m); }
+static void mgr_publish(rm_script *s, manager *m)
+{
+    AcquireSRWLockExclusive(&s_mgrlock);
+    s->mgr = m;
+    ReleaseSRWLockExclusive(&s_mgrlock);
+}
 static HRESULT mgr_ids(manager *m, REFIID r, LPOLESTR *names, UINT n, DISPID *ids)
 { mop o = { OP_IDS, m }; o.riid = r; o.names = names; o.n = n; o.ids = ids; return mop_go(&o); }
 static HRESULT mgr_invoke(manager *m, DISPID id, REFIID r, WORD f, DISPPARAMS *p, VARIANT *res, EXCEPINFO *ei, UINT *argerr)
@@ -1321,7 +1423,7 @@ static HRESULT WINAPI site_iteminfo(IActiveScriptSite *i, LPCOLESTR name, DWORD 
     if (unk) *unk = NULL;
     if (ti) *ti = NULL;
     if (!name || lstrcmpW(L"DirectMusic", name)) return TYPE_E_ELEMENTNOTFOUND;
-    if (unk) { *unk = (IUnknown *)&msite(i)->s->named->IDispatch_iface; IUnknown_AddRef(*unk); }
+    if (unk) { *unk = (IUnknown *)&msite(i)->named->IDispatch_iface; IUnknown_AddRef(*unk); }
     return S_OK;
 }
 static HRESULT WINAPI site_docversion(IActiveScriptSite *i, BSTR *v) { return E_NOTIMPL; }
@@ -1364,6 +1466,7 @@ static manager *mgr_new_ole(rm_script *s, const WCHAR *src, REFCLSID cls, HRESUL
     if (!m) { *hr = E_OUTOFMEMORY; return NULL; }
     m->s = s;
     m->ole = TRUE;
+    if (FAILED(*hr = mgr_take(m, s))) return m;
     m->IActiveScriptSite_iface.lpVtbl = (IActiveScriptSiteVtbl *)&site_vtbl;
     IActiveScriptParse *ps = NULL;
     *hr = CoCreateInstance(cls, NULL, CLSCTX_INPROC_SERVER, &IID_IActiveScript, (void **)&m->as);
@@ -1398,7 +1501,7 @@ static manager *mgr_new(rm_script *s, const WCHAR *src, REFCLSID cls, HRESULT *h
     mop o = { OP_NEW };
     o.s = s; o.src = src; o.cls = *cls; o.err = err;
     HRESULT h = worker_run(mop_run, &o);
-    if (FAILED(h)) { *hr = h; mgr_free(o.m); return NULL; }
+    if (FAILED(h)) { *hr = h; mgr_destroy(o.m); return NULL; }
     *hr = o.hr;
     return o.m;
 }
@@ -1417,9 +1520,9 @@ static HRESULT mgr_invoke_do(manager *m, DISPID id, REFIID r, WORD f, DISPPARAMS
     HRESULT hr = load_invoke(id, r, f, p, res, argerr);
     if (SUCCEEDED(hr)) return hr;
     manager *old = current_set(m);
-    if ((f & DISPATCH_PROPERTYPUTREF) && p && p->cArgs == 1 && s->loader &&
+    if ((f & DISPATCH_PROPERTYPUTREF) && p && p->cArgs == 1 && m->loader &&
         (V_VT(&p->rgvarg[0]) == VT_UNKNOWN || V_VT(&p->rgvarg[0]) == VT_DISPATCH)) {
-        hr = s->loader->lpVtbl->ReportDynamicallyReferencedObject(s->loader, &s->IDirectMusicObject_iface, V_UNKNOWN(&p->rgvarg[0]));
+        hr = m->loader->lpVtbl->ReportDynamicallyReferencedObject(m->loader, &s->IDirectMusicObject_iface, V_UNKNOWN(&p->rgvarg[0]));
         if (FAILED(hr)) { current_set(old); return hr; }
     }
     hr = IDispatch_Invoke(m->disp, id, r, 0x409, f, p, res, ei, argerr);
@@ -1438,7 +1541,8 @@ static HRESULT mgr_invoke_do(manager *m, DISPID id, REFIID r, WORD f, DISPPARAMS
 /* ---------------------------------------------------------------- the object */
 static void script_reset(rm_script *s)          /* 00408c7a */
 {
-    if (s->mgr) { mgr_free(s->mgr); s->mgr = NULL; }
+    manager *m = s->mgr;
+    if (m) { mgr_publish(s, NULL); mgr_drop(m); }
     if (s->perf) { IDirectMusicPerformance8_Release(s->perf); s->perf = NULL; }
     if (s->perfdisp) { IDispatch_Release(s->perfdisp); s->perfdisp = NULL; }
     if (s->loader) { s->loader->lpVtbl->ReleaseP(s->loader); s->loader = NULL; }
@@ -1499,10 +1603,21 @@ static HRESULT WINAPI sc_init(IDirectMusicScript *i, IDirectMusicPerformance *pe
         hr = IDirectMusicPerformance8_QueryInterface(p8, &IID_IDispatch, (void **)&pd);
         if (SUCCEEDED(hr)) hr = rm_create(&G_ClsidComposer, &G_IidComposer8, (void **)&s->composer);
         if (SUCCEEDED(hr)) {
+            manager *m = s->mgr;            /* (the manager's own, before s->perf says the script is ready) */
+            if (m) {
+                m->perfdisp = pd; IDispatch_AddRef(pd);
+                m->perf = p8; IDirectMusicPerformance8_AddRef(p8);
+                m->composer = s->composer; IUnknown_AddRef(s->composer);
+                MemoryBarrier();
+            }
             s->perfdisp = pd; pd = NULL;
             s->perf = p8; p8 = NULL;
-            if (!s->mgr) hr = E_FAIL;      /* (dmscript has no engine for the language and crashes) */
-            else hr = mgr_start(s->mgr, err);
+            if (!m) hr = E_FAIL;           /* (dmscript has no engine for the language and crashes) */
+            else {                          /* (held: the script's own code runs, and can have it zombied) */
+                m = mgr_hold(s);
+                hr = mgr_start(m, err);
+                mgr_drop(m);
+            }
             if (SUCCEEDED(hr) && s->dlall)  /* 00407094 */
                 for (UINT k = 0; k < s->nitems; k++) { int what; proxy_prepare(s->items[k], s->perf, &what); }
         }
@@ -1520,7 +1635,11 @@ static HRESULT WINAPI sc_call(IDirectMusicScript *i, WCHAR *name, DMUS_SCRIPT_ER
     if (s->zombie) return S_GC;
     EnterCriticalSection(&s->cs);
     HRESULT hr = ready(s);
-    if (hr == S_OK) hr = mgr_call(s->mgr, name, err);
+    if (hr == S_OK) {                   /* (held: a routine that has its own script zombied returns to it) */
+        manager *m = mgr_hold(s);
+        hr = mgr_call(m, name, err);
+        mgr_drop(m);
+    }
     LeaveCriticalSection(&s->cs);
     return hr;
 }
@@ -1533,7 +1652,9 @@ static HRESULT WINAPI sc_setvar(IDirectMusicScript *i, WCHAR *name, VARIANT v, B
     EnterCriticalSection(&s->cs);
     HRESULT hr = ready(s);
     if (hr == S_OK) {
-        hr = mgr_set(s->mgr, name, &v, ref, err);
+        manager *m = mgr_hold(s);       /* (held: a Property Let runs the script's code) */
+        hr = mgr_set(m, name, &v, ref, err);
+        mgr_drop(m);
         if (hr == E_NOVAR) {                    /* the content is the script's, not to be set */
             IDispatch *d;
             if (SUCCEEDED(item_find(s, name, &d))) { IDispatch_Release(d); hr = E_READONLY; }
@@ -1551,7 +1672,9 @@ static HRESULT WINAPI sc_getvar(IDirectMusicScript *i, WCHAR *name, VARIANT *v, 
     EnterCriticalSection(&s->cs);
     HRESULT hr = ready(s);
     if (hr == S_OK) {
-        hr = mgr_get(s->mgr, name, v, err);
+        manager *m = mgr_hold(s);       /* (held: a Property Get runs the script's code) */
+        hr = mgr_get(m, name, v, err);
+        mgr_drop(m);
         if (hr == E_NOVAR) {
             IDispatch *d;
             hr = item_find(s, name, &d);
@@ -1575,8 +1698,9 @@ static HRESULT WINAPI sc_getnum(IDirectMusicScript *i, WCHAR *name, LONG *n, DMU
     VARIANT v;
     HRESULT hr = i->lpVtbl->GetVariableVariant(i, name, &v, err);
     if (SUCCEEDED(hr) && hr != S_FALSE && hr != S_GC) {
-        rm_script *sc = scr(i);
-        hr = sc->mgr && sc->mgr->ole ? VariantChangeType(&v, &v, 0, VT_I4) : avs_convert(&v, &v, VT_I4);   /* 0040deec */
+        manager *m = mgr_hold(scr(i));
+        hr = m && m->ole ? VariantChangeType(&v, &v, 0, VT_I4) : avs_convert(&v, &v, VT_I4);   /* 0040deec */
+        mgr_drop(m);
         if (SUCCEEDED(hr)) *n = V_I4(&v);
         VariantClear(&v);
     }
@@ -1596,8 +1720,9 @@ static HRESULT WINAPI sc_getobj(IDirectMusicScript *i, WCHAR *name, REFIID r, vo
     VARIANT v;
     HRESULT hr = i->lpVtbl->GetVariableVariant(i, name, &v, err);
     if (SUCCEEDED(hr) && hr != S_GC) {
-        rm_script *sc = scr(i);
-        hr = sc->mgr && sc->mgr->ole ? VariantChangeType(&v, &v, 0, VT_UNKNOWN) : avs_convert(&v, &v, VT_UNKNOWN);
+        manager *m = mgr_hold(scr(i));
+        hr = m && m->ole ? VariantChangeType(&v, &v, 0, VT_UNKNOWN) : avs_convert(&v, &v, VT_UNKNOWN);
+        mgr_drop(m);
         if (SUCCEEDED(hr)) hr = V_UNKNOWN(&v) ? IUnknown_QueryInterface(V_UNKNOWN(&v), r, o) : E_POINTER;
         VariantClear(&v);
     }
@@ -1610,7 +1735,7 @@ static HRESULT WINAPI sc_enumroutine(IDirectMusicScript *i, DWORD idx, WCHAR *na
     name[0] = 0;
     EnterCriticalSection(&s->cs);       /* (the names are built on the first call) */
     HRESULT hr = ready(s);
-    if (hr == S_OK) hr = mgr_enum(s->mgr, 1, idx, name, NULL);
+    if (hr == S_OK) { manager *m = mgr_hold(s); hr = mgr_enum(m, 1, idx, name, NULL); mgr_drop(m); }
     LeaveCriticalSection(&s->cs);
     return hr;
 }
@@ -1623,7 +1748,9 @@ static HRESULT WINAPI sc_enumvariable(IDirectMusicScript *i, DWORD idx, WCHAR *n
     HRESULT hr = ready(s);
     if (hr == S_OK) {
         UINT n = 0;
-        hr = mgr_enum(s->mgr, 0, idx, name, &n);
+        manager *m = mgr_hold(s);
+        hr = mgr_enum(m, 0, idx, name, &n);
+        mgr_drop(m);
         if (hr == S_FALSE) {
             DWORD k = idx - n;
             hr = k < s->nitems ? wcopy(name, s->items[k]->name, 0x104) : S_FALSE;
@@ -2045,8 +2172,9 @@ static HRESULT WINAPI sp_load(IPersistStream *i, IStream *st)
             else {
                 if (eng == 1 && !IsEqualCLSID(&cls, &G_ClsidAudioVBScript))
                     LOG_INFO("music: script language %ls: a DirectMusic engine of its own, hosted as an Active Scripting one", s->lang);
-                s->mgr = mgr_new(s, src, &cls, &hr, &s->err);
-                if (FAILED(hr)) { mgr_free(s->mgr); s->mgr = NULL; }
+                manager *m = mgr_new(s, src, &cls, &hr, &s->err);
+                if (FAILED(hr)) mgr_destroy(m);
+                else mgr_publish(s, m);
                 if (hr == E_SCRIPTERR) { s->synerr = TRUE; hr = S_OK; }
             }
         }
@@ -2077,16 +2205,20 @@ static HRESULT WINAPI sd_ids(IDispatch *i, REFIID r, LPOLESTR *names, UINT n, LC
 {
     rm_script *s = sdi(i);
     if (s->zombie) { if (ids) for (UINT k = 0; k < n; k++) ids[k] = -1; return S_GC; }
-    if (!s->mgr || !s->perf) return E_NOTINIT;
-    return mgr_ids(s->mgr, r, names, n, ids);
+    manager *m = mgr_hold(s);
+    HRESULT hr = !m || !s->perf ? E_NOTINIT : mgr_ids(m, r, names, n, ids);
+    mgr_drop(m);
+    return hr;
 }
 static HRESULT WINAPI sd_invoke(IDispatch *i, DISPID id, REFIID r, LCID l, WORD f, DISPPARAMS *p, VARIANT *res,
                                 EXCEPINFO *ei, UINT *argerr)
 {
     rm_script *s = sdi(i);
     if (s->zombie) { if (res) VariantInit(res); return S_GC; }
-    if (!s->mgr || !s->perf) return E_NOTINIT;
-    return mgr_invoke(s->mgr, id, r, f, p, res, ei, argerr);
+    manager *m = mgr_hold(s);
+    HRESULT hr = !m || !s->perf ? E_NOTINIT : mgr_invoke(m, id, r, f, p, res, ei, argerr);
+    mgr_drop(m);
+    return hr;
 }
 static const IDispatchVtbl sd_vtbl = { sd_qi, sd_addref, sd_release, sd_typecount, sd_typeinfo, sd_ids, sd_invoke };
 
@@ -2254,8 +2386,8 @@ HRESULT rm_script_track_process(IUnknown *user, DWORD vtrack, BOOL errnotify)
     rm_script *s = script_of(x->script);
     if (s && !s->zombie) {
         EnterCriticalSection(&s->cs);
-        if (s->mgr && s->perf) {
-            manager *m = s->mgr;
+        manager *m = s->perf ? mgr_hold(s) : NULL;
+        if (m) {
             DMUS_SCRIPT_ERRORINFO ei;
             memset(&ei, 0, sizeof(ei));
             ei.dwSize = sizeof(ei);
@@ -2264,8 +2396,9 @@ HRESULT rm_script_track_process(IUnknown *user, DWORD vtrack, BOOL errnotify)
             HRESULT hr = mgr_call(m, x->routine, &ei);
             m->tstart = t0; m->tflags = f0;
             /* (dmscript takes the performance from the host's reference count and crashes: the script's here) */
-            if (errnotify && hr == E_SCRIPTERR)
-                script_error_pmsg((IDirectMusicPerformance *)s->perf, x->state, vtrack, &ei);
+            if (errnotify && hr == E_SCRIPTERR && m->perf)
+                script_error_pmsg((IDirectMusicPerformance *)m->perf, x->state, vtrack, &ei);
+            mgr_drop(m);
         }
         LeaveCriticalSection(&s->cs);
     }

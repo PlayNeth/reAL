@@ -181,7 +181,6 @@ static void ws_select(dm_perf *pf, dm_wavetrack *T, wstate *S, uint32_t i, const
     int count = 0;
     for (int b = 0; b < 32; b++) if (mask & (1u << b)) count++;
     uint32_t mode = P->flags & 0xf, avail;
-    int random = 0;
     if (mode == 4) {
         avail = ~S->varused[i] & mask;
         if (!avail) { S->varused[i] = 0; mode = 3; goto mode3; }
@@ -189,7 +188,7 @@ static void ws_select(dm_perf *pf, dm_wavetrack *T, wstate *S, uint32_t i, const
     }
 mode3:
     if (mode == 3) {
-        if (!S->var[i]) { random = 1; goto pick; }
+        if (!S->var[i]) goto pick;
         avail = ~S->var[i] & mask;
         goto reduce;
     }
@@ -212,9 +211,7 @@ modes:
         goto seq;
     }
     if (mode != 1 && (mode < 3 || mode > 4)) goto done;
-    random = 1;
 pick:
-    (void)random;
     if (count > 0) {        /* the original divides by zero when an audition mask leaves no variation */
         S->var[i] = 1u << pick_bit(mask, wt_rand(pf) % count);
         if (mode == 4) S->varused[i] |= S->var[i];

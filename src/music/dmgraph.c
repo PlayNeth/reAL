@@ -337,15 +337,26 @@ static HRESULT graph_clone(rm_graph *s, IDirectMusicGraph **out)
             n->ntypes = o->ntypes; n->npch = o->npch; n->delivery = o->delivery; n->is8 = o->is8; n->clsid = o->clsid;
             if (o->ntypes) { if ((n->types = malloc(o->ntypes * sizeof(DWORD)))) memcpy(n->types, o->types, o->ntypes * sizeof(DWORD)); else n->ntypes = 0; }
             if (o->npch) { if ((n->pch = malloc(o->npch * sizeof(DWORD)))) memcpy(n->pch, o->pch, o->npch * sizeof(DWORD)); else n->npch = 0; }
-            if (o->tool) {
-                if (n->is8) IDirectMusicTool8_Clone((IDirectMusicTool8 *)o->tool, &n->tool);
-                else { n->tool = o->tool; IDirectMusicTool_AddRef(o->tool); }
-            }
+            /* (the tool itself for now, a reference: an IDirectMusicTool8's Clone is called below) */
+            if ((n->tool = o->tool)) IDirectMusicTool_AddRef(o->tool);
         }
     }
+    LeaveCriticalSection(&s->cs);
+    /* the tools' Clone (77303a09), in order: the original calls them in the graph's critical section; here with it let
+     * go, as the clone is made outside the engine lock (PlaySegment) and inside it (a segment trigger's state): a
+     * tool's Clone that calls the performance would otherwise take the two in either order.  A Clone that fails is
+     * not looked at: its node stays, with no tool.  StampPMsg (77302d1d) gives a message on it no tool, as here, and
+     * the message is freed (tops_process).  Only what a Clone that fails leaves in its out is not trusted */
+    if (g)
+        for (gnode *n = g->tools; n; n = n->next) {
+            if (!n->is8 || !n->tool) continue;
+            IDirectMusicTool *t = n->tool;
+            n->tool = NULL;
+            if (FAILED(IDirectMusicTool8_Clone((IDirectMusicTool8 *)t, &n->tool))) n->tool = NULL;
+            IDirectMusicTool_Release(t);
+        }
     *out = g ? &g->IDirectMusicGraph_iface : NULL;
     if (g) hr = S_OK;
-    LeaveCriticalSection(&s->cs);
     return hr;
 }
 HRESULT rm_graph_clone(IDirectMusicGraph *g, IDirectMusicGraph **out)

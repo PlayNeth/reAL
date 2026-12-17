@@ -7,6 +7,7 @@
 #include "dmdls.h"
 #include "riff.h"
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -181,16 +182,9 @@ static void load_tims(dm_tstrack *t, rd c)
 }
 
 /* ------------------------------------------------------------------ band track (dmband 77202c39 / 772052f8) */
-static void wcs_to_utf8(char *out, size_t n, rd c)
-{
-    size_t k = 0;
-    for (const uint8_t *p = c.p; p + 1 < c.e && k + 1 < n; p += 2) {
-        uint16_t ch = u16(p);
-        if (!ch) break;
-        out[k++] = ch < 0x80 ? (char)ch : '?';
-    }
-    out[k] = 0;
-}
+/* a reference's WCHAR file or name as UTF-8 (ldr_get, dmcom.c, gives it back to the loader through CP_UTF8); cut
+ * at a whole character when it does not fit */
+#define wcs_to_utf8(o, n, c) riff_utf16_to_utf8(o, n, c)     /* (riff.h) */
 
 static void load_instrument(dm_band *b, rd r, dm_getcoll_fn getcoll, void *ctx)
 {
@@ -1936,7 +1930,16 @@ static int32_t join_measures(dm_segment *ctx, uint32_t group, mtime_t mtjoin)
  * chord 77402abe, command 77404040, style 7741305c, band 772027cc, chord map 7728c90c, signpost 7728b802; the
  * others answer E_NOTIMPL.  In place, the command and signpost tracks drop what they have from mtjoin on, the others
  * keep it (their lists then run out of order).  The chord, command and signpost tracks need the segment (their
- * measure numbers move by its measures before mtjoin). */
+ * measure numbers move by its measures before mtjoin).  A track joined in place with itself takes only what it had
+ * when the appending began (the originals append while walking the same list, until memory runs out; here that is
+ * a memory-safety guard: the walks below are bounded by the count taken first, the same for any other track). */
+static int join_count(const void *head, size_t nextoff)
+{
+    int n = 0;
+    for (const char *p = head; p; p = *(const char *const *)(p + nextoff)) n++;
+    return n;
+}
+#define JOIN_COUNT(head, type) join_count((head), offsetof(type, next))
 int dm_track_join(dm_track *t, const dm_track *other, mtime_t mtjoin, dm_segment *ctx, uint32_t group, dm_track **result)
 {
     switch (t->kind) {
@@ -1956,11 +1959,12 @@ int dm_track_join(dm_track *t, const dm_track *other, mtime_t mtjoin, dm_segment
     case TRK_TEMPO: {                                   /* 7731ca05: appended */
         dm_tempotrack *T = d->data;
         const dm_tempotrack *O = other->data;
-        if (!O->n) break;
-        dm_tempoitem *x = realloc(T->items, (size_t)(T->n + O->n) * sizeof(*x));
+        const int on = O->n;                            /* (O is T when joined with itself) */
+        if (!on) break;
+        dm_tempoitem *x = realloc(T->items, (size_t)(T->n + on) * sizeof(*x));
         if (!x) { hr = DM_E_OUTOFMEMORY; goto fail; }
         T->items = x;
-        for (int i = 0; i < O->n; i++) { x[T->n].mt = O->items[i].mt + mtjoin; x[T->n].tempo = O->items[i].tempo; T->n++; }
+        for (int i = 0; i < on; i++) { x[T->n].mt = O->items[i].mt + mtjoin; x[T->n].tempo = O->items[i].tempo; T->n++; }
         break;
     }
     case TRK_CHORD: {                                   /* 77402803: appended; the chords' silence is not copied */
@@ -1968,7 +1972,8 @@ int dm_track_join(dm_track *t, const dm_track *other, mtime_t mtjoin, dm_segment
         int32_t m = join_measures(ctx, group, mtjoin);
         dms_chord **pp = &T->chords;
         while (*pp) pp = &(*pp)->next;
-        for (const dms_chord *c = ((const dms_chordtrack *)other->data)->chords; c; c = c->next) {
+        const dms_chord *c = ((const dms_chordtrack *)other->data)->chords;
+        for (int k = JOIN_COUNT(c, dms_chord); k-- > 0; c = c->next) {
             dms_chord *n = calloc(1, sizeof(*n));
             if (!n) { hr = DM_E_OUTOFMEMORY; goto fail; }
             memcpy(n->name, c->name, sizeof(n->name));
@@ -1991,7 +1996,8 @@ int dm_track_join(dm_track *t, const dm_track *other, mtime_t mtjoin, dm_segment
         int32_t m = join_measures(ctx, group, mtjoin);
         dms_command **pp = &T->cmds;
         while (*pp) pp = &(*pp)->next;
-        for (const dms_command *c = ((const dms_cmdtrack *)other->data)->cmds; c; c = c->next) {
+        const dms_command *c = ((const dms_cmdtrack *)other->data)->cmds;
+        for (int k = JOIN_COUNT(c, dms_command); k-- > 0; c = c->next) {
             dms_command *n = malloc(sizeof(*n));
             if (!n) { hr = DM_E_OUTOFMEMORY; goto fail; }
             *n = *c; n->next = NULL;
@@ -2004,7 +2010,8 @@ int dm_track_join(dm_track *t, const dm_track *other, mtime_t mtjoin, dm_segment
         dms_styletrack *T = d->data;
         dms_stynode **pp = &T->styles;
         while (*pp) pp = &(*pp)->next;
-        for (const dms_stynode *s = ((const dms_styletrack *)other->data)->styles; s; s = s->next) {
+        const dms_stynode *s = ((const dms_styletrack *)other->data)->styles;
+        for (int k = JOIN_COUNT(s, dms_stynode); k-- > 0; s = s->next) {
             dms_stynode *n = calloc(1, sizeof(*n));
             if (!n) { hr = DM_E_OUTOFMEMORY; goto fail; }
             n->t = s->t + mtjoin; n->style = s->style;
@@ -2015,20 +2022,28 @@ int dm_track_join(dm_track *t, const dm_track *other, mtime_t mtjoin, dm_segment
     }
     case TRK_BAND: {                                    /* 7720202e: a copy of each band, added at its time + mtjoin */
         const dm_bandtrack *O = other->data;
-        for (int i = 0; i < O->nbands && hr >= 0; i++) {
-            dm_band *b = dm_band_copy(O->bands[i]);
-            if (!b) { hr = DM_E_OUTOFMEMORY; goto fail; }
+        const int on = O->nbands;
+        dm_band **src = O->bands, **own = NULL;         /* (joined with itself: the bands as they were, as the */
+        if (other == d && on) {                         /*  sorted adds move them) */
+            if (!(src = own = malloc((size_t)on * sizeof(*src)))) { hr = DM_E_OUTOFMEMORY; goto fail; }
+            memcpy(src, O->bands, (size_t)on * sizeof(*src));
+        }
+        for (int i = 0; i < on && hr >= 0; i++) {
+            dm_band *b = dm_band_copy(src[i]);
+            if (!b) { free(own); hr = DM_E_OUTOFMEMORY; goto fail; }
             memset(b->name, 0, sizeof(b->name)); b->hasguid = 0;
             b->logical += mtjoin; b->physical += mtjoin;
             dm_bandtrack_add(d->data, b);
         }
+        free(own);
         break;
     }
     case TRK_CHORDMAP: {                                /* 7728c7f5: appended */
         dmc_cmtrack *T = d->data;
         dmc_cmnode **pp = &T->items;
         while (*pp) pp = &(*pp)->next;
-        for (const dmc_cmnode *c = ((const dmc_cmtrack *)other->data)->items; c; c = c->next) {
+        const dmc_cmnode *c = ((const dmc_cmtrack *)other->data)->items;
+        for (int k = JOIN_COUNT(c, dmc_cmnode); k-- > 0; c = c->next) {
             dmc_cmnode *n = calloc(1, sizeof(*n));
             if (!n) { hr = DM_E_OUTOFMEMORY; goto fail; }
             n->t = c->t + mtjoin; n->map = c->map;
@@ -2048,7 +2063,8 @@ int dm_track_join(dm_track *t, const dm_track *other, mtime_t mtjoin, dm_segment
         int32_t m = join_measures(ctx, group, mtjoin);
         dmc_sp **pp = &T->items;
         while (*pp) pp = &(*pp)->next;
-        for (const dmc_sp *c = ((const dmc_sptrack *)other->data)->items; c; c = c->next) {
+        const dmc_sp *c = ((const dmc_sptrack *)other->data)->items;
+        for (int k = JOIN_COUNT(c, dmc_sp); k-- > 0; c = c->next) {
             dmc_sp *n = malloc(sizeof(*n));
             if (!n) { hr = DM_E_OUTOFMEMORY; goto fail; }
             *n = *c; n->next = NULL;
