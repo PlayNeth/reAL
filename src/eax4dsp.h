@@ -29,7 +29,9 @@ void fxd_cutoff(fx_distortion *d, float hz);
 void fxd_eq(fx_distortion *d, float center, float bandwidth);
 void fxd_process(fx_distortion *d, float *const ch[2], uint32_t frames);
 
-/* first-order high-pass of ALchemy's DSP kernels (coefficients fn 0x1006f800, kernel #97 0x10071640) */
+/* first-order high-pass of ALchemy's DSP kernels (coefficients fn 0x1006f800, kernel #97: 0x10067cf0 in the SSE / SSE2
+ * tables ALchemy picks by CPUID on any machine it runs on; the plain C / MMX one, 0x10071640, differs in bypass: it keeps
+ * the last input as its state, the SSE ones leave the state alone, as reAL does) */
 typedef struct hsp_hpf { float m, k, z; } hsp_hpf;
 void hsp_hpf_set(hsp_hpf *f, float f_over_fs);
 void hsp_hpf_run(hsp_hpf *f, float *buf, uint32_t n);

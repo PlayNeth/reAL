@@ -167,7 +167,7 @@ static int all_silent(const float *x, uint32_t n)
 void hsp_hpf_run(hsp_hpf *f, float *x, uint32_t n)           /* kernel #97: w = x + m w1, y = k (w - w1) */
 {
     if (!n) return;
-    if (f->k == 1.0f) { f->z = x[n - 1]; return; }
+    if (f->k == 1.0f) return;                                  /* bypass: the state is left as it was */
     if (f->k == 0.0f) { memset(x, 0, n * sizeof(float)); return; }
     if (all_silent(x, n)) { memset(x, 0, n * sizeof(float)); f->z = 0.0f; return; }
     float z = f->z;
@@ -257,7 +257,7 @@ void fxr_process(fx_ringmod *r, float *const ch[2], uint32_t n)   /* fn 0x10054e
             float nc = (float)((double)cur * 0.9900990128517151);
             r->hp_cur = nc;
             if (nc < tgt) r->hp_cur = tgt;
-            else if (tgt == 0.0f && !(0.0001 < (double)nc)) r->hp_cur = 0.0f;
+            else if (tgt == 0.0f && nc < 0.0001f) r->hp_cur = 0.0f;   /* below 0.0001f, not at it */
         }
         rm_set_hp(r);
         uint32_t k = left < 8 ? left : 8;      /* the mixer's blocks need not be multiples of 8 */
