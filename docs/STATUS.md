@@ -980,8 +980,9 @@ its name before 2.0, is still understood.
   (`cases.py script`: content loaded in each way, a missing item, errors with the file name) match, except a
   VBScript file (stage 4).
 - dmscript loses a syntax error inside a call's arguments in an expression (its error code is overwritten) and
-  then crashes running the routine; reDM reports the error. GetVariableObject of a variable holding Nothing
-  crashes in dmscript as in reDM.
+  then crashes running the routine. reDM loses it too: the script loads unless a later error is reported, and the
+  routine fails with E_FAIL when it reaches that call (before 2.4.0 it ran the script's first call in its place).
+  GetVariableObject of a variable holding Nothing crashes in dmscript; reDM returns E_POINTER.
 - Script source by reference (a DMRF list in place of 'scsr'; not supported until 2.2.0): dmscript takes a reference
   with a class of GUID_NULL and neither an object GUID nor a name (anything else is DMUS_E_SCRIPT_INVALID_FILE),
   has the loader make its source loader for it (CLSID_DirectMusicScriptSourceCodeLoader, uncached), which reads the
@@ -1443,7 +1444,7 @@ files, loaded at every output rate, looked up and rendered).  An ASan DLL doesn'
     reAL's translation gives the same at 0x37f. Comparisons of the edge cases have to keep that in mind.
 - The EAX 4 vocal morpher's formant filters (Chamberlin state variable filters, stable while 0 < F and
   F² + 2FQ < 4): below 44.1 kHz a high formant tuned up can pass that bound, and the output overflowed to inf/NaN.
-  Only such a filter is changed: F is held 0.1 inside the bound (the LFO's mix of two phonemes then stays inside
+  With the fixes (since 2.4.0 only with them: ALchemy's arithmetic otherwise), only such a filter is changed: F is held 0.1 inside the bound (the LFO's mix of two phonemes then stays inside
   it), and a formant at or above the sample rate gets F = 0, where F tends there. At 44.1 kHz and up every phoneme
   at every tuning keeps 0.7026 or more, so nothing changes there.
 - reAL_hrtf.bin: coefficients of 2^20 or more are zeroed as non-finite ones are (they overflowed to inf in the
@@ -1452,6 +1453,112 @@ files, loaded at every output rate, looked up and rendered).  An ASan DLL doesn'
   loop with no end, the original's: a tempo track playing in clock time with a next time millions of milliseconds
   on, which dmime's 32-bit multiply by 10000 wraps to a time behind the current one, and the tempo scan goes round
   between them. It ends under DM_FIX_GUARDS.
+
+**2.4.0: the whole code gone through again** (every line of `src/`, `src/music/` and `winmm/`, in eight parts, each
+finding checked against the code and, for reDM, against Microsoft's dmime, dmloader, dmusic and dmstyle; native tests
+under AddressSanitizer for what could be shown). As at 2.2.1: what only a crash, a hang or a read of memory that
+isn't the object's changes is changed unconditionally; what a game could see is behind `fixes`.
+- **What `fixes=false` gives, made whole.** Fixes that were always on are now behind the switch, so that with it
+  off reAL is ALchemy's or Microsoft's, bugs included:
+  - ALchemy's EAX 4 effects (`eax4dsp_fixes`, the units' `alchemy_bug`): the ring modulator (left processed twice,
+    right dry), the frequency shifter (shifting twice as far), the AGC compressor's look-ahead after off and on,
+    the pitch shifter (grains backwards), the vocal morpher's reset (phoneme A's first formant zeroed) and its
+    stability margin above;
+  - ALchemy's reverb (`eax_fixes`, now defined in `alrv_params.c` so the reverb sees it): the late taps' pan slots
+    (SR on slot 2, FR on slot 3; `tests/test_alrv` sets `eax_fixes = 0` to compare); EAX 3 air absorption set back
+    to 0 (stored, not flagged); ALLPARAMETERS on a newly loaded effect (the properties left zero, as ALchemy, not
+    the effect's defaults); the flanger's default delay (0.0002 s, ALchemy's, against the SDK's 0.002 s);
+  - reDM's synth and collections (`MS_FIX_DEFAULT_ARTIC`, `dls_set_fixes`): an instrument with a region and no
+    articulation is refused with DMUS_E_NOARTICULATION as dmsynth refuses it (with the fixes it gets the default
+    articulation, as before); a wave whose data runs to the end of the DLS form fails as dmusic fails it
+    (7718b784, checking the chunk's end against the RIFF range: DMUS_E_INVALIDOFFSET), and with it every instrument
+    using it. SoundFonts converted by `sf2dls.c` end with an INFO list so that theirs don't.
+  - With the fixes off, the vocal morpher and the equalizer can give NaN below 44.1 kHz: ALchemy's arithmetic at
+    rates ALchemy never ran at. ALLPARAMETERS' zeroed effect is converted whole (its dirty mask set) with the fixes
+    off: that ALchemy flags it so, rather than keeping the room it had, isn't established (F.E.A.R. would tell).
+- **Memory and crashes (unconditional):**
+  - SOFA files (`src/sofa/hdf/dataobject.c`): a chunked dataset of 2^32 bytes passed the size check and got a
+    zero-byte block in the 32-bit DLL (`size_t`), which the chunk reader then wrote past (the native 64-bit fuzzing
+    could not see it); the limit is now the contiguous layout's, 256 MB. A variable named twice no longer leaks.
+  - reDM's synth: a DLS2 filter Q past 22.5 dB indexed past the filter tables (the row is now worked out from the
+    clamped Q; SoundFont Q is clamped to the same 22.5 dB, where it was 96); a voice's position a step short of
+    2^31 (a wave of 2^19 samples, stepped more than once per sample) wrapped negative past the end test and read
+    before the wave (the test is now on the difference); a streaming buffer's third pass in one call wrote past
+    the output.
+  - The MIDI hook: an MCI open with MCI_OPEN_ELEMENT_ID read the element's number as a string with `midi=true` (the
+    log line was built even with tracing off: it now is only with it): the wide branch faulted, the ANSI one only
+    survived through lstrcpynA's exception handler; log lines of long names were left unterminated.
+  - Tracks joined with themselves (IDirectMusicTrack8::Join with the track as the other): dmime's joins walk the
+    list they append to and never end; reDM's append what the track had when the join started.
+  - Scripts: a routine of one script running in another while the first is released or reloaded used its freed
+    engine: the engine is counted, held by each call, and freed by the last, and it holds its own references to
+    what a routine reaches (the loader, the content, the performance and its dispatch, the composer); a routine recursing inside nested Ifs
+    could overflow the thread's stack before the 1000-call limit: the stack used is bounded too (to 64 KB short of the
+    thread's reserve, from VirtualQuery; 256 KB where that can't be had), with the same "Out of stack space" error; a call whose arguments fail to parse
+    no longer runs the script's first call.
+  - Styles: a part's variation count could reach 0 (no variation fits and the markers take 16 or more), a division
+    by zero at the segment's start (DM_FIX_GUARDS); the mute cache's walk is bounded by the track's channels.
+  - The performance: a script track's deferred Init lets the engine lock go, and a CloseDown then could free the
+    states the transport's pass held: the pass holds them, and stops where one left (`pf->inits` tells it an Init
+    ran; nothing differs when none did); a performance whose host thread did not stop (an application's tool
+    stuck for 2 s) is now left with the host instead of freed under it; the application's rand() and precision
+    are kept across a script Init that lets the lock go.
+  - The composer: the tracks it remembers across Compose are held, so a new one at a freed one's address isn't
+    taken for it.
+  - Audiopath configurations: a Load while CreateAudioPath reads the configuration is locked out for the whole
+    of it (`rm_apcfg_lock`).
+  - The loader: ReleaseObject let the object go under the loader's lock (against the rule above); names of
+    references longer than 63 characters were left unterminated.
+  - Paths: GetFullPathNameA's answer of MAX_PATH or more was taken as a path (`dmhost.c`, `dmcomcoll.c`); the
+    registry's GMFilePath could be read unterminated; a gmdls= Linux path too long to convert added an
+    uninitialised candidate.
+  - The synth host's events and threads are checked (a failure gave threads waiting on nothing, spinning).
+  - DirectSound: two SetFX calls at once leaked a chain and could put one on a buffer started in between; the
+    chain is installed only if the buffer still may take it. DllGetClassObject with no out pointer, CLSID or IID
+    no longer faults (E_POINTER, the system's answer for no CLSID, E_INVALIDARG: reAL's choices, not measured).
+- **Against Microsoft, checked in its DLLs:**
+  - the loader reads references' and containers' category from 'catg' (77386b05, 7738712b, 7738672f), not
+    'cat ';
+  - EnumPort checks the caps pointer and its size (0x134) before the index, answers S_FALSE past the ports, and
+    copies the whole structure (7718abe1);
+  - reference names with letters outside ASCII travel as UTF-8 and are read back as UTF-8 (they became '?');
+  - CollectionEnum with a short name buffer gives a terminated prefix, as 771844f5;
+  - quirks found to be Microsoft's and kept, with a comment: a failed tool Clone leaves the node without a tool
+    (77303845); Stop of a state already gone sends a second MUSICSTOPPED (7730de97); the time signature cache
+    keeps the relative next time (77319807); Clone of a chord drops its silent flag (dmstyle 77402be0); the SMF
+    pitch bend de-duplication skips the first event (7731757a).
+- **Application code out of the engine lock:** PlaySegment clones the segment's tool graph (each tool's Clone) with
+  the lock let go, after the checks dmime makes before InitPlay (7730d30e-7730d35b, 7730d51c) and before the play's
+  lock, as dmime clones at 77311d79 before its lock at 7730d3b2; the state the play makes takes that clone. A
+  state a segment trigger track starts in the transport's pass still clones under the lock (letting it go there
+  is what the item above guards against). A graph's clone holds the graph's own lock only while it copies the node
+  list, and calls each tool's Clone after (dmime holds it across them): a tool's Clone that calls the performance
+  could otherwise deadlock against the transport's clone. The clone a play makes is kept per thread.
+- **The reverb:** with the fixes, a decay with a low LF ratio (0.1 s, LF ratio 0.1) underflowed the shelf's gain to
+  0 and its coefficient to NaN, and the whole mix went silent; it now takes the shelf's limit. ALchemy has the same
+  NaN, which `fixes=false` keeps. With the fixes or without: the damping guard (`isinf`/`isnan`) was compiled away
+  by -ffast-math in the DLL, so short custom decays (under about 0.48 s at HF ratio 0.1) damped where ALchemy (and
+  the native test) silence the line; it is a bit test now, so the DLL's output there changes, to ALchemy's.
+- **Smaller behaviour:** `hrtf=auto` after a path clears the path; with `outbits=16`, 16 bits is remembered as
+  refused only if it was refused at the rate the device then opens at; in waveout mode, the caps, volume and
+  messages of device ids reAL doesn't list are BADDEVICEID (the system's devices were reached through them);
+  the MIDI hook's callbacks run at depth 0, so a game's call from its callback sees reAL's device; logeax lines
+  are flushed as the rest of the log is.
+- **Cheaper, the same output:** the reverb's line wrap, the EAX 4 one-input effects' copy of the bus, script calls
+  resolved at load, the composer's valid starts in one walk.
+- **Left open:**
+  - CMSS-3D's upmixer holds ~43 ms (one block and half an STFT frame): when a voice stops or ends, it leaves the
+    mix and what was held is lost, so every sound loses its last 30-40 ms with `cmss=on`. What ALchemy does there
+    isn't known yet.
+  - Which window and cooperative level reAL gives the system DirectSound it hands DirectMusic (`dsound.c`), against
+    ALchemy at 0x1001b4ed.
+  - The I3DL2 effect has no IMediaParams: XP's runs its parameter envelopes every 3 ms (6ca59670), which the
+    translation doesn't have.
+  - `midiOutSetVolume`'s left and right are averaged into one gain, while the caps say MIDICAPS_LRVOLUME.
+  - mixerOpen/mixerGetID with a reAL waveOut handle reach the system's winmm.
+  - The MMX mixer compares positions unsigned: after a loop of a wave over 2^19 samples wraps, the position is
+    negative and it jumps where the other mixers don't (memory-safe; not compared with dmsynth's MMX code).
+  - A DX6-only segment's graph answering DMUS_S_LAST_TOOL (7731606a, by the state's version) isn't modelled.
 
 ## Remaining, in the agreed order
 

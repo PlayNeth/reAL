@@ -456,10 +456,11 @@ input → HPF → LP2 → ring A (early taps) and ring B (late-input taps).
   sources 30 degrees apart (full within 30 degrees of the direction, fading to 0 at 60, folded onto the
   slots) and a pairwise pan between neighbouring slots; out = sqrt(sum) * scale.  Port: calc_pan in
   src/alrv_params.c, 400/400 random property sets identical (gt/params_pan.bin).
-- ALchemy bug, fixed in reAL: the late-reverb outputs multiply the SR tap by slot 2 (30 degrees) and the FR
-  tap by slot 3 (90 degrees), mirrored against the early reflections and against the left side (verified
-  in the emulator with gt/pan_r30, pan_l60).  reAL swaps them; with no panning the two gains are equal,
-  so unpanned output is unchanged.  tests/test_alrv swaps them back to compare with ALchemy.
+- ALchemy bug, fixed in reAL with the fixes (`eax_fixes`; since 2.4.0, always before): the late-reverb outputs
+  multiply the SR tap by slot 2 (30 degrees) and the FR tap by slot 3 (90 degrees), mirrored against the early
+  reflections and against the left side (verified in the emulator with gt/pan_r30, pan_l60).  reAL swaps them;
+  with no panning the two gains are equal, so unpanned output is unchanged.  tests/test_alrv compares with the
+  fixes off (`eax_fixes = 0`).
 - FDN lengths: `1 - total / d0` is an extended-precision division (not rounded to float before the
   subtraction); the Cardano step after it cancels heavily, so a float division shifts delays by 8 samples
   in rare cases.
@@ -513,7 +514,9 @@ Effect types (GUID table `.rdata 0x100b4464`): 1 AGC compressor, 2 autowah, 3 ch
 6 equalizer, 7 flanger, 8 frequency shifter, 9 pitch shifter, 10 reverb, 11 ring modulator, 12 vocal morpher.
 Their setters accept exactly the SDK ranges (float compares, NaN rejected; a float is only written when it
 compares unequal, so -0 does not replace 0); defaults at `.rdata 0x100b4444..` equal the SDK's except the
-flanger delay (0.0002 s instead of 0.002 s).
+flanger delay (0.0002 s instead of 0.002 s).  reAL gives ALchemy's 0.0002 s with the fixes off, the SDK's with them.
+The **bug**s in the effects table below are fixed in reAL with the fixes on (`eax4dsp_fixes`, each unit's
+`alchemy_bug`) and kept with them off (since 2.4.0; before, they were always fixed).
 
 Slot loading: `0x1004ffc0` keeps an already loaded effect of the same type (with its properties); LOADEFFECT
 (`0x1004d470`) then resets the effect's properties for EAX 4 (vtable +4, arg 4), ALLPARAMETERS (`0x1004d3a0`)
