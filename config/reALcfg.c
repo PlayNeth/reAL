@@ -10,7 +10,8 @@
  * COM registrations, both of the DLLs beside this program (DirectSound made through COM pointed at reAL; reDM as
  * DirectMusic's server).
  *
- * Not yet: a database of known games, per-game sections of the user's file.
+ * Not yet: a database of known games, per-game sections of the user's file (the Games page reads and writes the
+ * [default] section of the game's own reAL.ini only).
  *
  * Colours are the system's throughout (a dark scheme under Wine is followed; the visual styles, which would draw
  * light controls on it, are then left off), the widths come from the system's font, and every size is scaled to
@@ -39,7 +40,8 @@ enum { ID_LIST = 100, ID_ADD, ID_REMOVE, ID_INSTALL, ID_UNINSTALL, ID_WINMM, ID_
 enum { PAGE_GAMES = 1, PAGE_SOUND, PAGE_REDM, PAGE_REAL, NPAGES = PAGE_REAL };
 
 static HINSTANCE s_inst;
-static HWND s_wnd, s_list, s_status, s_gamebox, s_tab, s_focus, s_xpnote, s_gxpnote;
+static HWND s_wnd, s_list, s_status, s_gamebox, s_tab, s_focus, s_xpnote, s_gnotes;
+static WCHAR s_gxp[64], s_gelse[1100];   /* the Games page's two notes, shown together in s_gnotes (two lines) */
 /* every control: the page it is on (0: all) and when it shows (0: always; 1: with a game picked; 2: with none) */
 static struct { HWND h; int page, when; } s_ctl[256];
 static int s_nctl, s_page = PAGE_GAMES, s_mk_page, s_mk_when;
@@ -53,6 +55,7 @@ static WCHAR s_appdir[MAX_PATH];        /* %APPDATA%\reAL: the user's settings f
 static WCHAR s_ini[MAX_PATH];
 static WCHAR s_base[MAX_PATH];          /* %WINDIR%\reAL.ini, which reAL reads before the user's */
 static WCHAR s_version[32];             /* the configurator's own */
+static WCHAR s_here[32];                /* the reAL beside it, which Install puts in ("" not known) */
 static WCHAR s_games[MAXGAMES][MAX_PATH];
 static int s_ngames;
 static int s_wine;
@@ -77,7 +80,7 @@ static setting s_set[] = {
     { PAGE_SOUND, T_LIST,  L"resampler", L"Resampler (MIDI music: always sinc)", L"sinc\0linear\0", L"sinc", NULL, NULL, NULL },
     { PAGE_SOUND, T_COMBO, L"outrate",   L"Output rate", L"device\0game\0" L"44100\0" L"48000\0", L"device", NULL, NULL, NULL },
     { PAGE_SOUND, T_LIST,  L"outbits",   L"Output bits", L"device\0" L"16\0", L"device", NULL, NULL, NULL },
-    { PAGE_SOUND, T_EDIT,  L"latency",   L"Output buffer, ms (0: by Buffers and Duration)", NULL, L"0", NULL, NULL, NULL },
+    { PAGE_SOUND, T_EDIT,  L"latency",   L"Output buffer, ms (0 to 500, 0: auto)", NULL, L"0", NULL, NULL, NULL },
     { PAGE_SOUND, T_EDIT,  L"maxvoicecount", L"Voices at once (16 to 1024)", NULL, L"128", NULL, NULL, NULL },
     { PAGE_SOUND, T_LIST,  L"waveout",   L"waveOut through reAL", L"true\0pcm\0false\0", L"true", NULL, NULL, NULL },
     { PAGE_SOUND, T_CHECK, L"cmss",      L"CMSS-3D (stereo sound spread over the speakers)", NULL, L"false", NULL, NULL, NULL },
@@ -87,7 +90,7 @@ static setting s_set[] = {
     { PAGE_REDM, T_CHECK, L"midi",      L"Play Windows MIDI (midiOut, MCI) with reDM", NULL, L"false", NULL, NULL, NULL },
     { PAGE_REDM, T_CHECK, L"midireverb", L"Reverb on MIDI music", NULL, L"false", NULL, NULL, NULL },
     { PAGE_REDM, T_LIST,  L"midisynth", L"MIDI sounds as Windows'", L"vista\0xp\0", L"vista", NULL, NULL, NULL },
-    { PAGE_REDM, T_CHECK, L"disabledirectmusic", L"Leave DirectMusic alone (ALchemy's DisableDirectMusic)", NULL, L"false", NULL, NULL, NULL },
+    { PAGE_REDM, T_CHECK, L"disabledirectmusic", L"Refuse DirectMusic's private interfaces (DisableDirectMusic)", NULL, L"false", NULL, NULL, NULL },
     { PAGE_REDM, T_PATH,  L"gmdls",     L"Instruments (DLS or SoundFont)", NULL, L"", L"Instrument sets (*.dls;*.sf2)\0*.dls;*.sf2\0All files\0*.*\0",
       L"gm.dls, Windows' own", NULL },
     { PAGE_REDM, T_CHECK, L"miditrace", L"Log every MIDI and MCI call the game makes", NULL, L"false", NULL, NULL, NULL },
@@ -96,7 +99,7 @@ static setting s_set[] = {
     { PAGE_REAL,  T_CHECK, L"enabled",   L"reAL enabled (off: the system's DirectSound)", NULL, L"true", NULL, NULL, NULL },
     { PAGE_REAL,  T_CHECK, L"fixes",     L"Fix what ALchemy and Microsoft's DirectSound get wrong", NULL, L"true", NULL, NULL, NULL },
     { PAGE_REAL,  T_CHECK, L"dither",    L"Dither 16-bit output", NULL, L"true", NULL, NULL, NULL },
-    { PAGE_REAL,  T_LIST,  L"log",       L"Log level", L"0\0" L"1\0" L"2\0" L"3\0", L"0", NULL, NULL, NULL },
+    { PAGE_REAL,  T_LIST,  L"log",       L"Log level (0 off, 1 info, 2 calls, 3 all)", L"0\0" L"1\0" L"2\0" L"3\0", L"0", NULL, NULL, NULL },
     { PAGE_REAL,  T_EDIT,  L"logfile",   L"Log file", NULL, L"", NULL, L"reAL.log, beside the game", NULL },
     { PAGE_REAL,  T_CHECK, L"log3d",     L"Log 3D calls", NULL, L"false", NULL, NULL, NULL },
     { PAGE_REAL,  T_CHECK, L"logeax",    L"Log EAX calls", NULL, L"false", NULL, NULL, NULL },
@@ -107,22 +110,28 @@ static setting s_set[] = {
 #define NSET (int)(sizeof(s_set) / sizeof(*s_set))
 
 /* what a game needs otherwise than the rest: keys of the [default] section of the reAL.ini in its folder, which
- * reAL reads after the user's.  The first choice of each leaves the key out */
+ * reAL reads after the user's.  The first choice of each leaves the key out; a number (no options: typed) left empty
+ * does */
 #define AS_ALL L"(all games)"
 static struct gameset { const WCHAR *key, *label, *options; HWND ctl; } s_gset[] = {
     { L"redm",      L"DirectMusic with reDM", L"true\0false\0", NULL },
     { L"midi",      L"Windows MIDI with reDM", L"true\0false\0", NULL },
     { L"midisynth", L"MIDI sounds as Windows'", L"vista\0xp\0", NULL },
-    { L"midireverb", L"Reverb on MIDI music", L"false\0true\0", NULL },
+    { L"midireverb", L"Reverb on MIDI music", L"true\0false\0", NULL },
     { L"waveout",   L"waveOut through reAL", L"true\0pcm\0false\0", NULL },
     { L"speakers",  L"Speakers", L"auto\0stereo\0headphones\0quad\0" L"5.1\0" L"7.1\0", NULL },
     { L"hrtf",      L"HRTF (headphones)", L"auto\0builtin\0off\0", NULL },
     { L"resampler", L"Resampler", L"sinc\0linear\0", NULL },
     { L"outrate",   L"Output rate", L"device\0game\0" L"44100\0" L"48000\0", NULL },
+    { L"latency",   L"Output buffer, ms", NULL, NULL },
+    { L"buffers",   L"ALchemy's Buffers", NULL, NULL },
+    { L"duration",  L"ALchemy's Duration", NULL, NULL },
     { L"fixes",     L"reAL's fixes", L"true\0false\0", NULL },
     { L"enabled",   L"reAL enabled", L"true\0false\0", NULL },
 };
 #define NGSET (int)(sizeof(s_gset) / sizeof(*s_gset))
+#define GROWS 5         /* the Games page's rows: three columns of them, the last place the save button's */
+_Static_assert(NGSET <= 3 * GROWS - 1, "the Games page has no room for another setting");
 
 /* (always ended, whatever the length) */
 static void fmt(WCHAR *out, size_t n, const WCHAR *f, ...)
@@ -210,44 +219,41 @@ static int version_of(const WCHAR *path, WCHAR *out, size_t n)
     return ok;
 }
 
-/* where in a file the text `mark` is; what follows it, up to its 0, into `after` (if given).  0: not there */
-static int find_mark(const WCHAR *path, const char *mark, char *after, size_t n)
+/* one look at a file for reAL's marks: is it one of reAL's DLLs?  (Both carry "reAL_winmm_bind", the one exporting
+ * it, the other asking for it; a dsound.dll from before 1.7.1 has only "reAL.ini", as install.sh knows it by.)  And
+ * which reAL it is ("2.0.0", into `ver` if given; "" for one from before 2.0, which does not say: not from its
+ * version resource, as Wine answers for a file named dsound.dll with its own DLL's) */
+static int real_info(const WCHAR *path, WCHAR *ver, size_t n)
 {
-    const size_t len = strlen(mark);
+    static const char bind[] = "reAL_winmm_bind", ini[] = "reAL.ini", tag[] = "reAL-version:";
+    if (ver && n) ver[0] = 0;
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE) return 0;
     DWORD size = GetFileSize(f, NULL), got = 0;
-    int found = 0;
+    int real = 0, tagged = 0;
     char *b = size && size < (16u << 20) ? HeapAlloc(GetProcessHeap(), 0, size) : NULL;    /* (reAL's are 2 MB) */
     if (b && ReadFile(f, b, size, &got, NULL))
-        for (DWORD i = 0; i + len <= got && !found; i++) {
-            if (b[i] != mark[0] || memcmp(b + i, mark, len)) continue;
-            found = 1;
-            if (!after) break;
-            size_t k = 0;
-            for (DWORD at = i + (DWORD)len; at < got && b[at] && k + 1 < n; at++) after[k++] = b[at];
-            after[k] = 0;
+        for (DWORD i = 0; i < got && !(real && (tagged || !ver)); i++) {
+            if (b[i] != 'r') continue;
+            const DWORD left = got - i;
+            if (!real && ((left >= sizeof(bind) - 1 && !memcmp(b + i, bind, sizeof(bind) - 1)) ||
+                          (left >= sizeof(ini) - 1 && !memcmp(b + i, ini, sizeof(ini) - 1)))) real = 1;
+            if (ver && !tagged && left >= sizeof(tag) - 1 && !memcmp(b + i, tag, sizeof(tag) - 1)) {
+                tagged = 1;
+                size_t k = 0;
+                for (DWORD at = i + sizeof(tag) - 1; at < got && b[at] && k + 1 < n; at++, k++) {
+                    const char c = b[at];
+                    ver[k] = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' ? (WCHAR)c : L'?';
+                }
+                ver[k] = 0;
+            }
         }
     if (b) HeapFree(GetProcessHeap(), 0, b);
     CloseHandle(f);
-    return found;
+    if (!real && ver && n) ver[0] = 0;
+    return real;
 }
-/* is the file one of reAL's DLLs?  (Both carry the first name, the one exporting it, the other asking for it; a
- * dsound.dll from before 1.7.1 has only the second, as install.sh knows it by.) */
-static int is_real(const WCHAR *path) { return find_mark(path, "reAL_winmm_bind", NULL, 0) || find_mark(path, "reAL.ini", NULL, 0); }
-/* which reAL a dsound.dll is ("2.0.0"); 0: one from before 2.0, which does not say.  (Not from its version resource:
- * Wine answers for a file named dsound.dll with its own DLL's.) */
-static int real_version(const WCHAR *path, WCHAR *out, size_t n)
-{
-    char v[32];
-    if (!find_mark(path, "reAL-version:", v, sizeof(v)) || !v[0]) return 0;
-    size_t k = 0;
-    for (; v[k] && k + 1 < n; k++)
-        out[k] = (v[k] >= '0' && v[k] <= '9') || (v[k] >= 'a' && v[k] <= 'z') || (v[k] >= 'A' && v[k] <= 'Z') || v[k] == '.' || v[k] == '-'
-                 ? (WCHAR)v[k] : L'?';
-    out[k] = 0;
-    return 1;
-}
+static int is_real(const WCHAR *path) { return real_info(path, NULL, 0); }
 
 /* ------------------------------------------------------------------ the list of games */
 /* (the list is the configurator's own file, beside the user's reAL.ini; made as UTF-16, which the profile functions
@@ -292,9 +298,12 @@ static const WCHAR *state_of(const WCHAR *exe)
     fmt(ds, MAX_PATH, L"%ls\\dsound.dll", dir);
     fmt(mm, MAX_PATH, L"%ls\\winmm.dll", dir);
     if (!exists(exe)) return L"game not found";
-    if (is_real(ds)) {
-        if (!real_version(ds, v, 32)) lstrcpyW(v, L"before 2.0");
-        fmt(b, 96, L"reAL %ls%ls", v, is_real(mm) ? L", with winmm.dll" : L"");
+    if (real_info(ds, v, 32)) {
+        if (!v[0]) lstrcpyW(v, L"before 2.0");
+        /* (another than the one beside the configurator: Install puts that one in) */
+        const int other = s_here[0] && lstrcmpW(v, s_here);
+        fmt(b, 96, L"reAL %ls%ls%ls%ls%ls", v, is_real(mm) ? L", with winmm.dll" : L"", other ? L" (here: " : L"", other ? s_here : L"",
+            other ? L")" : L"");
         return b;
     }
     return exists(ds) ? L"another dsound.dll" : L"not installed";
@@ -374,8 +383,8 @@ static void base_value(const setting *s, WCHAR *v)
 {
     if (!ini_get_old(s_base, s->key, v)) lstrcpynW(v, s->def, MAX_PATH);
 }
-/* midisynth=xp's note, under the reDM page's settings (beside the instruments) and the game's: its MIDI takes only
- * Microsoft's gm.dls (reAL passes over another) */
+/* midisynth=xp's note, at the foot of the reDM page's box and of the game's: its MIDI takes only Microsoft's gm.dls
+ * (reAL passes over another) */
 static int set_index(const WCHAR *key)
 {
     for (int i = 0; i < NSET; i++) if (!lstrcmpW(s_set[i].key, key)) return i;
@@ -386,15 +395,31 @@ static int gset_index(const WCHAR *key)
     for (int i = 0; i < NGSET; i++) if (!lstrcmpW(s_gset[i].key, key)) return i;
     return -1;
 }
-/* the note for a midisynth combo, from the entry picked (in a change notice the edit field still shows the last) */
-static void xpnote_set(HWND note, HWND combo)
+/* a combo's entry picked (in a change notice the edit field still shows the last); "" for none */
+static void combo_pick(HWND combo, WCHAR *v, int n)
 {
-    WCHAR v[16] = L"";
+    v[0] = 0;
     const LRESULT at = combo ? SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
-    if (at != CB_ERR && SendMessageW(combo, CB_GETLBTEXTLEN, (WPARAM)at, 0) < 16) SendMessageW(combo, CB_GETLBTEXT, (WPARAM)at, (LPARAM)v);
-    if (note) SetWindowTextW(note, !lstrcmpiW(v, L"xp") ? L"MIDI in XP mode always uses Microsoft's gm.dls" : L"");
+    if (at != CB_ERR && SendMessageW(combo, CB_GETLBTEXTLEN, (WPARAM)at, 0) < n) SendMessageW(combo, CB_GETLBTEXT, (WPARAM)at, (LPARAM)v);
 }
-static void xpnote_update(void) { xpnote_set(s_xpnote, s_set[set_index(L"midisynth")].ctl); }
+/* the Games page's notes, the XP one first, run together in two lines (what does not fit is cut off) */
+static void gnotes_show(void)
+{
+    WCHAR b[1200];
+    fmt(b, 1200, L"%ls%ls%ls", s_gxp, s_gxp[0] && s_gelse[0] ? L". " : L"", s_gelse);
+    if (s_gnotes) SetWindowTextW(s_gnotes, b);
+}
+/* both notes: the game's "(all games)" is what the reDM page has */
+static void xpnote_update(void)
+{
+    WCHAR all[16], game[16];
+    combo_pick(s_set[set_index(L"midisynth")].ctl, all, 16);
+    combo_pick(s_gset[gset_index(L"midisynth")].ctl, game, 16);
+    static const WCHAR note[] = L"MIDI in XP mode always uses Microsoft's gm.dls";
+    if (s_xpnote) SetWindowTextW(s_xpnote, !lstrcmpiW(all, L"xp") ? note : L"");
+    lstrcpyW(s_gxp, !lstrcmpiW(!lstrcmpW(game, AS_ALL) || !game[0] ? all : game, L"xp") ? note : L"");
+    gnotes_show();
+}
 static void settings_load(void)
 {
     WCHAR v[MAX_PATH];
@@ -410,6 +435,52 @@ static void settings_load(void)
     }
     xpnote_update();
 }
+/* what reAL takes for a typed value (it clamps a number out of range and reads a word it doesn't know as 0, which
+ * the field would not say): NULL, or why not.  Numbers as reAL's config.c reads them */
+static const struct { const WCHAR *key, *words; int lo, hi; } s_range[] = {
+    { L"latency", NULL, 0, 500 }, { L"maxvoicecount", NULL, 16, 1024 }, { L"cmssintensity", NULL, -100, 99 },
+    { L"buffers", NULL, 2, 64 }, { L"duration", NULL, 5, 500 },
+    { L"outrate", L"device\0game\0", 8000, 192000 }, { L"midirate", L"auto\0", 11025, 48000 },
+};
+static const WCHAR *bad_value(const WCHAR *key, const WCHAR *v)
+{
+    static WCHAR b[160];
+    for (size_t r = 0; r < sizeof(s_range) / sizeof(*s_range); r++) {
+        if (lstrcmpW(s_range[r].key, key)) continue;
+        for (const WCHAR *w = s_range[r].words; w && *w; w += lstrlenW(w) + 1) if (!lstrcmpiW(v, w)) return NULL;
+        const WCHAR *d = v + (*v == L'-');
+        int ok = *d != 0;
+        for (; *d; d++) if (*d < L'0' || *d > L'9') ok = 0;
+        const long n = ok && lstrlenW(v) < 9 ? wcstol(v, NULL, 10) : 0;
+        if (ok && lstrlenW(v) < 9 && n >= s_range[r].lo && n <= s_range[r].hi) return NULL;
+        WCHAR words[48] = L"";      /* ("device, game or ") */
+        for (const WCHAR *w = s_range[r].words; w && *w; w += lstrlenW(w) + 1) {
+            lstrcatW(words, w);
+            lstrcatW(words, w[lstrlenW(w) + 1] ? L", " : L" or ");
+        }
+        fmt(b, 160, L"%lsa whole number from %d to %d", words, s_range[r].lo, s_range[r].hi);
+        return b;
+    }
+    return NULL;
+}
+/* a typed field's value as it goes into the file: without the spaces round it (reAL trims them) or quotes */
+static void field_value(HWND ctl, WCHAR *v)
+{
+    GetWindowTextW(ctl, v, MAX_PATH);
+    WCHAR *a = v;
+    while (*a == L' ' || *a == L'\t') a++;
+    int n = lstrlenW(a);
+    while (n && (a[n - 1] == L' ' || a[n - 1] == L'\t')) n--;
+    memmove(v, a, (size_t)n * sizeof(WCHAR));
+    v[n] = 0;
+    unquote(v);
+}
+static void go_page(int page)
+{
+    s_page = page;
+    SendMessageW(s_tab, TCM_SETCURSEL, (WPARAM)(page - 1), 0);
+    show_page(selected());
+}
 static void settings_save(void)
 {
     WCHAR v[MAX_PATH], base[MAX_PATH], had[MAX_PATH];
@@ -418,9 +489,20 @@ static void settings_save(void)
     for (int i = 0; i < NSET; i++) {
         setting *s = &s_set[i];
         if (s->type == T_CHECK) continue;
-        GetWindowTextW(s->ctl, v, MAX_PATH);
+        field_value(s->ctl, v);
         if (!plain(v)) {
+            go_page(s->page);
+            SetFocus(s->ctl);
             status(L"\"%ls\" has letters this Windows' code page cannot write, and reAL would not find it: nothing saved", v);
+            return;
+        }
+        /* (only a value typed here: one a file has already, which reAL clamps or reads as it always has, is let be) */
+        if (!ini_get_old(s_ini, s->key, had)) base_value(s, had);
+        const WCHAR *why_not = v[0] && lstrcmpiW(v, had) ? bad_value(s->key, v) : NULL;
+        if (why_not) {
+            go_page(s->page);
+            SetFocus(s->ctl);
+            status(L"%ls: \"%ls\" is not %ls: nothing saved", s->label, v, why_not);
             return;
         }
     }
@@ -428,7 +510,7 @@ static void settings_save(void)
     for (int i = 0; i < NSET && !err; i++) {
         setting *s = &s_set[i];
         if (s->type == T_CHECK) lstrcpyW(v, SendMessageW(s->ctl, BM_GETCHECK, 0, 0) == BST_CHECKED ? L"true" : L"false");
-        else { GetWindowTextW(s->ctl, v, MAX_PATH); unquote(v); }
+        else field_value(s->ctl, v);
         base_value(s, base);
         const int same = !v[0] || (s->type == T_CHECK ? truth(v) == truth(base) : !lstrcmpiW(v, base));
         if (same && !ini_get_old(s_ini, s->key, had)) continue;
@@ -466,6 +548,87 @@ static void refresh_winmm(int g)
     fmt(mm, MAX_PATH, L"%ls\\winmm.dll", dir);
     CheckDlgButton(s_wnd, ID_WINMM, is_real(mm) ? BST_CHECKED : BST_UNCHECKED);
 }
+/* the keys of an ini file that reAL takes for game `exe`, read as its config.c reads them (in the system's code page,
+ * every section of a name): those outside any section (KEYS_FLAT), in [default] (KEYS_DEFAULT), in [exe]
+ * (KEYS_EXE), as "k=v, k=v" into `out`.  Keys reAL accepts and does nothing with (ALchemy's) are left out */
+enum { KEYS_FLAT = 1, KEYS_DEFAULT = 2, KEYS_EXE = 4 };
+static void ini_keys(const WCHAR *path, const WCHAR *exe, int which, WCHAR *out, size_t n)
+{
+    static const char *const idle[] = { "disablenativeal", "logdirectsoundtiminginfo", "logstarvation", "preset", "regpath",
+                                        "gamepath", "subdir", "rootdirinstalloption" };
+    char ex[MAX_PATH];
+    out[0] = 0;
+    if (!WideCharToMultiByte(CP_ACP, 0, exe, -1, ex, MAX_PATH, NULL, NULL)) return;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD size = GetFileSize(f, NULL), got = 0;
+    char *b = size && size < (1u << 20) ? HeapAlloc(GetProcessHeap(), 0, size + 1) : NULL;
+    if (b && ReadFile(f, b, size, &got, NULL)) {
+        b[got] = 0;
+        int active = which & KEYS_FLAT;
+        size_t len = 0;
+        for (char *line = b, *next; line && *line; line = next) {
+            next = strpbrk(line, "\r\n");
+            if (next) *next++ = 0;
+            while (*line == ' ' || *line == '\t') line++;
+            char *e = line + strlen(line);
+            while (e > line && (e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
+            if (!*line || *line == ';' || *line == '#') continue;
+            if (*line == '[') {
+                char *c = strchr(line, ']');
+                if (c) *c = 0;
+                active = ((which & KEYS_DEFAULT) && !_stricmp(line + 1, "default")) || ((which & KEYS_EXE) && !_stricmp(line + 1, ex));
+                continue;
+            }
+            char *eq = strchr(line, '=');
+            if (!active || !eq) continue;
+            char key[64];
+            lstrcpynA(key, line, (int)(eq - line + 1 < (int)sizeof(key) ? eq - line + 1 : (int)sizeof(key)));
+            for (char *t = key + strlen(key); t > key && (t[-1] == ' ' || t[-1] == '\t'); ) *--t = 0;
+            int skip = 0;
+            for (size_t k = 0; k < sizeof(idle) / sizeof(*idle); k++) if (!_stricmp(key, idle[k])) skip = 1;
+            WCHAR w[300];
+            if (skip || !MultiByteToWideChar(CP_ACP, 0, line, -1, w, 300)) continue;
+            const size_t wl = (size_t)lstrlenW(w);
+            if (len + (len ? 2 : 0) + wl + 1 > n) continue;
+            if (len) { lstrcatW(out, L", "); len += 2; }
+            lstrcatW(out, w);
+            len += wl;
+        }
+    }
+    if (b) HeapFree(GetProcessHeap(), 0, b);
+    CloseHandle(f);
+}
+/* what reAL takes for this game from elsewhere than the page shows (read-only): a [game.exe] section of the machine's
+ * or the user's file; the keys of the game's own reAL.ini outside its [default] (outside any section, or in a
+ * [game.exe] section); and, when reAL is installed in the game's folder, the dsound.ini beside it (ALchemy's file,
+ * which reAL reads beside its own DLL: keys outside sections, [default] and [game.exe]).  "" for nothing */
+static void game_elsewhere(int g)
+{
+    WCHAR dir[MAX_PATH], gini[MAX_PATH], dsini[MAX_PATH], ds[MAX_PATH], where[MAX_PATH + 40], out[1024] = L"", keys[600];
+    s_gelse[0] = 0;
+    if (g < 0) { gnotes_show(); return; }
+    const WCHAR *exe = name_of(s_games[g]);
+    folder_of(s_games[g], dir);
+    fmt(gini, MAX_PATH, L"%ls\\reAL.ini", dir);
+    fmt(dsini, MAX_PATH, L"%ls\\dsound.ini", dir);
+    fmt(ds, MAX_PATH, L"%ls\\dsound.dll", dir);
+    size_t at = 0;
+    for (int k = 0; k < 4; k++) {
+        static const int which[4] = { KEYS_EXE, KEYS_EXE, KEYS_FLAT | KEYS_EXE, KEYS_FLAT | KEYS_DEFAULT | KEYS_EXE };
+        const WCHAR *file = k == 0 ? s_base : k == 1 ? s_ini : k == 2 ? gini : dsini;
+        if (!exists(file) || (k == 3 && !is_real(ds))) continue;
+        ini_keys(file, exe, which[k], keys, 600);
+        if (!keys[0]) continue;
+        if (k < 2) fmt(where, MAX_PATH + 40, L"[%ls] in %ls reAL.ini", exe, k ? L"your" : L"Windows'");
+        else lstrcpyW(where, k == 2 ? L"its reAL.ini, outside [default]" : L"dsound.ini");
+        WCHAR part[MAX_PATH + 660];
+        fmt(part, MAX_PATH + 660, L"%ls%ls (%ls)", at ? L"; " : L"", keys, where);
+        if (at + (size_t)lstrlenW(part) < 1024) { lstrcatW(out, part); at += (size_t)lstrlenW(part); }
+    }
+    if (out[0]) fmt(s_gelse, 1100, L"Also for this game: %ls", out);
+    gnotes_show();
+}
 static void game_load(int g)
 {
     WCHAR ini[MAX_PATH], v[MAX_PATH], title[MAX_PATH + 60];
@@ -475,12 +638,15 @@ static void game_load(int g)
     fmt(title, MAX_PATH + 60, L"What %ls needs otherwise than the rest (its reAL.ini)", name_of(s_games[g]));
     SetWindowTextW(s_gamebox, title);
     for (int i = 0; i < NGSET; i++) {
+        const int has = ini_get_old(ini, s_gset[i].key, v) && v[0];
+        if (!s_gset[i].options) { SetWindowTextW(s_gset[i].ctl, has ? v : L""); continue; }
         SendMessageW(s_gset[i].ctl, CB_RESETCONTENT, 0, 0);
         SendMessageW(s_gset[i].ctl, CB_ADDSTRING, 0, (LPARAM)AS_ALL);
         fill(s_gset[i].ctl, s_gset[i].options);
-        if (ini_get_old(ini, s_gset[i].key, v) && v[0]) combo_set(s_gset[i].ctl, v, 0); else SendMessageW(s_gset[i].ctl, CB_SETCURSEL, 0, 0);
+        if (has) combo_set(s_gset[i].ctl, v, 0); else SendMessageW(s_gset[i].ctl, CB_SETCURSEL, 0, 0);
     }
-    xpnote_set(s_gxpnote, s_gset[gset_index(L"midisynth")].ctl);
+    xpnote_update();
+    game_elsewhere(g);
     refresh_winmm(g);
 }
 static void game_save(int g)
@@ -490,9 +656,26 @@ static void game_save(int g)
     if (!game_ini(g, ini)) { status(L"The game's folder has too long a name"); return; }
     int any = 0;
     DWORD err = 0;
+    for (int i = 0; i < NGSET; i++) {      /* (a number reAL would not take as typed: nothing saved) */
+        if (s_gset[i].options) continue;
+        field_value(s_gset[i].ctl, v);
+        if (!ini_get_old(ini, s_gset[i].key, had)) had[0] = 0;
+        const WCHAR *why_not = v[0] && lstrcmpiW(v, had) ? bad_value(s_gset[i].key, v) : NULL;
+        if (why_not) {
+            SetFocus(s_gset[i].ctl);
+            status(L"%ls: \"%ls\" is not %ls: nothing saved", s_gset[i].label, v, why_not);
+            return;
+        }
+    }
     for (int i = 0; i < NGSET && !err; i++) {
-        const int all = SendMessageW(s_gset[i].ctl, CB_GETCURSEL, 0, 0) == 0;
-        GetWindowTextW(s_gset[i].ctl, v, MAX_PATH);
+        int all;
+        if (s_gset[i].options) {
+            all = SendMessageW(s_gset[i].ctl, CB_GETCURSEL, 0, 0) == 0;
+            GetWindowTextW(s_gset[i].ctl, v, MAX_PATH);
+        } else {
+            field_value(s_gset[i].ctl, v);
+            all = !v[0];
+        }
         any |= !all;
         /* (nothing of its own to take out: the file is left as it is, or unmade) */
         if (all && !ini_get_old(ini, s_gset[i].key, had)) continue;
@@ -501,6 +684,7 @@ static void game_save(int g)
     if (err) status(L"Could not write %ls (%ls)", ini, why(err));
     else if (any) status(L"Saved %ls", ini);
     else status(L"%ls is as all games are", name_of(s_games[g]));
+    game_elsewhere(g);
 }
 
 /* ------------------------------------------------------------------ installing */
@@ -801,7 +985,7 @@ static void create(void)
     s_mk_page = PAGE_GAMES;
     s_list = make(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 12, TOP, 776, 132, ID_LIST);
     ListView_SetExtendedListViewStyle(s_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-    static const struct { const WCHAR *t; int w; } col[3] = { { L"Game", 150 }, { L"reAL", 200 }, { L"Folder", 396 } };
+    static const struct { const WCHAR *t; int w; } col[3] = { { L"Game", 150 }, { L"reAL", 270 }, { L"Folder", 326 } };
     for (int i = 0; i < 3; i++) {
         LVCOLUMNW c = { .mask = LVCF_TEXT | LVCF_WIDTH, .pszText = (WCHAR *)col[i].t, .cx = S(col[i].w) };
         ListView_InsertColumn(s_list, i, &c);
@@ -810,8 +994,10 @@ static void create(void)
     make(L"BUTTON", L"Remove from list", WS_TABSTOP, 114, 254, 120, 28, ID_REMOVE);
     make(L"BUTTON", L"Install reAL", WS_TABSTOP, 256, 254, 100, 28, ID_INSTALL);
     make(L"BUTTON", L"Uninstall", WS_TABSTOP, 362, 254, 84, 28, ID_UNINSTALL);
-    make(L"BUTTON", L"with winmm.dll (waveOut games)", WS_TABSTOP | BS_AUTOCHECKBOX, 458, 258, text_width(L"with winmm.dll (waveOut games)") + 28, 20, ID_WINMM);
-    s_gamebox = make(L"BUTTON", L"", BS_GROUPBOX, 12, 292, 776, 176, ID_GROUP);
+    /* (reAL's winmm.dll also brings reAL into a MIDI game that never loads dsound.dll: its first winmm call does) */
+    static const WCHAR winmm_label[] = L"with winmm.dll (waveOut and MIDI games)";
+    make(L"BUTTON", winmm_label, WS_TABSTOP | BS_AUTOCHECKBOX, 458, 258, text_width(winmm_label) + 28, 20, ID_WINMM);
+    s_gamebox = make(L"BUTTON", L"", BS_GROUPBOX, 12, 292, 776, 222, ID_GROUP);
     s_mk_when = 2;
     make(L"STATIC", L"Add a game and pick it in the list. What it needs otherwise than the other games shows here; the settings for "
          L"all games are on the other pages.", SS_LEFT, 28, 318, 744, 36, -1);
@@ -821,14 +1007,20 @@ static void create(void)
         for (int i = 0; i < NGSET; i++) if (text_width(s_gset[i].label) + 10 > labelw) labelw = text_width(s_gset[i].label) + 10;
         const int pitch = 744 / 3, combow = pitch - labelw - 14 < 80 ? 80 : pitch - labelw - 14;
         for (int i = 0; i < NGSET; i++) {
-            const int x = 28 + (i / 3) * pitch, y = 316 + (i % 3) * ROW;
+            /* (GROWS to a column: three columns fit the box, and "Save for this game" takes the third's empty foot) */
+            const int x = 28 + (i / GROWS) * pitch, y = 316 + (i % GROWS) * ROW;
             make(L"STATIC", s_gset[i].label, SS_LEFT, x, y + 4, labelw, 18, -1);
+            if (!s_gset[i].options) {
+                s_gset[i].ctl = make(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, x + labelw, y, combow, 23, ID_GAME0 + i);
+                SendMessageW(s_gset[i].ctl, EM_SETCUEBANNER, TRUE, (LPARAM)AS_ALL);
+                continue;
+            }
             s_gset[i].ctl = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + labelw, y, combow, 200, ID_GAME0 + i);
             SendMessageW(s_gset[i].ctl, CB_ADDSTRING, 0, (LPARAM)AS_ALL);
             fill(s_gset[i].ctl, s_gset[i].options);
         }
-        make(L"BUTTON", L"Save for this game", WS_TABSTOP, 646, 428, 130, 28, ID_SAVEGAME);
-        s_gxpnote = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 434, 600, 18, -1);
+        make(L"BUTTON", L"Save for this game", WS_TABSTOP, 646, 316 + (GROWS - 1) * ROW - 2, 130, 28, ID_SAVEGAME);
+        s_gnotes = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 316 + GROWS * ROW + 4, 744, 36, -1);
     }
 
     /* Sound, reDM, reAL: the settings for every game, a row each in two columns (the checkboxes after the rest), as
@@ -836,13 +1028,17 @@ static void create(void)
     s_mk_when = 0;
     for (int page = PAGE_SOUND; page <= PAGE_REAL; page++) {
         s_mk_page = page;
-        int n = 0, labelw = 0, top = TOP + 26;
-        for (int i = 0; i < NSET; i++) {
-            if (s_set[i].page != page) continue;
-            n++;
-            if (s_set[i].type != T_CHECK && text_width(s_set[i].label) + 10 > labelw) labelw = text_width(s_set[i].label) + 10;
-        }
+        int n = 0, top = TOP + 26;
+        for (int i = 0; i < NSET; i++) n += s_set[i].page == page;
         const int rows = (n + 1) / 2, height = 26 + rows * ROW + 46 + (page == PAGE_REAL ? 22 : 0);
+        /* (each column's labels as wide as its own longest: one long label leaves the other column's fields alone) */
+        int labelw[2] = { 0, 0 }, k = 0;
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < NSET; i++) {
+                if (s_set[i].page != page || (s_set[i].type == T_CHECK) != pass) continue;
+                const int c = k++ / rows, w = text_width(s_set[i].label) + 10;
+                if (!pass && c < 2 && w > labelw[c]) labelw[c] = w;
+            }
         make(L"BUTTON", L"", BS_GROUPBOX, 12, TOP, 776, height, -1);
         /* (said once, at the foot of each of these pages, and not in every box) */
         make(L"STATIC", L"These settings are for every game. What one game needs otherwise is on the Games page.", SS_LEFT, 12, 496, 776, 18, -1);
@@ -851,27 +1047,29 @@ static void create(void)
                  L"comparing with them.", SS_LEFT, 28, top - 2, 744, 18, -1);
             top += 22;
         }
-        int k = 0;
+        k = 0;
         for (int pass = 0; pass < 2; pass++)
             for (int i = 0; i < NSET; i++) {
                 setting *s = &s_set[i];
                 if (s->page != page || (s->type == T_CHECK) != pass) continue;
-                const int x = 28 + (k / rows) * 372, y = top + (k % rows) * ROW, cw = 356 - labelw - (s->filter ? 34 : 0);
+                const int col = k / rows, lw = labelw[col & 1];
+                const int x = 28 + col * 372, y = top + (k % rows) * ROW, room = 356 - lw - (s->filter ? 34 : 0);
+                const int cw = room < 80 ? 80 : room;       /* (a long label in a large font: the field still usable) */
                 k++;
                 if (s->type == T_CHECK) {
                     s->ctl = make(L"BUTTON", s->label, WS_TABSTOP | BS_AUTOCHECKBOX, x, y + 2, 356, 20, ID_SET0 + i);
                     continue;
                 }
-                make(L"STATIC", s->label, SS_LEFT, x, y + 4, labelw, 18, -1);
+                make(L"STATIC", s->label, SS_LEFT, x, y + 4, lw, 18, -1);
                 if (s->type == T_LIST || s->type == T_COMBO) {
                     s->ctl = make(L"COMBOBOX", L"", WS_TABSTOP | WS_VSCROLL | (s->type == T_LIST ? CBS_DROPDOWNLIST : CBS_DROPDOWN | CBS_AUTOHSCROLL),
-                                  x + labelw, y, cw, 200, ID_SET0 + i);
+                                  x + lw, y, cw, 200, ID_SET0 + i);
                     fill(s->ctl, s->options);
                 } else {
-                    s->ctl = make(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, x + labelw, y, cw, 23, ID_SET0 + i);
+                    s->ctl = make(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, x + lw, y, cw, 23, ID_SET0 + i);
                     if (s->cue) SendMessageW(s->ctl, EM_SETCUEBANNER, TRUE, (LPARAM)s->cue);
                 }
-                if (s->filter) make(L"BUTTON", L"...", WS_TABSTOP, x + labelw + cw + 4, y - 1, 30, 25, ID_BROWSE0 + i);
+                if (s->filter) make(L"BUTTON", L"...", WS_TABSTOP, x + lw + cw + 4, y - 1, 30, 25, ID_BROWSE0 + i);
             }
         make(L"BUTTON", L"Save", WS_TABSTOP, 676, TOP + height - 40, 100, 28, ID_SAVE);
         if (page == PAGE_REDM) s_xpnote = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, TOP + height - 34, 620, 18, -1);
@@ -894,6 +1092,9 @@ static void create(void)
     s_status = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 12, 520, 776, 36, ID_STATUS);    /* (two lines) */
 
     SendMessageW(s_tab, TCM_SETCURSEL, (WPARAM)(s_page - 1), 0);
+    WCHAR here[MAX_PATH];
+    fmt(here, MAX_PATH, L"%ls\\dsound.dll", s_dir);
+    real_info(here, s_here, 32);
     games_load();
     list_fill(s_ngames ? 0 : -1);
     settings_load();
@@ -952,8 +1153,10 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     case WM_COMMAND: {
         const int g = selected(), id = LOWORD(wp);
         if (id >= ID_BROWSE0 && id < ID_BROWSE0 + NSET) { browse(id - ID_BROWSE0); return 0; }
-        if (HIWORD(wp) == CBN_SELCHANGE && id == ID_SET0 + set_index(L"midisynth")) { xpnote_set(s_xpnote, (HWND)lp); return 0; }
-        if (HIWORD(wp) == CBN_SELCHANGE && id == ID_GAME0 + gset_index(L"midisynth")) { xpnote_set(s_gxpnote, (HWND)lp); return 0; }
+        if (HIWORD(wp) == CBN_SELCHANGE && (id == ID_SET0 + set_index(L"midisynth") || id == ID_GAME0 + gset_index(L"midisynth"))) {
+            xpnote_update();
+            return 0;
+        }
         switch (id) {
         case ID_ADD: add_game(); break;
         case ID_REMOVE:

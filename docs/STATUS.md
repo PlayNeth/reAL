@@ -425,7 +425,16 @@ code wasn't read; ALchemy itself, case by case (alprobe) and over 383 + 383 fuzz
 **The configurator** (`config/reALcfg.c`, `build/reALcfg.exe`): what ALchemy's program is to ALchemy. Plain Win32 in
 one C file, no runtime beside it, built by `build.sh` with everything else; it runs on Windows and under Wine.
 - Games page: the list (kept in `%APPDATA%\reAL\reALcfg.ini`, UTF-16), install and uninstall into a game's folder,
-  and per-game overrides in the game's `reAL.ini`, each "(all games)" unless set.
+  and per-game overrides in the game's `reAL.ini`, each "(all games)" unless set: 14 of them since 2.3.0 (Buffers,
+  Duration and the output buffer added, typed, as the README and the example ask for per game), three columns of
+  five, the save button in the last place (2.2.4 laid 11 out three to a column, and the fourth column, `fixes`
+  and `enabled`, was off the window's edge). Under them, read-only, what reAL also takes for the game from
+  elsewhere, read as reAL's config.c reads it: a `[game.exe]` section of `%WINDIR%\reAL.ini` or of the user's
+  file, the keys of the game's own `reAL.ini` outside its `[default]`, and, with reAL installed there, the
+  `dsound.ini` beside it (ALchemy's flat file; reAL reads it beside its own DLL). install.sh copies the example to
+  `%WINDIR%\reAL.ini`, whose `[CLAW.EXE] midi=true` the page showed as "(all games)" before. One line, cut off
+  with an ellipsis where it runs long. The list says when a game's reAL is another than the one beside the
+  configurator ("(here: 2.3.0)"); each DLL is read once for its marks and version.
   - Install looks at everything before it touches anything. A DLL of the game's own is set aside as `.reAL-backup`
     (never over one set aside before) and put back at once if reAL's cannot be copied, and by uninstall. A
     `winmm.dll` of reAL's that the game has is brought up to date with `dsound.dll` whether the box is ticked or
@@ -441,7 +450,13 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 - Sound, reDM and reAL pages: every key of `reAL.ini`, kept in `%APPDATA%\reAL\reAL.ini`. What shows for a key the
   user's file has not is what holds without it (`%WINDIR%\reAL.ini`, else reAL's default); a key set to just that,
   or emptied, is taken out of the file. `music=`, reDM's switch before 2.0, is read and replaced by `redm=` when
-  saved. Paths the system's code page cannot write are refused: reAL reads its ini files in it.
+  saved. Paths the system's code page cannot write are refused: reAL reads its ini files in it. Since 2.3.0 a
+  number or rate typed (here or on the Games page) that reAL would clamp or read as 0 is refused too, naming the
+  field and what it takes, with that field's page brought up; spaces round a value are trimmed, as reAL does, and
+  a value a file has already is let be. Each column's labels are as wide as its own longest. Labels made
+  accurate: `disabledirectmusic` refuses Microsoft's DirectMusic's private interfaces (it does not leave
+  DirectMusic alone), the output buffer's range, the log levels, and the `winmm.dll` box (it also brings reAL into
+  a MIDI game that never loads `dsound.dll`).
 - The two COM registrations, both of the DLLs beside the configurator: DirectSound's two classes under the user's
   `Software\Classes\CLSID` (undone only where they point, by a full path, at a reAL or at a file that is gone), and `reDM.dll`, a
   copy of `dsound.dll`, registered through `regsvr32 /s` (elevated on Windows), whose exit code is reported.
@@ -462,8 +477,11 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 - Its icon (`config/reALcfg.ico`: the AL of the wordmark in white on the marine blue, the bar under it) is drawn
   at eight sizes by `tools/mkicon.py`. The README's wordmark (`docs/logo.png`, and `logo-dark.png` for a dark
   theme) is drawn by `tools/mklogo.py`, in the configurator's colours.
-- Not yet: a database of known games, `[game.exe]` sections and keys outside sections in the files it edits,
-  translations.
+- Tested for 2.3.0 under Wine, screenshots of every page and a small program sending the controls' messages:
+  typed values refused and saved on both kinds of page (out of range, not a number, spaces round, a field
+  emptied), the page of a refused field brought up, the sections shown, the XP notes.
+- Not yet: a database of known games, writing `[game.exe]` sections or keys outside sections (the Games page shows
+  the sections it finds, read-only), translations.
 
 **The user's own ini**: `%APPDATA%\reAL\reAL.ini` (opened by its wide name: a user's name may hold letters the
 system's code page has not). `rl_config_load` reads what the machine's file (`%WINDIR%\reAL.ini`) has for every
