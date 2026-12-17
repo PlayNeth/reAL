@@ -1,6 +1,8 @@
 /* reAL - EAX 4 FX slot effects (eax4dsp.c) under the sanitizers: every effect at every rate a device can run at
  * (8 kHz to 768 kHz), with random valid property changes between random-length blocks.
- *   fuzz_eax4 [seed] [iterations per effect and rate] */
+ *   fuzz_eax4 [seed] [iterations per effect and rate] [nofixes]
+ * nofixes: ALchemy's effects as they are (the fixes off), checked only for memory: their arithmetic can give
+ * non-finite output where ALchemy's would (the equalizer and vocal morpher below 44.1 kHz) */
 #include "eax4dsp.h"
 #include "eax.h"
 #include <math.h>
@@ -21,6 +23,8 @@ int main(int argc, char **argv)
     rs = argc > 1 ? (uint32_t)strtoul(argv[1], NULL, 0) : 0x1234567u;
     if (!rs) rs = 1;
     int iters = argc > 2 ? atoi(argv[2]) : 120;
+    const int nofixes = argc > 3 && !strcmp(argv[3], "nofixes");
+    if (nofixes) eax4dsp_fixes = eax_fixes = 0;
     for (unsigned ri = 0; ri < sizeof(rates) / sizeof(rates[0]); ri++)
         for (int t = EAX4FX_NONE + 1; t < EAX4FX_COUNT; t++) {
             if (t == EAX4FX_REVERB) continue;
@@ -51,7 +55,7 @@ int main(int argc, char **argv)
                 memset(out, 0, sizeof(out));
                 eax4fx_unit_process(u, bus, out, 1.0f, n);
                 for (uint32_t i = 0; i < n * 2; i++)
-                    if (!isfinite(out[i])) {
+                    if (!nofixes && !isfinite(out[i])) {
                         fprintf(stderr, "fuzz_eax4: effect %d at %u Hz: non-finite output (block %d)\n", t, rates[ri], it);
                         return 1;
                     }

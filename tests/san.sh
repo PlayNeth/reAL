@@ -134,6 +134,7 @@ $HOST_CC $SAN_WRAP -ffp-contract=off -Isrc -o "$OUT/fuzz_dsfx" tests/fuzz_dsfx.c
 $HOST_CC $SAN -Isrc -o "$OUT/fuzz_hrtf" tests/fuzz_hrtf.c src/hrtf.c -lm
 for seed in ${FUZZ_SEED:-1 2}; do
     "$OUT/fuzz_eax4" "$seed" 300
+    "$OUT/fuzz_eax4" "$seed" 60 nofixes    # (ALchemy's effects as they are: memory only)
     "$OUT/fuzz_dsfx" "$seed" 60
     "$OUT/fuzz_hrtf" "$seed" 150
 done

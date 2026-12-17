@@ -239,7 +239,7 @@ void fxr_process(fx_ringmod *r, float *const ch[2], uint32_t n)   /* fn 0x10054e
 {
     /* ALchemy bug: every channel loop in 0x10054ea0 re-tests the channel it just found instead of moving
      * on, so the left channel is filtered and modulated twice and the right one is left dry.
-     * reAL processes each channel once; r->alchemy_bug reproduces ALchemy for the tests. */
+     * With fixes reAL processes each channel once; r->alchemy_bug (fixes off, and the tests) is ALchemy's. */
     static const int fixed[2] = { 0, 1 }, buggy[2] = { 0, 0 };
     const int *cm = r->alchemy_bug ? buggy : fixed;
     if (r->hp[0].k == 0.0f && r->hp_cur == r->hp_t) {
@@ -292,7 +292,7 @@ void fxf_init(fx_fshift *f, uint32_t rate)                    /* ctor 0x10058ea0
 }
 
 /* ALchemy bug (update 0x10052460): the increment is 4 pi f / fs, so it shifts by twice the frequency asked
- * for.  reAL uses 2 pi f / fs; alchemy_bug restores ALchemy's for the tests. */
+ * for.  With fixes reAL uses 2 pi f / fs; alchemy_bug (fixes off, and the tests) is ALchemy's. */
 void fxf_freq(fx_fshift *f, float hz)
 {
     f->inc = (float)((double)hz * (f->alchemy_bug ? 12.566370964050293 : 6.2831854820251465) / f->rate);
@@ -438,7 +438,7 @@ void fxa_onoff(fx_agc *a, int on)                             /* fn 0x10059b20 *
         if (!on) return;
         a->onv = a->save_on; a->on = 1; a->makeup = a->save_mk;
         /* ALchemy bug: it loads the saved look-ahead into the idle tap but fades towards the active one, so
-         * after off -> on the look-ahead stays at 30 samples.  reAL fades to the restored tap. */
+         * after off -> on the look-ahead stays at 30 samples.  With fixes (alchemy_bug 0) reAL fades to the restored tap. */
         int up = 0.5f < a->cf ? a->alchemy_bug : !a->alchemy_bug;
         if (0.5f < a->cf) a->d2 = a->save_d; else a->d1 = a->save_d;
         a->fade_up = up; a->fade_dn = !up;
@@ -948,7 +948,7 @@ static float chorus_read(const fx_chorus *c, float D)           /* fn 0x10057d50
 {
     uint32_t n = rnd_samples(D);
     float fr = (float)((double)D - (double)n);
-    if (n + 1 >= c->len) n = c->len - 2;     /* a delay beyond the line (out of range input): its far end */
+    if (n >= c->len - 1) n = c->len - 2;     /* a delay beyond the line (out of range input): its far end */
     uint32_t i0 = c->wp >= n ? c->wp - n : c->wp - n + c->len;
     uint32_t i1 = c->wp >= n + 1 ? c->wp - n - 1 : c->wp - n + c->len - 1;
     return (float)((double)c->buf[i0] * (1.0 - fr) + (double)fr * c->buf[i1]);
@@ -1125,7 +1125,7 @@ static float flanger_read(const fx_flanger *f, int k, float D)  /* fn 0x10058dd0
 {
     uint32_t n = rnd_samples(D), wp = f->wp[k];
     float fr = (float)((double)D - (double)n);
-    if (n + 1 >= f->len) n = f->len - 2;     /* a delay beyond the line (out of range input): its far end */
+    if (n >= f->len - 1) n = f->len - 2;     /* a delay beyond the line (out of range input): its far end */
     uint32_t i0 = wp >= n ? wp - n : wp - n + f->len;
     uint32_t i1 = wp >= n + 1 ? wp - n - 1 : wp - n + f->len - 1;
     return (float)((double)f->buf[k][i0] * (1.0 - fr) + (double)fr * f->buf[k][i1]);
@@ -1304,7 +1304,7 @@ static float pshift_read(const fx_pshift *p, float D)          /* fn 0x1005ad50 
 /* ALchemy bug (fn 0x1005acd0): the taps move by 2^(pitch/12) + 1 samples per sample, so the read position
  * runs backwards at the pitch ratio: every grain plays reversed (a sine still comes out at the right pitch,
  * anything else does not).  reAL moves them by 1 - ratio, which reads forwards at the ratio; the window
- * speed follows |1 - ratio| so the cross-fade stays in step with the tap wraps. */
+ * speed follows |1 - ratio| so the cross-fade stays in step with the tap wraps.  (alchemy_bug: fixes off, the tests) */
 static void pshift_coefs(fx_pshift *p)
 {
     float e = (float)(((double)p->cents / 100.0 + p->semis) / 12.0);
@@ -1403,12 +1403,14 @@ static void vm_set(fx_vmorph *v, uint32_t ph, int32_t coarse, float *f, float *q
         float a = (float)((double)hz * 3.1415927410125732 * tune / v->fs);
         f[j] = (float)(2.0 * (float)sin(a));
         q[j] = (float)(1.0 / vm_phonemes[ph][4 + j]);
-        /* reAL: a formant filter (a Chamberlin state variable filter) is stable while 0 < F and F * F + 2 * F * Q < 4.
-         * At 44.1 kHz and up, where ALchemy ran, every phoneme at every coarse tuning keeps 0.7 or more of that
-         * margin; at lower device rates a high formant tuned up can pass the bound (or, at the sample rate and above,
-         * turn F negative), and the output overflowed to inf/NaN.  Only those are changed: F is held 0.1 inside the
-         * bound (the mix of two phonemes the LFO makes then stays inside it too), and a formant at or above the
-         * sample rate gets F = 0, the limit it tends to there (silent). */
+        /* reAL, with fixes: a formant filter (a Chamberlin state variable filter) is stable while 0 < F and
+         * F * F + 2 * F * Q < 4.  At 44.1 kHz and up, where ALchemy ran, every phoneme at every coarse tuning keeps
+         * 0.7 or more of that margin; at lower device rates a high formant tuned up can pass the bound (or, at the
+         * sample rate and above, turn F negative), and the output overflows to inf/NaN, as ALchemy's arithmetic
+         * would.  Only those are changed: F is held 0.1 inside the bound (the mix of two phonemes the LFO makes then
+         * stays inside it too), and a formant at or above the sample rate gets F = 0, the limit it tends to there
+         * (silent). */
+        if (!eax4dsp_fixes) continue;
         const double fmax = sqrt((double)q[j] * q[j] + 4.0 - VM_MARGIN) - q[j];
         if (!(f[j] > 0.0f)) f[j] = 0.0f;
         else if (f[j] > fmax) f[j] = (float)fmax;
@@ -1431,7 +1433,7 @@ void fxv_rate(fx_vmorph *v, float hz) { v->rate = hz; vm_coef(v); }
 
 /* ALchemy bug: its state reset (0x10056690, also run by the constructor) clears only four of the sixteen
  * filter states and overwrites the first formant coefficient of phoneme A with 0, which silences that formant
- * until phoneme A is set again.  reAL clears the states only. */
+ * until phoneme A is set again.  With fixes reAL clears the states only (alchemy_bug: fixes off, the tests). */
 void fxv_reset(fx_vmorph *v)
 {
     if (v->alchemy_bug) { v->lp[1][0] = v->bp[1][0] = v->bp[0][0] = 0.0f; v->fa[0] = 0.0f; }
@@ -1517,18 +1519,19 @@ eax4fx_unit *eax4fx_unit_new(int type, uint32_t rate)
     eax4fx_unit *x = calloc(1, sizeof(*x));
     if (!x) return NULL;
     x->type = type; x->rate = rate; x->fresh = 1;
+    const int bug = !eax4dsp_fixes;     /* ALchemy's bugs (alchemy_bug) unless fixed */
     switch (type) {
-    case EAX4FX_AGCCOMPRESSOR: fxa_init(&x->u.agc, rate); break;
+    case EAX4FX_AGCCOMPRESSOR: fxa_init(&x->u.agc, rate); x->u.agc.alchemy_bug = bug; break;
     case EAX4FX_AUTOWAH: fxw_init(&x->u.aw, rate); break;
     case EAX4FX_CHORUS: fxc_init(&x->u.ch, rate); break;
     case EAX4FX_DISTORTION: fxd_init(&x->u.dist, rate); break;
     case EAX4FX_ECHO: if (!fxo_init(&x->u.echo, rate)) { free(x); return NULL; } break;
     case EAX4FX_EQUALIZER: fxe_init(&x->u.eq, rate); break;
     case EAX4FX_FLANGER: fxl_init(&x->u.fl, rate); break;
-    case EAX4FX_FREQSHIFTER: fxf_init(&x->u.fs, rate); break;
-    case EAX4FX_PITCHSHIFTER: fxp_init(&x->u.ps, rate, 0); break;
-    case EAX4FX_RINGMODULATOR: fxr_init(&x->u.rm, rate); break;
-    case EAX4FX_VOCALMORPHER: fxv_init(&x->u.vm, rate, 0); break;
+    case EAX4FX_FREQSHIFTER: fxf_init(&x->u.fs, rate); x->u.fs.alchemy_bug = bug; break;
+    case EAX4FX_PITCHSHIFTER: fxp_init(&x->u.ps, rate, bug); break;
+    case EAX4FX_RINGMODULATOR: fxr_init(&x->u.rm, rate); x->u.rm.alchemy_bug = bug; break;
+    case EAX4FX_VOCALMORPHER: fxv_init(&x->u.vm, rate, bug); break;
     }
     return x;
 }
@@ -1642,7 +1645,8 @@ void eax4fx_unit_process(eax4fx_unit *x, const float *bus, float *out, float gai
     }
     float *L = x->tmp[0], *R = x->tmp[1], *const ch[2] = { L, R };
     memcpy(L, bus, n * sizeof(float));
-    memcpy(R, bus, n * sizeof(float));
+    /* (the echo, chorus and pitch shifter read the left channel only and write both) */
+    if (x->type != EAX4FX_ECHO && x->type != EAX4FX_CHORUS && x->type != EAX4FX_PITCHSHIFTER) memcpy(R, bus, n * sizeof(float));
     switch (x->type) {
     case EAX4FX_AGCCOMPRESSOR: fxa_process(&x->u.agc, ch, n); break;
     case EAX4FX_AUTOWAH: fxw_process(&x->u.aw, ch, n); break;

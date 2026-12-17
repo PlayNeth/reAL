@@ -14,6 +14,11 @@
 
 #include <stdint.h>
 
+/* reAL's `fixes` (eax.h; defined in alrv_params.c, set with the config; 1 when built on its own).  With them off the
+ * reverb is ALchemy's, bugs included; on, alrv.c's are fixed (the late taps' pan slots, a line whose LF shelf
+ * underflows to a gain of 0) */
+extern int eax_fixes;
+
 enum { ALRV_FL, ALRV_FR, ALRV_FC, ALRV_BL, ALRV_BR, ALRV_CX, ALRV_SL, ALRV_SR, ALRV_NOUT };
 
 typedef struct alrv_props {           /* ALchemy's per-listener reverb properties (offsets in the struct) */

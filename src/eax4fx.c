@@ -5,7 +5,7 @@
  * SDK ranges, compared in float with float limits (NaN rejected); ALLPARAMETERS is all or nothing.
  * Verified against ALchemy in the emulator (re/gen_eax4fx_gt.py, tests/test_eax4.c).
  * Defaults are ALchemy's tables at .rdata 0x100b4444.. (= the SDK's, except the flanger delay: ALchemy
- * has 0.0002 s, the SDK 0.002 s; reAL uses the SDK value). */
+ * has 0.0002 s, the SDK 0.002 s; reAL uses the SDK value with fixes, ALchemy's without). */
 #include "eax.h"
 #include <string.h>
 
@@ -75,6 +75,7 @@ void eax4fx_effect_defaults(int type, uint32_t fx[16])
     memset(fx, 0, 16 * 4);
     if (type <= 0 || type >= EAX4FX_COUNT) return;
     for (int i = 0; i < k_fx[type].n; i++) fx[i] = encode(&k_fx[type].f[i], k_fx[type].f[i].def);
+    if (type == EAX4FX_FLANGER && !eax_fixes) fx[5] = encode(&k_fx[type].f[5], 0.0002f);   /* ALchemy's delay */
 }
 
 int eax4fx_effect_set(int type, uint32_t fx[16], uint32_t id, const void *data, uint32_t len)

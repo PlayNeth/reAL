@@ -11,6 +11,15 @@
 
 /* ------------------------------------------------------------------ coefficient helpers */
 
+/* inf or NaN, by its bits: alrv.c is built with fast math, which folds isinf / isnan to 0 */
+static int not_finite(float v)
+{
+    uint32_t u;
+    memcpy(&u, &v, 4);
+    __asm__("" : "+r"(u));             /* (kept from fast math's folding) */
+    return (u & 0x7f800000u) == 0x7f800000u;
+}
+
 /* one-pole high-pass for room LF (fn 0x1005c210); 1 = bypass */
 float alrv_coef_hp(float g, float f)
 {
@@ -23,10 +32,7 @@ float alrv_coef_hp(float g, float f)
     float r = (-B - S) / A;
     /* (where A goes through 0 this is 0 / 0, or inf as the rounding falls: its limit there is r = 0.  By its bits,
      * fast math or not; finite values are as before) */
-    uint32_t u;
-    memcpy(&u, &r, 4);
-    __asm__("" : "+r"(u));             /* (kept from fast math's folding) */
-    if ((u & 0x7f800000u) == 0x7f800000u) r = 0.0f;
+    if (not_finite(r)) r = 0.0f;
     return 0.5f * r + 0.5f;
 }
 
@@ -47,9 +53,8 @@ float alrv_coef_damp(float g, float f, float r)
     float w = (float)(f * TWO_PI_F);
     if (r < 0.1f) r = 0.1f;
     else if (r > 1.0f) w = 3.1415927410125732f;
-    if (r <= 0.0f) return 0.0f;
     float p = (float)pow(g, 2.0 - 2.0 / r);
-    if (isinf(p) || isnan(p)) return 0.0f;
+    if (not_finite(p)) return 0.0f;    /* (a tiny g: ALchemy's guard; by the bits, as isinf / isnan go with fast math) */
     double c = (float)cos(w);
     double B = (p - 1.0) / (1.0 - c);
     if (B == 0.0) return 1.0f;
@@ -75,6 +80,11 @@ void alrv_coef_shelf(float g, float f, int high, float *c0, float *c1, float *a)
     float al = (float)sinh(k) * sn;
     if (high) al *= g;
     float q = al / sqrtf(g);
+    /* a gain that underflowed to 0 (a short decay with a much shorter LF decay: EAX 3 decay 0.1 s, LF ratio 0.1)
+     * makes q infinite (low shelf) or 0 / 0 (high), and a NaN: ALchemy's too, and it runs through the feedback into
+     * every output, and from there into the whole mix.  With fixes the shelf is its limit there, the gain g at every
+     * frequency (a = 0: the allpass's part drops out). */
+    if (eax_fixes && not_finite(q)) { *c0 = g; *c1 = 0.0f; *a = 0.0f; return; }
     *a = (1.0f - q) / (1.0f + q);
 }
 
@@ -192,6 +202,13 @@ void alrv_set_params(alrv *r, const alrv_params *p)
 
 /* ------------------------------------------------------------------ processing */
 
+/* v % n, without the division for the values the modulated delay's indices take (below 2 n) */
+static inline uint32_t wrap_mod(uint32_t v, uint32_t n)
+{
+    if (v >= n) v -= n;
+    return v < n ? v : v % n;
+}
+
 void alrv_process(alrv *r, const float *in, float *const out[ALRV_NOUT], uint32_t frames)
 {
     const alrv_params *P = &r->p;
@@ -200,6 +217,10 @@ void alrv_process(alrv *r, const float *in, float *const out[ALRV_NOUT], uint32_
     const float *G = P->early_out, *H = P->late_out;
     float *Q = r->modbuf;
     const uint32_t mlen = r->mod_len;
+    /* ALchemy multiplies the SR and FR late taps by H[2] (SR) and H[3] (FR), i.e. it routes the 30 degree pan slot
+     * to the side and the 90 degree slot to the front, mirrored against the early reflections and the left side.
+     * With fixes reAL swaps them; with an unpanned reverb H[2] == H[3] and the output is the same either way. */
+    const float h_sr = eax_fixes ? H[3] : H[2], h_fr = eax_fixes ? H[2] : H[3];
 
     for (uint32_t n = 0; n < frames; n++) {
         float x = in[n];
@@ -288,11 +309,11 @@ void alrv_process(alrv *r, const float *in, float *const out[ALRV_NOUT], uint32_
             r->osc_x = xo;
             r->osc_y = xo * P->mod_freq + r->osc_y;
         }
-        uint32_t idx = (uint32_t)((mlen - (uint32_t)ic) + r->mod_wp) % mlen;
+        uint32_t idx = wrap_mod((mlen - (uint32_t)ic) + r->mod_wp, mlen);
         float M = idx == 0 ? (1.0f - frac) * Q[0] + frac * Q[mlen - 1]
                            : (1.0f - frac) * Q[idx] + Q[idx - 1] * frac;
-        float T1 = Q[((mlen - r->mod_tap[1]) + r->mod_wp) % mlen];   /* 6 ms */
-        float T0 = Q[((mlen - r->mod_tap[0]) + r->mod_wp) % mlen];   /* 11.3 ms */
+        float T1 = Q[wrap_mod((mlen - r->mod_tap[1]) + r->mod_wp, mlen)];   /* 6 ms */
+        float T0 = Q[wrap_mod((mlen - r->mod_tap[0]) + r->mod_wp, mlen)];   /* 11.3 ms */
         if (r->mod_wp == mlen) { Q[0] = A[0]; r->mod_wp = 1; }
         else Q[r->mod_wp++] = A[0];
         A[0] = M;
@@ -308,12 +329,8 @@ void alrv_process(alrv *r, const float *in, float *const out[ALRV_NOUT], uint32_
         o[ALRV_BR] += T0 * H[4];
         o[ALRV_SL] += T1 * H[7];
         o[ALRV_FL] += ring_read(&r->lout[0], r->lout_delay[0]) * H[8];
-        /* ALchemy multiplies these two taps by H[2] (SR) and H[3] (FR), i.e. it routes the 30 degree
-         * pan slot to the side and the 90 degree slot to the front, mirrored against the early
-         * reflections and the left side.  reAL fixes that; with an unpanned reverb H[2] == H[3] and
-         * the output is unchanged (tests/test_alrv swaps them back to compare with ALchemy). */
-        o[ALRV_SR] += ring_read(&r->lout[0], r->lout_delay[1]) * H[3];
-        o[ALRV_FR] += ring_read(&r->lout[1], r->lout_delay[2]) * H[2];
+        o[ALRV_SR] += ring_read(&r->lout[0], r->lout_delay[1]) * h_sr;     /* (h_sr, h_fr: above) */
+        o[ALRV_FR] += ring_read(&r->lout[1], r->lout_delay[2]) * h_fr;
         o[ALRV_BL] += ring_read(&r->lout[1], r->lout_delay[3]) * H[6];
         ring_write(&r->lout[0], A[1]);
         ring_write(&r->lout[1], A[2]);

@@ -7,6 +7,8 @@
 #include <math.h>
 #include <string.h>
 
+int eax_fixes = 1;      /* (see alrv.h: here because every build with the EAX code or the reverb has this file) */
+
 /* ------------------------------------------------------------------ properties */
 
 void alrv_props_default(alrv_props *e)      /* fn 0x10043f40 */

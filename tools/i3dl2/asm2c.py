@@ -93,7 +93,8 @@ def operand(s, size_hint=None):
     if s in R16: return '(c->%s & 0xffff)' % R16[s], ('W16', R16[s]), 16
     if s in R8:
         r, sh = R8[s]; return '((c->%s >> %d) & 0xff)' % (r, sh), ('W8', r, sh), 8
-    if s.startswith('0x') or re.match(r'^-?\d+$', s): return '0x%xu' % (int(s, 16) & 0xffffffff), None, size_hint
+    if s.startswith('0x'): return '0x%xu' % (int(s, 16) & 0xffffffff), None, size_hint
+    if re.match(r'^-?\d+$', s): return '0x%xu' % (int(s, 10) & 0xffffffff), None, size_hint     # (decimal)
     size, e, absaddr = addr_expr(s)
     if e is None: e = '0x%xu' % absaddr
     bits = {'BYTE': 8, 'WORD': 16, 'DWORD': 32}[size]
@@ -110,6 +111,11 @@ def store(lv, val, bits):
     return '%s = %s;' % (lv, val)
 
 def st(i): return 'ST(%d)' % i
+
+def mem_addr(op):
+    """a memory operand as (size, C expression of its address), absolute ones included"""
+    size, e, absaddr = addr_expr(op)
+    return size, e if e is not None else '0x%xu' % absaddr
 
 def fpu_mem(op):
     size, e, absaddr = addr_expr(op)
@@ -157,137 +163,147 @@ def translate(fa):
         if a in labels: code.append('L_%x:' % a)
         if mn in ('nop', 'int3'): continue
         if mn == 'mov' and op in ('edi,edi',): continue
-        if mn in ('mov', 'movzx', 'movsx'):
-            rv, _, sb = operand(ops[1], 32)
-            _, lv, db = operand(ops[0], 32)
-            if mn == 'movsx': rv = '(uint32_t)(int32_t)(int%d_t)(%s)' % (sb, rv)
-            L.append(store(lv, rv, db))
-        elif mn == 'lea':
-            size, e, absaddr = addr_expr(ops[1])
-            L.append('c->%s = %s;' % (ops[0], e))
-        elif mn in ('add', 'sub', 'cmp', 'and', 'xor', 'or', 'test'):
-            a1, lv, db = operand(ops[0], 32)
-            a2, _, _ = operand(ops[1], db)
-            if db == 8: L.append('FLAGS8_%s(%s, %s);' % (mn.upper(), a1, a2))
-            else: L.append('FLAGS_%s(%s, %s);' % (mn.upper(), a1, a2))
-            if mn not in ('cmp', 'test'): L.append(store(lv, 'c->res', db))
-        elif mn in ('inc', 'dec', 'neg', 'not'):
-            a1, lv, db = operand(ops[0], 32)
-            L.append('FLAGS_%s(%s);' % (mn.upper(), a1)); L.append(store(lv, 'c->res', db))
-        elif mn in ('shl', 'shr', 'sar'):
-            a1, lv, db = operand(ops[0], 32)
-            n = int(ops[1], 16) if ops[1].startswith('0x') else (1 if ops[1] == '1' else int(ops[1]))
-            L.append('FLAGS_%s(%s, %d);' % (mn.upper(), a1, n)); L.append(store(lv, 'c->res', db))
-        elif mn == 'imul' and len(ops) == 1:
-            a1, _, _ = operand(ops[0], 32)
-            L.append('{ int64_t p = (int64_t)(int32_t)c->eax * (int32_t)%s; c->eax = (uint32_t)p; c->edx = (uint32_t)(p >> 32); '
-                     'c->cf = c->of = p != (int32_t)p; }' % a1)
-        elif mn == 'mul' and len(ops) == 1:
-            a1, _, _ = operand(ops[0], 32)
-            L.append('{ uint64_t p = (uint64_t)c->eax * %s; c->eax = (uint32_t)p; c->edx = (uint32_t)(p >> 32); '
-                     'c->cf = c->of = c->edx != 0; }' % a1)
-        elif mn == 'imul':
-            a1, lv, _ = operand(ops[-2] if len(ops) == 3 else ops[0], 32)
-            a2, _, _ = operand(ops[-1], 32)
-            _, lv, _ = operand(ops[0], 32)
-            L.append('{ int64_t p = (int64_t)(int32_t)%s * (int32_t)%s; c->cf = c->of = p != (int32_t)p; %s }'
-                     % (a1, a2, store(lv, '(uint32_t)p', 32)))
-        elif mn == 'div':
-            a1, _, _ = operand(ops[0], 32)
-            L.append('{ uint64_t n = ((uint64_t)c->edx << 32) | c->eax; uint32_t d = %s; c->eax = (uint32_t)(n / d); '
-                     'c->edx = (uint32_t)(n %% d); }' % a1)
-        elif mn.startswith('set'):
-            cc = {'sete': 'c->zf', 'setne': '!c->zf', 'setl': 'c->sf != c->of', 'setg': '!c->zf && c->sf == c->of',
-                  'setb': 'c->cf', 'setae': '!c->cf', 'seta': '!c->cf && !c->zf', 'setbe': 'c->cf || c->zf'}[mn]
-            _, lv, db = operand(ops[0], 8); L.append(store(lv, '(%s) ? 1u : 0u' % cc, 8))
-        elif mn == 'rep' and op.startswith('stos DWORD'):
-            L.append('while (c->ecx) { M32(c->edi) = c->eax; c->edi += 4; c->ecx--; }')
-        elif mn == 'rep' and op.startswith('stos BYTE'):
-            L.append('while (c->ecx) { M8(c->edi) = (uint8_t)c->eax; c->edi += 1; c->ecx--; }')
-        elif mn == 'cdq':
-            L.append('c->edx = (c->eax & 0x80000000u) ? 0xffffffffu : 0;')
-        elif mn == 'push':
-            v, _, _ = operand(ops[0], 32); L.append('PUSH(%s);' % v)
-        elif mn == 'pop':
-            L.append('c->%s = POP();' % ops[0])
-        elif mn == 'jmp' and op.startswith('DWORD'):
-            reg, ts = jtable(a, op)
-            L.append('switch (c->%s) { %s default: abort(); }' % (reg, ' '.join('case %d: goto L_%x;' % (j, t) for j, t in enumerate(ts))))
-        elif mn.startswith('j'):
-            t = int(op, 16)
-            if mn == 'jmp': L.append('goto L_%x;' % t)
-            else: L.append('if (%s) goto L_%x;' % ({'je': 'ZF', 'jne': '!ZF', 'jl': 'SF != OF', 'jge': 'SF == OF',
-                    'jg': '!ZF && SF == OF', 'jle': 'ZF || SF != OF', 'js': 'SF', 'jns': '!SF', 'jb': 'CF', 'jae': '!CF',
-                    'ja': '!CF && !ZF', 'jbe': 'CF || ZF', 'jp': 'PF', 'jnp': '!PF'}[mn].replace('ZF', 'c->zf').replace('SF', 'c->sf')
-                    .replace('OF', 'c->of').replace('CF', 'c->cf').replace('PF', 'c->pf'), t))
-        elif mn == 'call' and op.startswith('0x'):
-            t = int(op, 16); L.append('PUSH(0x%xu); f_%x(c);' % (addrs[addrs.index(a) + 1], t)); called.add(t)
-        elif mn == 'call':
-            v, _, _ = operand(op, 32); L.append('PUSH(0x%xu); i3_call(c, %s);' % (addrs[addrs.index(a) + 1], v))
-        elif mn == 'ret':
-            n = int(op, 16) if op else 0
-            L.append('c->esp += 4 + %d; return;' % n)
-        elif mn.startswith('f'):
-            b0, b1 = b[0], b[1] if len(b) > 1 else 0
-            regform = b0 in (0xd8, 0xdc, 0xde) and b1 >= 0xc0
-            if regform:
-                i = b1 & 7; g = (b1 >> 3) & 7
-                ops_ = {0: '+', 1: '*', 4: '-', 5: 'r-', 6: '/', 7: 'r/'}
-                if b0 == 0xd8:      # ST0 = ST0 op STi
-                    o = ops_[g]
-                    L.append('ST(0) = %s;' % ('ST(%d) %s ST(0)' % (i, o[1]) if o.startswith('r') else 'ST(0) %s ST(%d)' % (o, i)))
-                else:               # STi = STi op ST0 (DC/DE: E0 is the reversed subtract, E8 the plain one)
-                    o = {0: '+', 1: '*', 4: 'r-', 5: '-', 6: 'r/', 7: '/'}[g]
-                    L.append('ST(%d) = %s;' % (i, 'ST(0) %s ST(%d)' % (o[1], i) if o.startswith('r') else 'ST(%d) %s ST(0)' % (i, o)))
-                    if b0 == 0xde: L.append('FPOP();')
-            elif mn == 'fld':
-                if ops[0].startswith('st'):
-                    i = int(re.search(r'\d', ops[0]).group()); L.append('{ long double t = ST(%d); FPUSH(t); }' % i)
-                else:
-                    v, _, _ = fpu_mem(ops[0]); L.append('FPUSH(%s);' % v)
-            elif mn == 'fild':
-                size, e, _ = addr_expr(ops[0]); L.append('FPUSH((long double)(int32_t)M32(%s));' % e)
-            elif mn in ('fst', 'fstp'):
-                if ops[0].startswith('st'):
-                    i = int(re.search(r'\d', ops[0]).group()); L.append('ST(%d) = ST(0);' % i)
-                else:
-                    size, e, _ = addr_expr(ops[0])
-                    L.append({'DWORD': 'MF(%s) = (float)ST(0);', 'QWORD': 'MD(%s) = (double)ST(0);'}[size] % e)
-                if mn == 'fstp': L.append('FPOP();')
-            elif mn == 'fistp':
-                size, e, _ = addr_expr(ops[0]); L.append('M32(%s) = (uint32_t)x87_fist(ST(0)); FPOP();' % e)
-            elif mn in ('fiadd', 'fisub', 'fimul', 'fidiv'):
-                size, e, _ = addr_expr(ops[0])
-                L.append('ST(0) = ST(0) %s (long double)(int32_t)M32(%s);' % ({'fiadd': '+', 'fisub': '-', 'fimul': '*', 'fidiv': '/'}[mn], e))
-            elif mn in ('fadd', 'fsub', 'fsubr', 'fmul', 'fdiv', 'fdivr') and not ops[0].startswith('st'):
-                v, _, _ = fpu_mem(ops[0])
-                o = {'fadd': 'ST(0) + %s', 'fsub': 'ST(0) - %s', 'fsubr': '%s - ST(0)', 'fmul': 'ST(0) * %s',
-                     'fdiv': 'ST(0) / %s', 'fdivr': '%s / ST(0)'}[mn] % v
-                L.append('ST(0) = %s;' % o)
-            elif mn == 'fxch':
-                i = int(re.search(r'\d', ops[0]).group()) if ops else 1
-                L.append('{ long double t = ST(0); ST(0) = ST(%d); ST(%d) = t; }' % (i, i))
-            elif mn in ('fcom', 'fcomp', 'fucom', 'fucomp') and (not ops or ops[0].startswith('st')):
-                i = int(re.search(r'\d', ops[0]).group()) if ops else 1
-                L.append('FCOM(ST(0), ST(%d));' % i)
-                if mn.endswith('p'): L.append('FPOP();')
-            elif mn in ('fcom', 'fcomp'):
-                v, _, _ = fpu_mem(ops[0]); L.append('FCOM(ST(0), %s);' % v)
-                if mn == 'fcomp': L.append('FPOP();')
-            elif mn in ('fcompp', 'fucompp'):
-                L.append('FCOM(ST(0), ST(1)); FPOP(); FPOP();')
-            elif mn == 'fnstsw':
-                L.append('c->eax = (c->eax & 0xffff0000u) | c->fsw;')
-            elif mn == 'fcos': L.append('ST(0) = x87_cos(ST(0));')
-            elif mn == 'fsqrt' and a == 0x6ca5a242:   # (the HF filter's root, which rounding can take below 0: i3dl2.c)
-                L.append('ST(0) = hf_sqrt(c, ST(0));')
-            elif mn == 'fsqrt': L.append('ST(0) = x87_sqrt(ST(0));')
-            elif mn == 'fldz': L.append('FPUSH(0.0L);')
-            elif mn == 'fld1': L.append('FPUSH(1.0L);')
-            elif mn == 'fchs': L.append('ST(0) = -ST(0);')
-            elif mn == 'fabs': L.append('ST(0) = fabsl(ST(0));')
-            else: raise SystemExit('unhandled %x %s %s' % (a, mn, op))
-        else:
+        try:
+            if mn in ('mov', 'movzx', 'movsx'):
+                rv, _, sb = operand(ops[1], 32)
+                _, lv, db = operand(ops[0], 32)
+                if mn == 'movsx': rv = '(uint32_t)(int32_t)(int%d_t)(%s)' % (sb, rv)
+                L.append(store(lv, rv, db))
+            elif mn == 'lea':
+                size, e = mem_addr(ops[1])
+                L.append('c->%s = %s;' % (R32[R32.index(ops[0])], e))
+            elif mn in ('add', 'sub', 'cmp', 'and', 'xor', 'or', 'test'):
+                a1, lv, db = operand(ops[0], 32)
+                a2, _, _ = operand(ops[1], db)
+                if db == 8: L.append('FLAGS8_%s(%s, %s);' % (mn.upper(), a1, a2))
+                else: L.append('FLAGS_%s(%s, %s);' % (mn.upper(), a1, a2))
+                if mn not in ('cmp', 'test'): L.append(store(lv, 'c->res', db))
+            elif mn in ('inc', 'dec', 'neg', 'not'):
+                a1, lv, db = operand(ops[0], 32)
+                L.append('FLAGS_%s(%s);' % (mn.upper(), a1)); L.append(store(lv, 'c->res', db))
+            elif mn in ('shl', 'shr', 'sar'):
+                a1, lv, db = operand(ops[0], 32)
+                if not re.match(r'^(0x[0-9a-f]+|\d+)$', ops[1]): raise SystemExit('unhandled %x %s %s' % (a, mn, op))   # (by cl)
+                n = int(ops[1], 16) if ops[1].startswith('0x') else int(ops[1], 10)
+                L.append('FLAGS_%s(%s, %d);' % (mn.upper(), a1, n)); L.append(store(lv, 'c->res', db))
+            elif mn == 'imul' and len(ops) == 1:
+                a1, _, _ = operand(ops[0], 32)
+                L.append('{ int64_t p = (int64_t)(int32_t)c->eax * (int32_t)%s; c->eax = (uint32_t)p; c->edx = (uint32_t)(p >> 32); '
+                         'c->cf = c->of = p != (int32_t)p; }' % a1)
+            elif mn == 'mul' and len(ops) == 1:
+                a1, _, _ = operand(ops[0], 32)
+                L.append('{ uint64_t p = (uint64_t)c->eax * %s; c->eax = (uint32_t)p; c->edx = (uint32_t)(p >> 32); '
+                         'c->cf = c->of = c->edx != 0; }' % a1)
+            elif mn == 'imul':
+                a1, lv, _ = operand(ops[-2] if len(ops) == 3 else ops[0], 32)
+                a2, _, _ = operand(ops[-1], 32)
+                _, lv, _ = operand(ops[0], 32)
+                L.append('{ int64_t p = (int64_t)(int32_t)%s * (int32_t)%s; c->cf = c->of = p != (int32_t)p; %s }'
+                         % (a1, a2, store(lv, '(uint32_t)p', 32)))
+            elif mn == 'div':
+                a1, _, _ = operand(ops[0], 32)
+                L.append('{ uint64_t n = ((uint64_t)c->edx << 32) | c->eax; uint32_t d = %s; c->eax = (uint32_t)(n / d); '
+                         'c->edx = (uint32_t)(n %% d); }' % a1)
+            elif mn.startswith('set'):
+                cc = {'sete': 'c->zf', 'setne': '!c->zf', 'setl': 'c->sf != c->of', 'setg': '!c->zf && c->sf == c->of',
+                      'setb': 'c->cf', 'setae': '!c->cf', 'seta': '!c->cf && !c->zf', 'setbe': 'c->cf || c->zf'}[mn]
+                _, lv, db = operand(ops[0], 8); L.append(store(lv, '(%s) ? 1u : 0u' % cc, 8))
+            elif mn == 'rep' and op.startswith('stos DWORD'):
+                L.append('while (c->ecx) { M32(c->edi) = c->eax; c->edi += 4; c->ecx--; }')
+            elif mn == 'rep' and op.startswith('stos BYTE'):
+                L.append('while (c->ecx) { M8(c->edi) = (uint8_t)c->eax; c->edi += 1; c->ecx--; }')
+            elif mn == 'cdq':
+                L.append('c->edx = (c->eax & 0x80000000u) ? 0xffffffffu : 0;')
+            elif mn == 'push':
+                v, _, _ = operand(ops[0], 32); L.append('PUSH(%s);' % v)
+            elif mn == 'pop':
+                L.append('c->%s = POP();' % ops[0])
+            elif mn == 'jmp' and op.startswith('DWORD'):
+                reg, ts = jtable(a, op)
+                L.append('switch (c->%s) { %s default: abort(); }' % (reg, ' '.join('case %d: goto L_%x;' % (j, t) for j, t in enumerate(ts))))
+            elif mn.startswith('j'):
+                t = int(op, 16)
+                if mn == 'jmp': L.append('goto L_%x;' % t)
+                else: L.append('if (%s) goto L_%x;' % ({'je': 'ZF', 'jne': '!ZF', 'jl': 'SF != OF', 'jge': 'SF == OF',
+                        'jg': '!ZF && SF == OF', 'jle': 'ZF || SF != OF', 'js': 'SF', 'jns': '!SF', 'jb': 'CF', 'jae': '!CF',
+                        'ja': '!CF && !ZF', 'jbe': 'CF || ZF', 'jp': 'PF', 'jnp': '!PF'}[mn].replace('ZF', 'c->zf').replace('SF', 'c->sf')
+                        .replace('OF', 'c->of').replace('CF', 'c->cf').replace('PF', 'c->pf'), t))
+            elif mn == 'call' and op.startswith('0x'):
+                t = int(op, 16); L.append('PUSH(0x%xu); f_%x(c);' % (addrs[addrs.index(a) + 1], t)); called.add(t)
+            elif mn == 'call':
+                v, _, _ = operand(op, 32); L.append('PUSH(0x%xu); i3_call(c, %s);' % (addrs[addrs.index(a) + 1], v))
+            elif mn == 'ret':
+                n = int(op, 16) if op else 0
+                L.append('c->esp += 4 + %d; return;' % n)
+            elif mn.startswith('f'):
+                b0, b1 = b[0], b[1] if len(b) > 1 else 0
+                # (register forms of the arithmetic; D8 D0..DF and DE D9 are fcom / fcomp / fcompp, handled by name below)
+                regform = b0 in (0xd8, 0xdc, 0xde) and b1 >= 0xc0 and (b1 >> 3) & 7 not in (2, 3)
+                if regform:
+                    i = b1 & 7; g = (b1 >> 3) & 7
+                    ops_ = {0: '+', 1: '*', 4: '-', 5: 'r-', 6: '/', 7: 'r/'}
+                    if b0 == 0xd8:      # ST0 = ST0 op STi
+                        o = ops_[g]
+                        L.append('ST(0) = %s;' % ('ST(%d) %s ST(0)' % (i, o[1]) if o.startswith('r') else 'ST(0) %s ST(%d)' % (o, i)))
+                    else:               # STi = STi op ST0 (DC/DE: E0 is the reversed subtract, E8 the plain one)
+                        o = {0: '+', 1: '*', 4: 'r-', 5: '-', 6: 'r/', 7: '/'}[g]
+                        L.append('ST(%d) = %s;' % (i, 'ST(0) %s ST(%d)' % (o[1], i) if o.startswith('r') else 'ST(%d) %s ST(0)' % (i, o)))
+                        if b0 == 0xde: L.append('FPOP();')
+                elif mn == 'fld':
+                    if ops[0].startswith('st'):
+                        i = int(re.search(r'\d', ops[0]).group()); L.append('{ long double t = ST(%d); FPUSH(t); }' % i)
+                    else:
+                        v, _, _ = fpu_mem(ops[0]); L.append('FPUSH(%s);' % v)
+                elif mn == 'fild':
+                    size, e = mem_addr(ops[0])
+                    if size != 'DWORD': raise SystemExit('unhandled %x %s %s' % (a, mn, op))
+                    L.append('FPUSH((long double)(int32_t)M32(%s));' % e)
+                elif mn in ('fst', 'fstp'):
+                    if ops[0].startswith('st'):
+                        i = int(re.search(r'\d', ops[0]).group()); L.append('ST(%d) = ST(0);' % i)
+                    else:
+                        size, e = mem_addr(ops[0])
+                        L.append({'DWORD': 'MF(%s) = (float)ST(0);', 'QWORD': 'MD(%s) = (double)ST(0);'}[size] % e)
+                    if mn == 'fstp': L.append('FPOP();')
+                elif mn == 'fistp':
+                    size, e = mem_addr(ops[0])
+                    if size != 'DWORD': raise SystemExit('unhandled %x %s %s' % (a, mn, op))
+                    L.append('M32(%s) = (uint32_t)x87_fist(ST(0)); FPOP();' % e)
+                elif mn in ('fiadd', 'fisub', 'fimul', 'fidiv'):
+                    size, e = mem_addr(ops[0])
+                    if size != 'DWORD': raise SystemExit('unhandled %x %s %s' % (a, mn, op))
+                    L.append('ST(0) = ST(0) %s (long double)(int32_t)M32(%s);' % ({'fiadd': '+', 'fisub': '-', 'fimul': '*', 'fidiv': '/'}[mn], e))
+                elif mn in ('fadd', 'fsub', 'fsubr', 'fmul', 'fdiv', 'fdivr') and not ops[0].startswith('st'):
+                    v, _, _ = fpu_mem(ops[0])
+                    o = {'fadd': 'ST(0) + %s', 'fsub': 'ST(0) - %s', 'fsubr': '%s - ST(0)', 'fmul': 'ST(0) * %s',
+                         'fdiv': 'ST(0) / %s', 'fdivr': '%s / ST(0)'}[mn] % v
+                    L.append('ST(0) = %s;' % o)
+                elif mn == 'fxch':
+                    i = int(re.search(r'\d', ops[0]).group()) if ops else 1
+                    L.append('{ long double t = ST(0); ST(0) = ST(%d); ST(%d) = t; }' % (i, i))
+                elif mn in ('fcom', 'fcomp', 'fucom', 'fucomp') and (not ops or ops[0].startswith('st')):
+                    i = int(re.search(r'\d', ops[0]).group()) if ops else 1
+                    L.append('FCOM(ST(0), ST(%d));' % i)
+                    if mn.endswith('p'): L.append('FPOP();')
+                elif mn in ('fcom', 'fcomp'):
+                    v, _, _ = fpu_mem(ops[0]); L.append('FCOM(ST(0), %s);' % v)
+                    if mn == 'fcomp': L.append('FPOP();')
+                elif mn in ('fcompp', 'fucompp'):
+                    L.append('FCOM(ST(0), ST(1)); FPOP(); FPOP();')
+                elif mn == 'fnstsw':
+                    L.append('c->eax = (c->eax & 0xffff0000u) | c->fsw;')
+                elif mn == 'fcos': L.append('ST(0) = x87_cos(ST(0));')
+                elif mn == 'fsqrt' and a == 0x6ca5a242:   # (the HF filter's root, which rounding can take below 0: i3dl2.c)
+                    L.append('ST(0) = hf_sqrt(c, ST(0));')
+                elif mn == 'fsqrt': L.append('ST(0) = x87_sqrt(ST(0));')
+                elif mn == 'fldz': L.append('FPUSH(0.0L);')
+                elif mn == 'fld1': L.append('FPUSH(1.0L);')
+                elif mn == 'fchs': L.append('ST(0) = -ST(0);')
+                elif mn == 'fabs': L.append('ST(0) = fabsl(ST(0));')
+                else: raise SystemExit('unhandled %x %s %s' % (a, mn, op))
+            else:
+                raise SystemExit('unhandled %x %s %s' % (a, mn, op))
+        except (KeyError, ValueError, IndexError, AttributeError, TypeError):   # (a form the tables above lack)
             raise SystemExit('unhandled %x %s %s' % (a, mn, op))
         code.append('    ' + ' '.join(L) + '   /* %x %s %s */' % (a, mn, op))
     return code
