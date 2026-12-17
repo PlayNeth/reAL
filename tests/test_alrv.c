@@ -1,5 +1,5 @@
 /* Compare the alrv port against ground truth produced by running ALchemy's own reverb in an emulator.
- * usage: test_alrv <gt dir> <case...>   (files <case>.P/.E/.in/.out, see re/gen_gt.py)
+ * usage: test_alrv <gt dir> <case...>   (files <case>.P/.E/.in/.out, see tools/re/gen_rv_gt.py)
  *   -p : also recompute the parameter block from the property struct (.E) and compare it */
 #include "../src/alrv.h"
 #include <math.h>

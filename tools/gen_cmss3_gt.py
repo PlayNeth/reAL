@@ -6,15 +6,15 @@ Input: the LCG noise of tests/test_cmss3.c; output: 512 frames of every produced
 import os
 import sys, struct
 import numpy as np
-sys.path.insert(0, os.path.expanduser('~/re/tools'))
-from emu import Emu
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 're'))
+from emu import Emu, dll_path
 
 class CM3:
     """constructor 0x1003a050, init 0x1003a1d0, configure 0x1003a2d0, process 0x1003a740.  The object is
     placed so the component is 12 mod 16: there the rear gate (a raw pointer, component+0x3a674)
     is the 16-byte aligned level-similarity array, as reAL assumes."""
     def __init__(self, omask, rate, inten=0, hp=False, variant=0, enable=1):
-        e = self.e = Emu(os.path.expanduser('~/re/bin/dsound.dll'))
+        e = self.e = Emu(dll_path())
         e.uc.mem_map(0, 0x1000)
         self.conv = conv = e.alloc(0x2000)
         e.call(0x10035cb0, edi=conv)

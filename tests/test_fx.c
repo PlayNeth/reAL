@@ -1,4 +1,4 @@
-/* Compare reAL's EAX 4 effect DSP with ALchemy (records from re/gen_fx_gt.py).
+/* Compare reAL's EAX 4 effect DSP with ALchemy (records from tools/re/gen_fx_gt.py), fixes off.
  * usage: test_fx <effect> <file> */
 #include "../src/eax4dsp.h"
 #include <math.h>
@@ -138,6 +138,7 @@ int main(int argc, char **argv)
                     { "flanger", &g_fl, l_init, l_props, l_proc },
                     { "pshift", &g_ps, p_init, p_props, p_proc },
                     { "vmorph", &g_vm, v_init, v_props, v_proc } };
+    eax4dsp_fixes = 0;      /* ALchemy's behaviour (the bugs fixed with fixes on are compared as ALchemy's too) */
     fx_api *a = NULL;
     for (size_t i = 0; i < sizeof(fx) / sizeof(fx[0]); i++) if (!strcmp(fx[i].name, argv[1])) a = &fx[i];
     if (!a) { fprintf(stderr, "unknown effect\n"); return 2; }

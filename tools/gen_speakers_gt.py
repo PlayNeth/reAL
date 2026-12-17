@@ -3,9 +3,9 @@
    g3d lines:   g3d <layout> <n> <az> <el> <dist> <12 gains>"""
 import os
 import sys, struct, random
-sys.path.insert(0, os.path.expanduser('~/re/tools'))
-from emu import Emu
-e = Emu(os.path.expanduser('~/re/bin/dsound.dll'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 're'))
+from emu import Emu, dll_path
+e = Emu(dll_path())
 out = open(sys.argv[1], 'w')
 def bits(m): return [b for b in range(12) if m >> b & 1]
 

@@ -1,4 +1,4 @@
-/* Compare alrv_props_from_eax1() and alrv_compute_params() with ALchemy (records from re/gen_params.py).
+/* Compare alrv_props_from_eax1() and alrv_compute_params() with ALchemy (records from tools/re/gen_params_gt.py).
  * usage: test_alrv_params params.bin [-v] */
 #include "../src/alrv.h"
 #include <math.h>

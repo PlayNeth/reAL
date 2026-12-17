@@ -6,8 +6,8 @@ Input: quad (FL FR BL BR) LCG noise as in tests/test_virt.c; output: the last 10
 import os
 import sys, struct
 import numpy as np
-sys.path.insert(0, os.path.expanduser('~/re/tools'))
-from emu import Emu
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 're'))
+from emu import Emu, dll_path
 
 def bits(m): return [b for b in range(12) if m >> b & 1]
 
@@ -15,7 +15,7 @@ class Conv:
     """converter object (constructor 0x10035cb0, buffers 0x10035ef0) set up like CMSS-3D's on a stereo device
     (fn 0x1003a2d0): out mask 3, in mask 0x33, virtualizer on (+8), headphones flag (+1), variant 0"""
     def __init__(self, rate, hp):
-        e = self.e = Emu(os.path.expanduser('~/re/bin/dsound.dll'))
+        e = self.e = Emu(dll_path())
         e.uc.mem_map(0, 0x1000)
         cv = self.cv = e.alloc(0x2000)
         e.call(0x10035cb0, edi=cv)

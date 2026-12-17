@@ -3,7 +3,7 @@
  *
  * ALchemy's per-effect setters (slot handler 0x10028540, effect cases 1..12) accept exactly the EAX 4
  * SDK ranges, compared in float with float limits (NaN rejected); ALLPARAMETERS is all or nothing.
- * Verified against ALchemy in the emulator (re/gen_eax4fx_gt.py, tests/test_eax4.c).
+ * Verified against ALchemy in the emulator (tools/re/gen_eax4fx_gt.py, tests/test_eax4.c).
  * Defaults are ALchemy's tables at .rdata 0x100b4444.. (= the SDK's, except the flanger delay: ALchemy
  * has 0.0002 s, the SDK 0.002 s; reAL uses the SDK value with fixes, ALchemy's without). */
 #include "eax.h"

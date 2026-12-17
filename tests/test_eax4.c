@@ -1,5 +1,6 @@
-/* Compare reAL's EAX 4 port with ALchemy (records from re/gen_eax4_gt.py, see there for the layout).
- * usage: test_eax4 eax4.bin [-v] */
+/* Compare reAL's EAX 4 port with ALchemy (records from tools/re/gen_eax4_gt.py and gen_eax4fx_gt.py, see there
+ * for the layouts), fixes off; the slot rules are reAL's, fixes on.
+ * usage: test_eax4 eax4.bin [eax4fx.bin] [-v] */
 #include "../src/eax.h"
 #include <math.h>
 #include <stdio.h>
@@ -25,21 +26,35 @@ static int show(const char *what, int rec, const uint8_t *got, const uint8_t *wa
 }
 
 
-/* effect properties other than reverb (records from re/gen_eax4fx_gt.py) */
+/* effect properties other than reverb (records from tools/re/gen_eax4fx_gt.py) */
 static int test_fx(const char *path)
 {
     FILE *f = fopen(path, "rb");
     if (!f) { fprintf(stderr, "cannot open %s\n", path); return -1; }
-    uint32_t fx[16] = { 0 }; int n = 0, bad = 0, type = 0;
-    struct { uint32_t type, flags, id, len; uint8_t payload[64]; uint32_t ok; uint8_t all[64]; } r;
+    uint32_t fx[16] = { 0 }; int n = 0, bad = 0, type = 0, nd = 0, badd = 0;
+    struct { uint32_t type, flags, id, len; uint8_t payload[64]; uint32_t ok; uint8_t all[64]; uint32_t ret; uint8_t out[64]; } r;
     while (rd(f, &r, sizeof(r))) {
-        if (r.type == 0xff) { memset(fx, 0, sizeof(fx)); if (r.ok) memcpy(fx, r.payload, 64); continue; }
+        if (r.type == 0xff) {
+            memset(fx, 0, sizeof(fx)); if (r.ok) memcpy(fx, r.payload, 64);
+            if (r.ok && eax4fx_effect_props((int)r.id)) {      /* the effect's defaults as ALchemy loads them */
+                uint32_t d[16] = { 0 };
+                eax4fx_effect_defaults((int)r.id, d);
+                nd++;
+                if (memcmp(d, fx, 4u * eax4fx_effect_props((int)r.id))) {
+                    badd++;
+                    if (verbose) printf("  fx type %u: defaults differ from ALchemy's\n", r.id);
+                }
+            }
+            continue;
+        }
         type = (int)r.type;
         uint8_t buf[64]; memcpy(buf, r.payload, 64);
         uint32_t ret = r.len;
         int res = (r.flags & 1) ? eax4fx_effect_get(type, fx, r.id, buf, r.len, &ret) : eax4fx_effect_set(type, fx, r.id, buf, r.len);
         int b = (res == EAX_OK) != (r.ok != 0);
         b |= memcmp(fx, r.all, 4u * eax4fx_effect_props(type)) != 0;
+        if (r.ok && (r.flags & 1) && res == EAX_OK)     /* a Get: what it handed back */
+            b |= ret != r.ret || memcmp(buf, r.out, r.ret < 64 ? r.ret : 64) != 0;
         n++;
         if (b && verbose) for (int i = 0; i < eax4fx_effect_props(type); i++) if (fx[i] != ((uint32_t *)r.all)[i]) {
             float a, c; memcpy(&a, &fx[i], 4); memcpy(&c, &((uint32_t *)r.all)[i], 4);
@@ -48,8 +63,8 @@ static int test_fx(const char *path)
                  memcpy(fx, r.all, 64); }
     }
     fclose(f);
-    printf("EAX4 effect property ops %d/%d identical\n", n - bad, n);
-    return bad;
+    printf("EAX4 effect property ops %d/%d identical, defaults %d/%d\n", n - bad, n, nd - badd, nd);
+    return bad + badd;
 }
 
 /* FX slot rules (ported from the code, ALchemy's slot objects are not emulated) */
@@ -101,6 +116,7 @@ int main(int argc, char **argv)
     if (argc < 2) { fprintf(stderr, "usage: test_eax4 eax4.bin [eax4fx.bin] [-v]\n"); return 2; }
     verbose = !strcmp(argv[argc - 1], "-v");
     int fxbad = test_slots();
+    eax_fixes = 0;      /* ALchemy's behaviour from here on */
     if (argc > 2 && strcmp(argv[2], "-v")) fxbad += test_fx(argv[2]);
     FILE *f = fopen(argv[1], "rb");
     if (!f) { fprintf(stderr, "cannot open %s\n", argv[1]); return 2; }

@@ -1,4 +1,5 @@
-/* Compare src/eax.c with ALchemy (records from re/gen_eax_gt.py, run in the emulator).
+/* Compare src/eax.c with ALchemy (records from tools/re/gen_eax_gt.py, run in the emulator), fixes off; then
+ * check reAL's fix for EAX 3 air absorption set back to 0 (fixes on).
  * usage: test_eax eax.bin [-v] */
 #include "../src/eax.h"
 #include <math.h>
@@ -30,6 +31,7 @@ int main(int argc, char **argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: test_eax eax.bin [-v]\n"); return 2; }
     verbose = argc > 2;
+    eax_fixes = 0;      /* ALchemy's behaviour */
     FILE *f = fopen(argv[1], "rb");
     if (!f) { perror(argv[1]); return 2; }
     int n[32] = { 0 }, bad[32] = { 0 }, rec = 0, badret = 0;
@@ -121,6 +123,7 @@ int main(int argc, char **argv)
     /* reAL fix: setting EAX 3 air absorption back to 0 lifts the DECAYHFLIMIT cap on the HF decay
      * (ALchemy ignores the change until another property is set) */
     int fixfail = 0;
+    eax_fixes = 1;
     {
         eax3_listener l; alrv_props e;
         eax3l_reset(&l); alrv_props_default(&e);
