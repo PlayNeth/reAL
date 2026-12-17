@@ -669,13 +669,15 @@ HRESULT rl_buffer_create(rl_device *dev, rl_dsound *owner, LPCDSBUFFERDESC desc,
     b->voice.rate = b->fmt.Format.nSamplesPerSec;
     b->src3d.mute_at_max = b->src3d_pending.mute_at_max = (desc->dwFlags & DSBCAPS_MUTE3DATMAXDISTANCE) != 0;
 
-    if (desc->dwFlags & DSBCAPS_CTRL3D)
-        b->hrtf = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(rl_hrtf_voice));
+    if (desc->dwFlags & DSBCAPS_CTRL3D) {
+        /* (reset: its history is silent, as Play's restart would say; the HRTF may be taken on while playing) */
+        b->hrtf = HeapAlloc(GetProcessHeap(), 0, sizeof(rl_hrtf_voice));
+        if (b->hrtf) rl_hrtf_voice_reset(b->hrtf);
+    }
 
     rl_device_addref(dev);
     EnterCriticalSection(&dev->lock);
     list_add_all(dev, b);
-    dev->n_buffers++;
     if (!(b->desc.dwFlags & DSBCAPS_LOCSOFTWARE)) dev->n_hw_buffers++;
     rl_buffer_update_gains(b);
     b->lost = device_writeprimary(dev);     /* (made while an object writes the primary buffer) */
@@ -721,12 +723,13 @@ HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl
     b->voice.hrtf = NULL;
     b->voice.cmss = NULL;
     b->voice.cmss_virt = NULL;
-    if (b->desc.dwFlags & DSBCAPS_CTRL3D)
-        b->hrtf = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(rl_hrtf_voice));
+    if (b->desc.dwFlags & DSBCAPS_CTRL3D) {
+        b->hrtf = HeapAlloc(GetProcessHeap(), 0, sizeof(rl_hrtf_voice));
+        if (b->hrtf) rl_hrtf_voice_reset(b->hrtf);
+    }
     rl_buffer_update_gains(b);
     b->lost = device_writeprimary(dev);
     list_add_all(dev, b);
-    dev->n_buffers++;
     if (!(b->desc.dwFlags & DSBCAPS_LOCSOFTWARE)) dev->n_hw_buffers++;
     LeaveCriticalSection(&dev->lock);
     rl_device_addref(dev);
@@ -798,13 +801,11 @@ void rl_buffers_orphan(rl_device *dev, rl_dsound *owner)
          * the final Release, sees the buffer either here or there (rl_buffer_lock), never between */
         list_remove_all(dev, b);
         if (!b->is_primary) {
-            dev->n_buffers--;
             if (!(b->desc.dwFlags & DSBCAPS_LOCSOFTWARE)) dev->n_hw_buffers--;
         }
         EnterCriticalSection(&grave->lock);
         list_add_all(grave, b);
         if (!b->is_primary) {
-            grave->n_buffers++;
             if (!(b->desc.dwFlags & DSBCAPS_LOCSOFTWARE)) grave->n_hw_buffers++;
         }
         rl_device_addref(grave);

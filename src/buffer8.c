@@ -74,7 +74,6 @@ static ULONG buf_release(rl_buffer *b, int k)
     if (This->in_play_list) rl_device_stop_voice(dev, This);
     list_remove_all(dev, This);
     if (!This->is_primary) {
-        dev->n_buffers--;
         if (!(This->desc.dwFlags & DSBCAPS_LOCSOFTWARE)) dev->n_hw_buffers--;
     }
     LeaveCriticalSection(&dev->lock);
@@ -414,10 +413,7 @@ static HRESULT WINAPI dsb_Play(IDirectSoundBuffer8 *iface, DWORD res1, DWORD pri
             rl_buffer_update_gains(This);
         }
         if (This->fx && !This->voice.playing) {     /* Play on a playing buffer only changes the flags */
-            if (This->desc.dwFlags & DSBCAPS_LOCDEFER) {
-                rl_fxchain_place(This->fx, TRUE);
-                This->fx_placed = TRUE;
-            }
+            if (This->desc.dwFlags & DSBCAPS_LOCDEFER) rl_fxchain_place(This->fx, TRUE);
             fx_restart(This);
         }
         rl_voice_start(&This->voice);
@@ -530,8 +526,7 @@ static void stop_locked(rl_buffer *b)
     BOOL was = b->voice.playing;
     b->voice.playing = 0;
     if ((b->desc.dwFlags & (DSBCAPS_CTRLFX | DSBCAPS_LOCDEFER)) == (DSBCAPS_CTRLFX | DSBCAPS_LOCDEFER)) {
-        b->fx_placed = FALSE;               /* a deferred buffer gives its effects' resources up */
-        rl_fxchain_place(b->fx, FALSE);
+        rl_fxchain_place(b->fx, FALSE);     /* a deferred buffer gives its effects' resources up */
     }
     if (b->in_play_list) rl_device_stop_voice(b->dev, b);
     if (was) rl_fire_stop(&b->voice, rl_signal_event);
@@ -617,7 +612,6 @@ static HRESULT WINAPI dsb_SetFX(IDirectSoundBuffer8 *iface, DWORD count, LPDSEFF
 
     HRESULT hr;
     BOOL defer = (This->desc.dwFlags & DSBCAPS_LOCDEFER) != 0;     /* a new chain is not placed yet */
-    This->fx_placed = FALSE;
     rl_fxchain *c = rl_fxchain_create(This->shared->wfx ? This->shared->wfx : &This->fmt.Format, count, fx, results,
                                       defer, &hr);
     if (!c) return hr;
@@ -628,6 +622,13 @@ static HRESULT WINAPI dsb_SetFX(IDirectSoundBuffer8 *iface, DWORD count, LPDSEFF
     BYTE *fresh = have ? NULL : HeapAlloc(GetProcessHeap(), 0, This->voice.size);
     if (!have && !fresh) { rl_fxchain_free(c); return DSERR_OUTOFMEMORY; }
     rl_buffer_lock(This);
+    if (This->voice.playing || This->locks > 0) {   /* (played or locked meanwhile: refused, as it would be now) */
+        LeaveCriticalSection(&This->dev->lock);
+        rl_fxchain_free(c);
+        HeapFree(GetProcessHeap(), 0, fresh);
+        LOG_CALL("Buffer[%d]::SetFX(%lu): playing or locked", This->id, (unsigned long)count);
+        return DSERR_INVALIDCALL;
+    }
     if (!This->fxdata) { This->fxdata = fresh; fresh = NULL; }
     if (!This->fxdata) {                /* (let go by a SetFX(0) meanwhile, and none made here) */
         LeaveCriticalSection(&This->dev->lock);
@@ -635,11 +636,13 @@ static HRESULT WINAPI dsb_SetFX(IDirectSoundBuffer8 *iface, DWORD count, LPDSEFF
         return DSERR_OUTOFMEMORY;
     }
     memset(This->fxdata, This->voice.sfmt == RL_U8 ? 0x80 : 0, This->voice.size);
+    old = This->fx;                     /* (one put in place by another SetFX meanwhile: the last one stays) */
     This->fx = c;
     This->voice.data = This->fxdata;
     This->fx_head = This->fx_last = (uint32_t)(This->voice.pos >> 32);
     This->fx_lead = 0;
     LeaveCriticalSection(&This->dev->lock);
+    rl_fxchain_free(old);
     HeapFree(GetProcessHeap(), 0, fresh);   /* (one made here and not needed) */
     return hr;
 }
@@ -656,7 +659,7 @@ static HRESULT WINAPI dsb_AcquireResources(IDirectSoundBuffer8 *iface, DWORD fla
         if (count && results && count == rl_fxchain_count(This->fx)) rl_fxchain_status(This->fx, results, count);
     } else if (count != rl_fxchain_count(This->fx) || (count && !results)) hr = DSERR_INVALIDPARAM;
     else {
-        if (This->fx) { rl_fxchain_place(This->fx, TRUE); This->fx_placed = TRUE; }
+        if (This->fx) rl_fxchain_place(This->fx, TRUE);
         rl_fxchain_status(This->fx, results, count);
     }
     LeaveCriticalSection(&This->dev->lock);
@@ -718,7 +721,6 @@ static HRESULT WINAPI ntf_SetNotificationPositions(IDirectSoundNotify *iface, DW
     }
     rl_notify *old = This->notifies;
     This->notifies = n;
-    This->n_notifies = count;
     This->voice.notifies = n;
     This->voice.n_notifies = count;
     LeaveCriticalSection(&This->dev->lock);

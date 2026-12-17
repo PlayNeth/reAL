@@ -270,8 +270,7 @@ static void rfft_fwd(const fftplan *p, float *buf)
         cpx w = p->post[k];
         cpx t = { o.im, -o.re };
         buf[k] = e.re + (w.re * t.re - w.im * t.im);
-        if (k < m)
-            buf[FFT_N - k] = e.im + (w.re * t.im + w.im * t.re);
+        buf[FFT_N - k] = e.im + (w.re * t.im + w.im * t.re);
     }
 }
 
@@ -408,11 +407,8 @@ static void configure(rl_cmss3 *c)
     }
     /* fns 0x1003e830, 0x1003fbd0 */
     c->start_bin = rnd_int(floor((double)((float)FFT_N * 120.0f / c->rate24)));
-    {
-        float top = 12000.0f;
-        if (0.5f * c->rate24 < 0.0f) top = 0.5f * c->rate24;
-        c->fc_top = rnd_int(floor((double)(top * (float)FFT_N / c->rate24)));
-    }
+    /* (12 kHz whatever the rate: the comparison with half the rate that stood here never held) */
+    c->fc_top = rnd_int(floor((double)(12000.0f * (float)FFT_N / c->rate24)));
 
     /* fn 0x1003ef50: rotation by pi/10, 15 ms delay, -10 dB shelf at 8 kHz */
     c->rot_c = cosf((float)(M_PI / 10.0));

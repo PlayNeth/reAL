@@ -149,6 +149,8 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
      * peak; the other ear's is that and the time between the ears, where the two responses (below 1.5 kHz)
      * correlate best within a millisecond.  (The quieter ear's own onset can come too early: a far ear's response is
      * weak, and some sets have low ripple before the sound arrives) */
+    /* (as long a time as 64 taps at 48 kHz; a file above 192 kHz keeps RL_HRTF_MAX_TAPS, a shorter time, and so
+     * does its resampling in rl_hrtf_load) */
     uint32_t taps = (uint32_t)ceil(64.0 * rate / 48000.0);
     if (taps > RL_HRTF_MAX_TAPS) taps = RL_HRTF_MAX_TAPS;
     if (taps > N) taps = N;

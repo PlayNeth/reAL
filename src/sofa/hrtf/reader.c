@@ -172,6 +172,8 @@ static int getDimension(unsigned *dim, struct DATAOBJECT *dataobject) {
   return MYSOFA_INVALID_FORMAT;
 }
 
+static void arrayFree(struct MYSOFA_ARRAY *array);
+
 static int getArray(struct MYSOFA_ARRAY *array, struct DATAOBJECT *dataobject) {
   float *p1;
   uint64_t *p2;
@@ -194,6 +196,11 @@ static int getArray(struct MYSOFA_ARRAY *array, struct DATAOBJECT *dataobject) {
   count = dataobject->data_len / 8;
   if (count > UINT32_MAX)
     return MYSOFA_INVALID_FORMAT;
+
+  /* reAL: a variable named twice (a damaged file): the later one is kept, as before, and the earlier one freed (it
+     leaked) */
+  arrayFree(array);
+  array->values = NULL;
 
   array->attributes = dataobject->attributes;
   dataobject->attributes = NULL;

@@ -546,7 +546,9 @@ static int readOHDRHeaderMessageDataLayout(struct READER *reader,
       if (mysofa_seek(reader, data_address, SEEK_SET) < 0)
         return errno; // LCOV_EXCL_LINE
       if (!data->data) {
-        if (size > 0x100000000)
+        /* reAL: the contiguous layout's limit (case 1): 0x100000000 passed sizes a 32-bit size_t cuts to a
+           block of the low bits, as little as none, that treeRead then fills as the whole */
+        if (size > 0x10000000)
           return MYSOFA_INVALID_FORMAT; // LCOV_EXCL_LINE
         data->data_len = size;
         data->data = calloc(1, size);

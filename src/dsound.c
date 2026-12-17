@@ -196,7 +196,7 @@ static HRESULT WINAPI ds_Initialize(IDirectSound8 *iface, LPCGUID guid)
     char gb[64];
     LOG_CALL("DirectSound::Initialize(%s)", rl_guid_str(guid, gb));
     if (This->dev) return DS_OK;          /* (ALchemy: tests/alprobe.c misc; Windows DSERR_ALREADYINITIALIZED) */
-    /* any playback device GUID is reAL's device (see is_playback_guid in dllmain.c) */
+    /* any device GUID but the default capture ones is reAL's device (DirectSoundCreate passes every GUID here) */
     if (guid && (IsEqualGUID(guid, &DSDEVID_DefaultCapture) || IsEqualGUID(guid, &DSDEVID_DefaultVoiceCapture)))
         return DSERR_NODRIVER;
     return rl_device_acquire(&This->dev);

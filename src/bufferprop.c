@@ -96,7 +96,7 @@ static void log_eax23(rl_buffer *b, const char *op, int which, ULONG id, const v
         memcpy(&i, data, 4); memcpy(&f, (const char *)data + 4, 4);
         snprintf(v, sizeof(v), " = (%ld, %g)", (long)i, f);
     }
-    rl_log(0, "Buffer[%d]::KsProp %s %s %s (id %lu)%s len %lu%s -> %08lx", b->id, op, names[which], pname,
+    rl_log(3, "Buffer[%d]::KsProp %s %s %s (id %lu)%s len %lu%s -> %08lx", b->id, op, names[which], pname,
            (unsigned long)pid, (id & EAX_DEFERRED) ? " (deferred)" : "", (unsigned long)len, v, (unsigned long)hr);
 }
 
@@ -133,7 +133,7 @@ static void log_eax4(rl_buffer *b, const char *op, int which, ULONG id, const vo
         if (isint) snprintf(v, sizeof(v), " = %ld", (long)i);
         else snprintf(v, sizeof(v), " = %g", f);
     }
-    rl_log(0, "Buffer[%d]::KsProp %s %s %s (id %#lx)%s len %lu%s -> %08lx", b->id, op, where, pname,
+    rl_log(3, "Buffer[%d]::KsProp %s %s %s (id %#lx)%s len %lu%s -> %08lx", b->id, op, where, pname,
            (unsigned long)pid, (id & EAX_DEFERRED) ? " (deferred)" : "", (unsigned long)len, v, (unsigned long)hr);
 }
 

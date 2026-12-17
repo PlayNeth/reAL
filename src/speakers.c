@@ -200,11 +200,10 @@ static uint32_t whole_degrees(float a)
 void rl_speaker_gains3d(uint32_t layout, uint32_t n, float az, float el, double dist, float g[12])
 {
     memset(g, 0, 12 * sizeof(float));
-    float g0 = 1.0f, g1 = 1.0f, top = 0.0f;
-    if (n > 5) {
-        top = g1 < g0 ? g0 : g1;
-        g[3] = top * 0.5f;
-    }
+    /* (ALchemy's gains are for a source of level g, the larger of its pair for the LFE and side speakers; reAL
+     * applies the level afterwards (route_speakers in buffer.c), so here it is 1) */
+    const float top = 1.0f;
+    if (n > 5) g[3] = 0.5f;
     /* front/rear split: 0.75 straight ahead, 0.25 behind, 0.5 to the side (and overhead) */
     float p = (float)(((1.0 - fabsf(el) / 90.0) * (fabsf(az) / 90.0 - 1.0) + 1.0) * 0.5);
     if (p < 0.25f) p = 0.25f;
@@ -214,14 +213,14 @@ void rl_speaker_gains3d(uint32_t layout, uint32_t n, float az, float el, double 
         p = (float)(((double)p - 0.5) * s + 0.5);
     }
     float f = (float)((0.75 - p) * 2.0), r = 1.0f - f;
-    g[4] = r * g0;
-    g[5] = r * g1;
-    g[0] = g0 * f;
-    g[1] = g1 * f;
+    g[4] = g[5] = r;
+    g[0] = g[1] = f;
     if (n >= 6) {
         uint32_t ia = whole_degrees(az), ie = whole_degrees(el);
         float fmax = g[1] < g[0] ? g[0] : g[1];
         if (ia <= 44 && ie <= 44) {
+            /* (0xff, 7.1 wide, here and below: ALchemy's code, never reached, as neither ALchemy nor reAL picks that
+             * layout: choose_layout in device.c renders stereo, quad, 5.1 or 7.1) */
             if (layout == 0xff) g[2] = ia < 23 ? k_lobe[2 * ia] * fmax * k_lobe[ie] : 0.0f;
             else g[2] = k_lobe[ia] * fmax * k_lobe[ie];
             float d = 1.0f - k_duck[ie] * k_duck[ia];

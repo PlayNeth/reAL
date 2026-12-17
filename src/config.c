@@ -115,16 +115,15 @@ static void apply(const char *key, const char *val)
     else if (!_stricmp(key, "cmssintensity")) g_cfg.cmss_intensity = clampi(atoi(val), -100, 99);
     else if (!_stricmp(key, "hrtf")) {
         if (!_stricmp(val, "off") || !_stricmp(val, "false") || !_stricmp(val, "0")) g_cfg.hrtf_mode = 0;
-        else if (!_stricmp(val, "auto") || !_stricmp(val, "on") || !_stricmp(val, "true") || !_stricmp(val, "1")) g_cfg.hrtf_mode = 1;
+        else if (!_stricmp(val, "auto") || !_stricmp(val, "on") || !_stricmp(val, "true") || !_stricmp(val, "1")) { g_cfg.hrtf_mode = 1; g_cfg.hrtf_path[0] = 0; }
         else if (!_stricmp(val, "builtin")) { g_cfg.hrtf_mode = 2; g_cfg.hrtf_path[0] = 0; }
         else { g_cfg.hrtf_mode = 1; lstrcpynA(g_cfg.hrtf_path, val, MAX_PATH); }
     }
 }
 
-/* exe_section: section name that also applies ("" = only global keys).
- * Keys outside any section and in [default] always apply. */
-/* a file's keys applied.  which: 0 all that hold for this game, in the file's order; 1 those for every game alone
- * (outside sections and [default]); 2 this game's section alone.  0: there is no such file */
+/* a file's keys applied.  exe_section: this game's section ("" = none).  which: 0 all that hold for this game, in
+ * the file's order; 1 those for every game alone (outside sections and [default]); 2 this game's section alone.
+ * 0: there is no such file */
 static int load_stream(FILE *f, const char *path, const char *exe_section, int which)
 {
     char section[128] = "";

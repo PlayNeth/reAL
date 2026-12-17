@@ -65,7 +65,7 @@ static HRESULT WINAPI hook_cocreate(REFCLSID clsid, LPUNKNOWN outer, DWORD ctx, 
     if (clsid && rm_handles(clsid)) {
         char gb[64];
         LOG_CALL("CoCreateInstance(%s): reDM", rl_guid_str(clsid, gb));
-        if (!out) return E_POINTER;
+        if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
         *out = NULL;
         if (outer) return CLASS_E_NOAGGREGATION;
         return rm_create(clsid, riid, out);
@@ -111,7 +111,7 @@ static ULONG WINAPI rmf_release(IClassFactory *i)
 }
 static HRESULT WINAPI rmf_create(IClassFactory *i, IUnknown *outer, REFIID riid, void **out)
 {
-    if (!out) return E_POINTER;
+    if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
     *out = NULL;
     if (outer) return CLASS_E_NOAGGREGATION;
     return rm_create(&((rm_factory *)i)->clsid, riid, out);
@@ -124,7 +124,7 @@ static HRESULT WINAPI hook_cogetclass(REFCLSID clsid, DWORD ctx, COSERVERINFO *s
     if (clsid && rm_handles(clsid)) {
         char gb[64];
         LOG_CALL("CoGetClassObject(%s): reDM", rl_guid_str(clsid, gb));
-        if (!out) return E_POINTER;
+        if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
         *out = NULL;
         rm_factory *f = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*f));
         if (!f) return E_OUTOFMEMORY;
@@ -449,7 +449,7 @@ static ULONG WINAPI cf_Release(IClassFactory *iface) { (void)iface; return 1; }
 static HRESULT WINAPI cf_CreateInstance(IClassFactory *iface, IUnknown *outer, REFIID riid, void **out)
 {
     rl_factory *f = impl_from(iface, rl_factory, IClassFactory_iface);
-    if (!out) return E_POINTER;
+    if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
     *out = NULL;
     if (outer) return CLASS_E_NOAGGREGATION;
     return rl_dsound_create(riid, out, f->ds8);
@@ -578,7 +578,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, LPVOID *out)
     char gb[64];
     LOG_CALL("DllGetClassObject(%s)", rl_guid_str(clsid, gb));
     if (clsid && rm_handles(clsid)) {         /* reached only through a regsvr32 registration (see above) */
-        if (!out) return E_POINTER;
+        if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
         *out = NULL;
         if (!g_cfg.enabled || !g_cfg.music) return music_forward(clsid, riid, out);
         rl_music_hook(1);                     /* from here on the COM hooks serve the game directly */
@@ -587,16 +587,19 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, LPVOID *out)
     /* DirectSound's private device-enumeration class: ALchemy does not offer it (CLASS_E_CLASSNOTAVAILABLE).
      * Forwarding it hands games the real dsound's device GUIDs instead of reAL's */
     static const CLSID clsid_private = { 0x11ab3ec0, 0x25ec, 0x11d1, { 0xa4, 0xd8, 0x00, 0xc0, 0x4f, 0xc2, 0x8a, 0xca } };
-    if (g_cfg.enabled && IsEqualCLSID(clsid, &clsid_private)) {
+    if (g_cfg.enabled && clsid && IsEqualCLSID(clsid, &clsid_private)) {
         if (out) *out = NULL;
         return CLASS_E_CLASSNOTAVAILABLE;
     }
-    if (!g_cfg.enabled || (!IsEqualCLSID(clsid, &CLSID_DirectSound) && !IsEqualCLSID(clsid, &CLSID_DirectSound8))) {
+    if (!g_cfg.enabled || !clsid ||
+        (!IsEqualCLSID(clsid, &CLSID_DirectSound) && !IsEqualCLSID(clsid, &CLSID_DirectSound8))) {
         HRESULT (WINAPI *fn)(REFCLSID, REFIID, LPVOID *) = REAL_PROC("DllGetClassObject");
         if (out) *out = NULL;
         return fn ? fn(clsid, riid, out) : CLASS_E_CLASSNOTAVAILABLE;
     }
+    if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
     rl_factory *f = IsEqualCLSID(clsid, &CLSID_DirectSound8) ? &s_cf_ds8 : &s_cf_ds;
+    if (!riid) { *out = NULL; return E_INVALIDARG; }
     return cf_QueryInterface(&f->IClassFactory_iface, riid, out);
 }
 

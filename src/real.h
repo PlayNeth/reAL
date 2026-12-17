@@ -131,7 +131,6 @@ typedef struct rl_device {
     WAVEFORMATEX primary_fmt;
     DWORD       speaker_config;   /* what GetSpeakerConfig reports */
     BOOL        speaker_config_set;   /* the application set it (SetSpeakerConfig: kept across device reopens) */
-    LONG        n_buffers;        /* live secondary buffers */
     LONG        n_hw_buffers;     /* live non-LOCSOFTWARE secondaries (ALchemy counts these in GetCaps) */
 
     /* EAX */
@@ -227,7 +226,6 @@ struct rl_buffer {
     int32_t       sink_cents;
     DWORD         sink_caps;    /* GetCaps flags of a sink buffer (DirectSound reports the ones DirectMusic asked for) */
     rl_notify    *notifies;
-    DWORD         n_notifies;
     rl_buffer    *next_playing, *prev_playing;
     BOOL          in_play_list;
     rl_buffer    *next_all, *prev_all;
@@ -250,7 +248,6 @@ struct rl_buffer {
     uint32_t      fx_lead;      /* frames processed ahead of the play cursor */
     uint32_t      fx_last;      /* the play cursor (frames) when that was worked out */
     LONG          locks;        /* Lock calls not yet unlocked (SetFX is refused meanwhile) */
-    BOOL          fx_placed;    /* a LOCDEFER buffer's effects have their resources (Play / AcquireResources to Stop) */
     BOOL          fx_ok;        /* CTRLFX within Windows' rules for effects buffers: SetFX works (ALchemy takes any) */
 
     /* EAX per-buffer */

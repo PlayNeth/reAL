@@ -643,6 +643,7 @@ static HRESULT wasapi_open(rl_device *dev, wasapi_out *w)
     /* outbits=16: the stream in 16 bits whatever the mix format, so that the conversion is reAL's (rounded, with the
      * dither) and not the sound server's.  Refused: the mix format after all */
     BOOL as16 = !known || (g_cfg.out_bits == 16 && w->fmt != OUT_S16 && !dev->bits16_refused);
+    BOOL refused16 = FALSE;             /* 16 bits refused here as a format, at the rate wanted */
 again:
     memset(&fmt, 0, sizeof(fmt));
     memcpy(&fmt, mixfmt, mixfmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mixfmt->cbSize >= 22 ?
@@ -685,13 +686,16 @@ again:
         IAudioClient_Release(w->client);
         w->client = NULL;
         as16 = FALSE;
-        /* (a format the device will not have is not asked for again at each reopening) */
-        if (hr == AUDCLNT_E_UNSUPPORTED_FORMAT || hr == E_INVALIDARG) dev->bits16_refused = TRUE;
+        refused16 = hr == AUDCLNT_E_UNSUPPORTED_FORMAT || hr == E_INVALIDARG;
         goto again;
     }
     if (FAILED(hr)) { LOG_INFO("WASAPI: Initialize failed (%08lx)", (unsigned long)hr); goto fail; }
     if (as16) w->fmt = OUT_S16;
     const UINT32 rate = fmt.f.nSamplesPerSec;
+    /* (a format the device will not have is not asked for again at each reopening: 16 bits only where the mix format
+     * then opened at the rate 16 bits were refused at.  Only at the device's rate, it may have been the rate that was
+     * refused: 16 bits are tried again, at the device's rate, on the next opening) */
+    if (refused16 && rate == want) dev->bits16_refused = TRUE;
     dev->device_rate = device_rate;
 
     w->event = CreateEventW(NULL, FALSE, FALSE, NULL);

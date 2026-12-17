@@ -15,6 +15,10 @@ What reAL changed or added:
   (the size is the file's: up to 4 GB).
 - `hdf/btree.c`, `btreeRead` (not called: the name indexes are not needed): its records' size kept within a 32-bit
   `size_t`, and no fewer allocated than the root node holds.
+- `hdf/dataobject.c`, `readOHDRHeaderMessageDataLayout`: a chunked dataset is held to the contiguous layout's
+  256 MB, as its size goes to `calloc` (it was let up to 4 GB, which a 32-bit `size_t` cuts short).
 - `hrtf/reader.c`, `getHrtf`: a file refused after its attributes were read frees them too (they leaked).
+- `hrtf/reader.c`, `getArray`: a variable a damaged file names twice frees the first one's values and attributes
+  (they leaked); the later one is kept, as before.
 - Built with `-fwrapv`: the reader counts on `int` arithmetic wrapping.
   Lines changed are marked `reAL:`.
