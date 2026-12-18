@@ -27,6 +27,7 @@ Both halves are checked against the originals: the EAX processing bit for bit ag
 - [HRTF data](#hrtf-data)
 - [Building from source](#building-from-source)
 - [For developers](#for-developers)
+- [How reAL is made](#how-real-is-made)
 - [License](#license)
 
 ---
@@ -342,6 +343,21 @@ Logs what a game asks DirectMusic to do (it's how reDM started). DirectMusic is 
 4. `regsvr32 /u C:\dmtrace\dmtrace.dll` uninstalls it.
 
 `dmtrace.ini` next to the DLL: `level=1` (the game's calls), `2` (also AddRef / Release, GetTime, GetParam and similar), `3` (also DirectMusic's internal calls); `target_dir=` loads the DirectMusic DLLs from another folder. `dmtest.exe` plays `test.mid` through DirectMusic as a smoke test.
+
+---
+
+## How reAL is made
+
+reAL is developed with AI assistance, and I'd rather say so plainly. AI is used for the reverse engineering (reading ALchemy's and Microsoft's disassembly) and for writing a good part of the code. I direct the work, review the changes and test them, and nothing ships just because it compiles.
+
+What keeps it honest is that every part is checked against the originals:
+
+- **ALchemy:** ALchemy's own code is run in an emulator (`tools/re`) and reAL's output is compared against it. The EAX 4 effects, the reverb and EAX 1–4 property handling match sample for sample or bit for bit, and with `fixes=false` ALchemy's bugs are reproduced too. ALchemy's DLL isn't in the repo; you supply your own to run the comparisons.
+- **Microsoft:** DirectSound and DirectMusic behaviour is compared call for call against Microsoft's own DLLs under Wine, in a regression suite of nearly 100 tests that runs on every release.
+- **Safety:** a native AddressSanitizer + UBSan suite, fuzzing against ALchemy, and an independent review pass on top of my own before each release.
+- **Games:** real games, and your reports. One person can't test every game that uses these APIs, so issues are welcome.
+
+[`docs/STATUS.md`](docs/STATUS.md) has the details of what's tested and how, release by release.
 
 ---
 
