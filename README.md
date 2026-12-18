@@ -309,9 +309,10 @@ src/        the DLL (C11, Win32 COM by hand)
 config/     reALcfg, the configurator (one C file, plain Win32)
 tests/      native unit tests, and test programs run under Wine (comcmp.sh and fuzzcmp.py compare them with
             Microsoft's DLLs)
-tools/      RE helpers (pe.py, rtti.py), dmgt (drives Microsoft's DirectMusic offline), sty/ (style, chord map
-            and segment test cases), dsfx/ and i3dl2/ (effect comparisons), hrtf_*.py, dsound-com-redirect*.reg,
-            mkicon.py and mklogo.py (the configurator's icon and the README's wordmark)
+tools/      RE helpers (pe.py, rtti.py), re/ (ALchemy's code run in an emulator: the ground-truth captures
+            the native tests compare with; see re/README.md), dmgt (drives Microsoft's DirectMusic offline),
+            sty/ (style, chord map and segment test cases), dsfx/ and i3dl2/ (effect comparisons), hrtf_*.py,
+            dsound-com-redirect*.reg, mkicon.py and mklogo.py (the configurator's icon and the README's wordmark)
 tracer/     dstrace, the DirectSound API tracer
 dmtrace/    dmtrace, the DirectMusic API tracer (gen.py generates its wrappers from the MinGW headers)
 docs/       STATUS.md (what's done, how it's tested), RE notes, vtables.json (every ALchemy class and vtable),
