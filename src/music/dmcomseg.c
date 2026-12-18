@@ -14,8 +14,14 @@ static const GUID G_SegObjectP = { 0x6a20c217, 0xeb3e, 0x40ec, { 0x9f, 0x3a, 0x9
 static HRESULT WINAPI seg_qi(IDirectMusicSegment8 *i, REFIID riid, void **out)
 {
     rm_segment *s = sgm(i);
-    if (IsEqualIID(riid, &IID_IDirectMusicSegment2)) { s->ver = 2; *out = &s->IDirectMusicSegment8_iface; }
-    else if (IsEqualIID(riid, &IID_IDirectMusicSegment8)) { s->ver = 8; *out = &s->IDirectMusicSegment8_iface; }
+    if (IsEqualIID(riid, &IID_IDirectMusicSegment2) || IsEqualIID(riid, &IID_IDirectMusicSegment8)) {
+        int v = IsEqualIID(riid, &IID_IDirectMusicSegment8) ? 8 : 2;
+        dm_engine_lock();
+        s->ver = v;
+        if (s->seg) s->seg->dxver = (uint32_t)v;
+        dm_engine_unlock();
+        *out = &s->IDirectMusicSegment8_iface;
+    }
     else if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDirectMusicSegment)) *out = &s->IDirectMusicSegment8_iface;
     else if (IsEqualIID(riid, &IID_IDirectMusicObject)) *out = &s->IDirectMusicObject_iface;
     else if (IsEqualIID(riid, &IID_IPersistStream) || IsEqualIID(riid, &IID_IPersist)) *out = &s->IPersistStream_iface;
@@ -359,6 +365,7 @@ static HRESULT WINAPI seg_compose(IDirectMusicSegment8 *i, MUSIC_TIME t, IDirect
         else {                          /* (77313a27: a clone has the descriptor, the configuration and the graph) */
             o->desc = s->desc;
             o->ver = s->ver;            /* (77313be0) */
+            g->dxver = (uint32_t)o->ver;
             if ((o->apcfg = s->apcfg)) IUnknown_AddRef(o->apcfg);
             if ((o->graph = s->graph)) IDirectMusicGraph_AddRef(o->graph);
         }
@@ -739,6 +746,7 @@ static HRESULT WINAPI sgp_load(IPersistStream *i, IStream *st)
     IUnknown *oc = s->apcfg;
     s->apcfg = cfg;
     if (cfg && s->ver < 8) s->ver = 8;      /* (77312b85: a segment with one is a DirectX 8 one) */
+    g->dxver = (uint32_t)s->ver;
     dm_engine_unlock();
     if (og) IDirectMusicGraph_Release(og);
     if (oc) IUnknown_Release(oc);

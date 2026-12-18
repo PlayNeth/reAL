@@ -177,6 +177,7 @@ static dm_segstate *ss_create(dm_perf *pf, dm_segment *seg, uint32_t flags, dm_a
     if (!ss->tr) { free(ss); return NULL; }
     ss->refs = 1;
     ss->perf = pf; ss->seg = seg; __sync_add_and_fetch(&seg->refs, 1);
+    ss->version = seg->dxver;
     ss->trackflags = TF_SEEK | TF_START; ss->mtstart = -1; ss->i64start = -1; ss->canstop = 1;
     ss->ntr = seg->ntracks;
     for (int i = 0; i < seg->ntracks; i++) {

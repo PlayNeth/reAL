@@ -1049,9 +1049,8 @@ static int ss_stamp(dm_perf *pf, dm_segstate *ss, dm_pmsg *p)
         int hr = pf->tops.stamp(pf->tctx, ss->graph, DM_GRAPH_STATE, ss, p);
         if (hr == DM_OK) { p->tool = 2; return hr; }
         /* (7731606a tests the state's own version, the segment's as InitPlay made it (77311d24: 0 for a segment
-         * never asked for IDirectMusicSegment2/8): 0 returns even DMUS_S_LAST_TOOL.  The performance's version
-         * tested here is never 0, so a last tool always goes on, as for a DirectX 7/8 segment) */
-        if (hr >= 0 && (pf->dxver == 0 || hr != DMUS_S_LAST_TOOL)) return hr;
+         * never asked for IDirectMusicSegment2/8): 0 returns even DMUS_S_LAST_TOOL) */
+        if (hr >= 0 && (ss->version == 0 || hr != DMUS_S_LAST_TOOL)) return hr;
     }
     if (p->pch == PCH_BROADCAST_SEGMENT && ss->seg) {
         dm_segment *g = ss->seg;

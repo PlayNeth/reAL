@@ -369,6 +369,7 @@ typedef struct dm_segment {
     dm_segtrack *tracks; int ntracks;  /* segment track order */
     uint32_t *pchs; int npchs;
     uint32_t version;
+    uint32_t dxver;         /* COM interface version (0, 2, or 8), copied to segment state in ss_create */
     char name[64];
     dm_ntype *ntypes; int nntypes;
     void *wrapper;          /* the COM object (weak) */

@@ -463,6 +463,7 @@ static HRESULT WINAPI seg_clone(IDirectMusicSegment8 *i, MUSIC_TIME a, MUSIC_TIM
     n->desc = sgm(i)->desc;                     /* 77313b58: and the descriptor, as it is (loaded or not) */
     n->apcfg = cfg;                             /* 77313ae1: and the audiopath configuration */
     n->ver = sgm(i)->ver;                       /* 77313be0 */
+    c->dxver = (uint32_t)n->ver;
     *o = (IDirectMusicSegment *)&n->IDirectMusicSegment8_iface;
     return hr;
 }

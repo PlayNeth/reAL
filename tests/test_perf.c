@@ -192,8 +192,55 @@ static int reload_tracks(dm_segment *seg, const uint8_t *b, size_t n, const dm_l
     return done;
 }
 
+static int g_st_hits, g_pf_hits;
+static void *st_graph(void *ctx, dm_segstate *ss) { return (void *)1; }
+static void st_graph_rel(void *ctx, void *g) {}
+static int st_stamp(void *ctx, void *graph, int owner, void *obj, dm_pmsg *p)
+{
+    (void)ctx; (void)graph; (void)obj; (void)p;
+    if (owner == DM_GRAPH_STATE) { g_st_hits++; return DMUS_S_LAST_TOOL; }
+    if (owner == DM_GRAPH_PERF) { g_pf_hits++; return DM_OK; }
+    return DM_OK;
+}
+static int self_test(void)
+{
+    dm_hostops ho = { h_clock, h_msec, h_signal };
+    dm_perf *pf = dm_perf_new(&ho, NULL);
+    dm_portops po = { p_latency, p_play, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+    int port = dm_perf_add_port(pf, &po, NULL);
+    dm_perf_assign_block(pf, 0, port, 1);
+    dm_toolops to = { 0 };
+    to.stamp = st_stamp; to.state_graph = st_graph; to.graph_release = st_graph_rel;
+    dm_perf_set_toolops(pf, &to, NULL);
+    dm_perf_set_graph(pf, (void *)2);
+
+    dm_segment *s6 = dm_segment_new(), *s7 = dm_segment_new();
+    s6->dxver = 0; s7->dxver = 2;
+    s6->length = s7->length = 768;
+    dm_segstate *ss6 = NULL, *ss7 = NULL;
+    dm_perf_play(pf, s6, 0, 0, NULL, &ss6);
+    dm_perf_play(pf, s7, 0, 0, NULL, &ss7);
+    dm_pmsg *m = dm_perf_alloc_pmsg(pf, sizeof(*m));
+    g_st_hits = g_pf_hits = 0;
+    dm_segstate_stamp(ss6, m);
+    int c1 = (g_st_hits == 1 && g_pf_hits == 0);
+    g_st_hits = g_pf_hits = 0;
+    dm_segstate_stamp(ss7, m);
+    int c2 = (g_st_hits == 1 && g_pf_hits == 1);
+    dm_perf_free_pmsg(pf, m);
+    dm_segstate_release(ss6);
+    dm_segstate_release(ss7);
+    dm_segment_release(s6);
+    dm_segment_release(s7);
+    dm_perf_free(pf);
+    if (!c1 || !c2) { printf("FAIL test_perf DX6 LAST_TOOL: c1=%d c2=%d\n", c1, c2); return 1; }
+    printf("test_perf --self: all passed\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--self")) return self_test();
     if (getenv("TP_APPSEED")) { g_fixtime = strtol(getenv("TP_APPSEED"), NULL, 0); dm_set_time_source(fixed_time); }
     if (getenv("TP_RANDLOG")) { g_randlog = fopen(getenv("TP_RANDLOG"), "w"); dm_rand_hook = randhook; }
     if (argc < 4) { fprintf(stderr, "usage: test_perf seg.sgt out.log ms [flags]\n"); return 2; }
