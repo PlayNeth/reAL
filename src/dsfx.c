@@ -31,9 +31,9 @@ struct dsfx {
     int kind;
     unsigned tag, ch, rate, bits, is8;  /* +0x154.. the format; +0x130 rate, +0x134 channels, +0x138 8-bit */
     int hasfmt;
-    float p[8];                         /* GetParam's values: the newest segment's end value (or the neutral value) */
+    float p[13];                        /* GetParam's values: the newest segment's end value (or the neutral value) */
     uint32_t fixes;
-    dsfx_node *env[8];                  /* CParams +0x48: the segments, newest first */
+    dsfx_node *env[13];                 /* CParams +0x48: the segments, newest first */
     uint32_t active;                    /* +0x4c: the parameters with envelopes to follow */
     uint32_t qframes, qtime;            /* +0x174 +0x178: the processing quantum (3 ms, at least 16 frames) and its time */
     union {
@@ -94,8 +94,8 @@ struct dsfx {
     } u;
 };
 
-/* the parameter tables (0x1001b000 ...): in IMediaParams index order */
-static const prange s_ranges[DSFX_NKINDS][7] = {
+/* the parameter tables (0x1001b000 / dsdmoxp 0x6ca6a1e0): in IMediaParams index order */
+static const prange s_ranges[DSFX_NKINDS][13] = {
     [DSFX_GARGLE] = { { 1, 1000, 20 }, { 0, 1, 0 } },
     [DSFX_ECHO] = { { 0, 100, 50 }, { 0, 100, 50 }, { 1, 2000, 500 }, { 1, 2000, 500 }, { 0, 1, 0 } },
     [DSFX_PARAMEQ] = { { 80, 16000, 8000 }, { 1, 36, 12 }, { -15, 15, 0 } },
@@ -106,10 +106,16 @@ static const prange s_ranges[DSFX_NKINDS][7] = {
     [DSFX_DISTORTION] = { { -60, 0, -18 }, { 0, 100, 15 }, { 100, 8000, 8000 }, { 100, 8000, 2400 }, { 100, 8000, 2400 } },
     [DSFX_COMPRESSOR] = { { -60, 60, 0 }, { 0.01f, 500, 10 }, { 50, 3000, 200 }, { -60, 0, -20 }, { 1, 100, 3 }, { 0, 4, 4 } },
     [DSFX_WAVES] = { { -96, 0, 0 }, { -96, 0, 0 }, { 0.001f, 3000, 1000 }, { 0.001f, 0.999f, 0.001f } },
+    [DSFX_I3DL2] = { { -10000.0f, 0.0f, -1000.0f }, { -10000.0f, 0.0f, -100.0f }, { 0.0f, 10.0f, 0.0f },
+                     { 0.10000000149011612f, 20.0f, 1.4900000095367432f },
+                     { 0.10000000149011612f, 2.0f, 0.8299999833106995f }, { -10000.0f, 1000.0f, -2602.0f },
+                     { 0.0f, 0.30000001192092896f, 0.007000000216066837f }, { -10000.0f, 2000.0f, 200.0f },
+                     { 0.0f, 0.10000000149011612f, 0.010999999940395355f }, { 0.0f, 100.0f, 100.0f },
+                     { 0.0f, 100.0f, 100.0f }, { 20.0f, 20000.0f, 5000.0f }, { 0.0f, 3.0f, 2.0f } },
 };
-/* the parameters' descriptions (dsdmo 0x1001b000 ...: MP_PARAMINFO and the enumerations), in index order */
+/* the parameters' descriptions (dsdmo 0x1001b000 / dsdmoxp 0x6ca6a1e0: MP_PARAMINFO and the enumerations), in index order */
 typedef struct { uint32_t type; float min, max, neutral; const char16_t *unit, *label, *enums; } pdesc;
-static const pdesc s_pdesc[DSFX_NKINDS][7] = {
+static const pdesc s_pdesc[DSFX_NKINDS][13] = {
     [DSFX_CHORUS] = {
         { 1, 0.0f, 100.0f, 50.0f, u"%", u"WetDryMix", u"" },
         { 1, 0.0f, 100.0f, 10.0f, u"", u"Depth", u"" },
@@ -164,6 +170,21 @@ static const pdesc s_pdesc[DSFX_NKINDS][7] = {
         { 1, -96.0f, 0.0f, 0.0f, u"dB", u"ReverbMix", u"" },
         { 1, 0.0010000000474974513f, 3000.0f, 1000.0f, u"ms", u"ReverbTime", u"" },
         { 1, 0.0010000000474974513f, 0.9990000128746033f, 0.0010000000474974513f, u"", u"HighFreqRTRatio", u"" },
+    },
+    [DSFX_I3DL2] = {
+        { 0, -10000.0f, 0.0f, -1000.0f, u"", u"Room", u"" },
+        { 0, -10000.0f, 0.0f, -100.0f, u"", u"RoomHF", u"" },
+        { 1, 0.0f, 10.0f, 0.0f, u"", u"RoomRolloffFactor", u"" },
+        { 1, 0.10000000149011612f, 20.0f, 1.4900000095367432f, u"", u"DecayTime", u"" },
+        { 1, 0.10000000149011612f, 2.0f, 0.8299999833106995f, u"", u"DecayHFRatio", u"" },
+        { 0, -10000.0f, 1000.0f, -2602.0f, u"", u"Reflections", u"" },
+        { 1, 0.0f, 0.30000001192092896f, 0.007000000216066837f, u"", u"ReflectionsDelay", u"" },
+        { 0, -10000.0f, 2000.0f, 200.0f, u"", u"Reverb", u"" },
+        { 1, 0.0f, 0.10000000149011612f, 0.010999999940395355f, u"", u"ReverbDelay", u"" },
+        { 1, 0.0f, 100.0f, 100.0f, u"", u"Diffusion", u"" },
+        { 1, 0.0f, 100.0f, 100.0f, u"", u"Density", u"" },
+        { 1, 20.0f, 20000.0f, 5000.0f, u"", u"HFReference", u"" },
+        { 0, 0.0f, 3.0f, 2.0f, u"", u"Quality", u"" },
     },
 };
 static const int s_nparams[DSFX_NKINDS] = { [DSFX_GARGLE] = 2, [DSFX_ECHO] = 5, [DSFX_PARAMEQ] = 3, [DSFX_CHORUS] = 7,
@@ -992,6 +1013,12 @@ static void waves_process(dsfx *f, void *data, uint32_t n)
     }
 }
 
+static void record(dsfx *f, int i, float v);
+static void i3dl2_sync(dsfx *f, int n)
+{
+    for (int i = 0; i < n; i++) record(f, i, i3dl2_get_param(f->u.i3, i));
+}
+
 /* ------------------------------------------------------------------ the common part */
 dsfx *dsfx_new(int kind)
 {
@@ -1001,6 +1028,7 @@ dsfx *dsfx_new(int kind)
     f->kind = kind;
     if (kind == DSFX_I3DL2) {           /* its parameters are the translated original's */
         if (!(f->u.i3 = i3dl2_new(0))) { free(f); return NULL; }
+        i3dl2_sync(f, s_nparams[kind]);
         return f;
     }
     switch (kind) {
@@ -1026,7 +1054,7 @@ void dsfx_free(dsfx *f)
     if (f->kind == DSFX_COMPRESSOR) { free(f->u.comp.l.buf); free(f->u.comp.r.buf); }
     if (f->kind == DSFX_WAVES) wavesrev_free(f->u.waves.w);
     if (f->kind == DSFX_I3DL2) i3dl2_free(f->u.i3);
-    for (int i = 0; i < 8; i++) while (f->env[i]) { dsfx_node *n = f->env[i]; f->env[i] = n->next; free(n); }
+    for (int i = 0; i < 13; i++) while (f->env[i]) { dsfx_node *n = f->env[i]; f->env[i] = n->next; free(n); }
     if (f->kind == DSFX_FLANGER) { free(f->u.flanger.l.buf); free(f->u.flanger.r.buf); free(f->u.flanger.dl.buf); free(f->u.flanger.dr.buf); }
     free(f);
 }
@@ -1035,7 +1063,7 @@ void dsfx_set_fixes(dsfx *f, uint32_t fixes)
     if (f->kind == DSFX_I3DL2 && (fixes & DSFX_FIX_I3DL2_QUALITY) && !(f->fixes & DSFX_FIX_I3DL2_QUALITY)) {
         uint32_t fx = I3DL2_FIX_QUALITY;    /* made again with the fix: only before anything is set */
         i3dl2 *n = i3dl2_new(fx);
-        if (n) { i3dl2_free(f->u.i3); f->u.i3 = n; }
+        if (n) { i3dl2_free(f->u.i3); f->u.i3 = n; i3dl2_sync(f, 13); }
     }
     if (f->kind == DSFX_I3DL2)
         i3dl2_set_fixes(f->u.i3, (fixes & DSFX_FIX_I3DL2_RING ? I3DL2_FIX_RING : 0) |
@@ -1043,9 +1071,21 @@ void dsfx_set_fixes(dsfx *f, uint32_t fixes)
                                  (fixes & DSFX_FIX_I3DL2_SETQUALITY ? I3DL2_FIX_SETQUALITY : 0));
     f->fixes = fixes;
 }
-int dsfx_i3dl2_set_preset(dsfx *f, uint32_t p) { return f->kind == DSFX_I3DL2 ? i3dl2_set_preset(f->u.i3, p) : DSFX_E_INVALIDARG; }
+int dsfx_i3dl2_set_preset(dsfx *f, uint32_t p)
+{
+    if (f->kind != DSFX_I3DL2) return DSFX_E_INVALIDARG;
+    int hr = i3dl2_set_preset(f->u.i3, p);
+    if (hr >= 0) i3dl2_sync(f, 12);
+    return hr;
+}
 int dsfx_i3dl2_get_preset(dsfx *f, uint32_t *p) { return f->kind == DSFX_I3DL2 ? i3dl2_get_preset(f->u.i3, p) : DSFX_E_INVALIDARG; }
-int dsfx_i3dl2_set_quality(dsfx *f, int32_t q) { return f->kind == DSFX_I3DL2 ? i3dl2_set_quality(f->u.i3, q) : DSFX_E_INVALIDARG; }
+int dsfx_i3dl2_set_quality(dsfx *f, int32_t q)
+{
+    if (f->kind != DSFX_I3DL2) return DSFX_E_INVALIDARG;
+    int hr = i3dl2_set_quality(f->u.i3, q);
+    if (hr >= 0) record(f, 12, i3dl2_get_param(f->u.i3, 12));
+    return hr;
+}
 void dsfx_i3dl2_frame(dsfx *f, uint32_t fn, void *out) { if (f->kind == DSFX_I3DL2) i3dl2_frame(f->u.i3, fn, out); }
 void dsfx_i3dl2_object(dsfx *f, void *out) { if (f->kind == DSFX_I3DL2) i3dl2_object(f->u.i3, out); }
 int dsfx_i3dl2_get_quality(dsfx *f, int32_t *q) { return f->kind == DSFX_I3DL2 ? i3dl2_get_quality(f->u.i3, q) : DSFX_E_INVALIDARG; }
@@ -1057,9 +1097,15 @@ int dsfx_set_format(dsfx *f, unsigned tag, unsigned ch, unsigned rate, unsigned 
     else if (tag != 3 || bits != 32) return DSFX_E_TYPE_NOT_ACCEPTED;
     if (ch != 1 && ch != 2) return DSFX_E_TYPE_NOT_ACCEPTED;
     if (f->kind == DSFX_WAVES && bits == 8) return DSFX_E_TYPE_NOT_ACCEPTED;      /* 16-bit and float only */
+    f->qframes = rate * 3 / 1000;       /* 100070d0 */
+    if (f->qframes < 16) f->qframes = 16;
+    f->qtime = (uint32_t)((uint64_t)f->qframes * 10000000 / rate);
     if (f->kind == DSFX_I3DL2) {
         int hr = i3dl2_set_format(f->u.i3, tag, ch, rate, bits);
-        if (hr >= 0) { f->tag = tag; f->ch = ch; f->rate = rate; f->bits = bits; f->is8 = bits == 8; f->hasfmt = 1; }
+        if (hr >= 0) {
+            f->tag = tag; f->ch = ch; f->rate = rate; f->bits = bits; f->is8 = bits == 8; f->hasfmt = 1;
+            i3dl2_sync(f, 13);
+        }
         return hr;
     }
     f->tag = tag; f->ch = ch; f->rate = rate; f->bits = bits; f->is8 = bits == 8; f->hasfmt = 1;
@@ -1104,6 +1150,11 @@ static int apply(dsfx *f, int i, float *v)
     case DSFX_DISTORTION: return dist_param(f, i, v);
     case DSFX_COMPRESSOR: return comp_param(f, i, *v);
     case DSFX_WAVES: return waves_param(f, i, *v);
+    case DSFX_I3DL2: {
+        int hr = i3dl2_set_param(f->u.i3, i, *v);
+        if (hr >= 0) *v = i3dl2_get_param(f->u.i3, i);
+        return hr;
+    }
     }
     return DSFX_E_INVALIDARG;
 }
@@ -1126,14 +1177,12 @@ int dsfx_set_param(dsfx *f, int i, float v)
     /* the range checks let NaN through; Chorus' and Flanger's Phase would then index past their tables, and the
      * I3DL2 reverb (its own range checks in i3dl2.inc pass it too) would run on it for good */
     if (v != v) return DSFX_E_INVALIDARG;
-    if (f->kind == DSFX_I3DL2) return i3dl2_set_param(f->u.i3, i, v);
     int hr = apply(f, i, &v);
     if (hr >= 0) record(f, i, v);
     return hr;
 }
 float dsfx_get_param(const dsfx *f, int i)
 {
-    if (f->kind == DSFX_I3DL2) return i3dl2_get_param(f->u.i3, i);
     return i >= 0 && i < s_nparams[f->kind] ? f->p[i] : 0.0f;
 }
 
@@ -1141,7 +1190,7 @@ float dsfx_get_param(const dsfx *f, int i)
 int dsfx_add_envelope(dsfx *f, int i, uint32_t n, const dsfx_envseg *segs)
 {
     if (!segs) return DSFX_E_POINTER;
-    if (f->kind == DSFX_I3DL2 || i < 0 || i >= s_nparams[f->kind]) return DSFX_E_INVALIDARG;
+    if (i < 0 || i >= s_nparams[f->kind]) return DSFX_E_INVALIDARG;
     const prange *r = &s_ranges[f->kind][i];
     for (uint32_t k = 0; k < n; k++) {
         dsfx_node *e = malloc(sizeof(*e));
@@ -1159,7 +1208,7 @@ int dsfx_add_envelope(dsfx *f, int i, uint32_t n, const dsfx_envseg *segs)
 /* 10018990 (IMediaObjectInPlace::Clone): the segments copied, in order; nothing followed yet */
 int dsfx_copy_envelopes(dsfx *dst, const dsfx *src)
 {
-    if (dst->kind != src->kind || dst->kind == DSFX_I3DL2) return DSFX_E_INVALIDARG;
+    if (dst->kind != src->kind) return DSFX_E_INVALIDARG;
     for (int i = 0; i < s_nparams[dst->kind]; i++) {
         while (dst->env[i]) { dsfx_node *n = dst->env[i]; dst->env[i] = n->next; free(n); }
         dsfx_node **pp = &dst->env[i];
@@ -1175,7 +1224,7 @@ int dsfx_copy_envelopes(dsfx *dst, const dsfx *src)
 /* 10019030 FlushEnvelope: the segments wholly inside [start, end] dropped */
 int dsfx_flush_envelope(dsfx *f, int i, int64_t start, int64_t end)
 {
-    if (f->kind == DSFX_I3DL2 || i < 0 || i >= s_nparams[f->kind] || start >= end) return DSFX_E_INVALIDARG;
+    if (i < 0 || i >= s_nparams[f->kind] || start >= end) return DSFX_E_INVALIDARG;
     dsfx_node **pp = &f->env[i];
     while (*pp) {
         dsfx_node *e = *pp;
@@ -1232,7 +1281,9 @@ int dsfx_set_all(dsfx *f, const void *params)
     case DSFX_I3DL2: {                  /* (a NaN refused, as dsfx_set_param: the struct's floats) */
         static const int fl[] = { 2, 3, 4, 6, 8, 9, 10, 11 };
         for (int k = 0; k < 8; k++) { float v; memcpy(&v, &w[fl[k]], 4); if (v != v) return DSFX_E_INVALIDARG; }
-        return i3dl2_set_all(f->u.i3, params);
+        hr = i3dl2_set_all(f->u.i3, params);
+        if (hr >= 0) i3dl2_sync(f, 12);
+        return hr;
     }
     case DSFX_GARGLE:                   /* 10015ae0 */
         if ((hr = dsfx_set_param(f, 0, u2f(w[0]))) < 0) return hr;
@@ -1319,12 +1370,13 @@ static void process(dsfx *f, void *data, uint32_t frames)
     case DSFX_DISTORTION: dist_process(f, data, frames); break;
     case DSFX_COMPRESSOR: comp_process(f, data, frames); break;
     case DSFX_WAVES: waves_process(f, data, frames); break;
+    case DSFX_I3DL2: i3dl2_process(f->u.i3, data, frames); break;
     }
 }
 /* 10006d70: whole quanta while more than one is left, then the rest; each with its time */
 int dsfx_param_info(int kind, int i, dsfx_pinfo *o)
 {
-    if (kind < 0 || kind >= DSFX_NKINDS || kind == DSFX_I3DL2 || i < 0 || i >= s_nparams[kind]) return DSFX_E_INVALIDARG;
+    if (kind < 0 || kind >= DSFX_NKINDS || i < 0 || i >= s_nparams[kind]) return DSFX_E_INVALIDARG;
     const pdesc *d = &s_pdesc[kind][i];
     o->type = d->type; o->caps = 0x1f; o->min = d->min; o->max = d->max; o->neutral = d->neutral;
     o->unit = (const uint16_t *)d->unit; o->label = (const uint16_t *)d->label; o->enums = (const uint16_t *)d->enums;
@@ -1333,7 +1385,6 @@ int dsfx_param_info(int kind, int i, dsfx_pinfo *o)
 void dsfx_process_at(dsfx *f, void *data, uint32_t frames, int64_t t)
 {
     if (!f->hasfmt || !frames) return;
-    if (f->kind == DSFX_I3DL2) { i3dl2_process(f->u.i3, data, frames); return; }
     unsigned fb = f->ch * f->bits / 8;
     uint8_t *d = data;
     uint32_t done = 0, q = f->qframes;

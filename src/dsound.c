@@ -30,7 +30,7 @@ static HRESULT WINAPI ds_QueryInterface(IDirectSound8 *iface, REFIID riid, void 
             IDirectSound8 *ds = NULL;
             if (create8 && SUCCEEDED(create8(NULL, &ds, NULL))) {
                 IDirectSound8_SetCooperativeLevel(ds, GetForegroundWindow(),
-                                                  This->coop_level ? This->coop_level : DSSCL_PRIORITY);
+                                                  This->coop_level ? This->coop_level : DSSCL_NORMAL);
                 /* (two threads asking at once: one system DirectSound kept, the other let go) */
                 if (InterlockedCompareExchangePointer((void **)&This->real_ds, ds, NULL)) IDirectSound8_Release(ds);
             }

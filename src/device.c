@@ -302,7 +302,7 @@ static void mix(rl_device *dev, UINT32 frames)
         }
         if (rl_voice_mix_n(&b->voice, to, nch, nbus ? bus : NULL, frames, dev->out_rate, rl_signal_event))
             rl_device_stop_voice(dev, b);
-        else if (!b->voice.playing)
+        else if (!b->voice.playing && !b->voice.cmss_tail)
             rl_device_stop_voice(dev, b);
         if (b->is_primary) {
             b->mix_from = from;

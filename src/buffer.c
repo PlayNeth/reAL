@@ -262,6 +262,8 @@ static void cmss_free(rl_voice *v)
 {
     rl_cmss3_destroy(v->cmss);
     v->cmss = NULL;
+    v->cmss_draining = 0;
+    v->cmss_tail = 0;
     if (v->cmss_virt) { rl_virt_free(v->cmss_virt); free(v->cmss_virt); v->cmss_virt = NULL; }
 }
 

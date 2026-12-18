@@ -528,7 +528,16 @@ static void stop_locked(rl_buffer *b)
     if ((b->desc.dwFlags & (DSBCAPS_CTRLFX | DSBCAPS_LOCDEFER)) == (DSBCAPS_CTRLFX | DSBCAPS_LOCDEFER)) {
         rl_fxchain_place(b->fx, FALSE);     /* a deferred buffer gives its effects' resources up */
     }
-    if (b->in_play_list) rl_device_stop_voice(b->dev, b);
+    if (was && b->voice.cmss && b->in_play_list && !b->dead && !b->lost) {
+        if (!b->voice.cmss_draining) {
+            b->voice.cmss_draining = 1;
+            b->voice.cmss_tail = 2 * rl_cmss3_block(b->voice.cmss);
+        }
+    } else if (b->in_play_list && (b->dead || b->lost || !b->voice.cmss || !b->voice.cmss_tail)) {
+        b->voice.cmss_draining = 0;
+        b->voice.cmss_tail = 0;
+        rl_device_stop_voice(b->dev, b);
+    }
     if (was) rl_fire_stop(&b->voice, rl_signal_event);
 }
 

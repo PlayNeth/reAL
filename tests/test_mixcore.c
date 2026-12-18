@@ -1,5 +1,7 @@
 /* Native unit tests for the platform independent parts of reAL. */
 #include "../src/mixcore.h"
+#include "../src/cmss3.h"
+#include "../src/virt.h"
 #include "../src/eax.h"
 #include "../src/spatial.h"
 #include "../src/reverb.h"
@@ -521,6 +523,79 @@ static void test_reverb(void)
     CHECK(rl_eax1_presets[15].decay == 3.145f && rl_eax1_presets[19].volume == 0.097f);
 }
 
+static void test_cmss_tail(void)
+{
+    enum { SR = 48000, SRC_N = 1000, BLK = 480 };
+    int16_t src[SRC_N * 2];
+    for (int i = 0; i < SRC_N; i++) {
+        int16_t s = (int16_t)(16000.0 * sin(2.0 * M_PI * 440.0 * i / SR));
+        src[2 * i] = s;
+        src[2 * i + 1] = (int16_t)(-s);
+    }
+    rl_cmss3 *cmss = rl_cmss3_create(SR, 0x3, 1);
+    rl_virt *virt = calloc(1, sizeof(*virt));
+    CHECK(cmss && virt);
+    if (!cmss || !virt) { rl_cmss3_destroy(cmss); free(virt); return; }
+    rl_virt_init(virt, SR);
+
+    rl_voice v;
+    memset(&v, 0, sizeof(v));
+    v.data = (const uint8_t *)src;
+    v.size = sizeof(src);
+    v.channels = 2;
+    v.block = 4;
+    v.sfmt = RL_S16;
+    v.rate = SR;
+    v.pitch = 1.0f;
+    v.interp = RL_INTERP_LINEAR;
+    v.gain[0] = v.gain[1] = 1.0f;
+    v.lp_a = 1.0f;
+    v.cmss = cmss;
+    v.cmss_virt = virt;
+    rl_voice_start(&v);
+
+    /* 1. Natural end of a non-looping buffer: drains 2 * block frames of tail after ending */
+    float out[BLK * 2];
+    int done = 0;
+    for (int k = 0; k < 3; k++) {
+        memset(out, 0, sizeof(out));
+        done = rl_voice_mix_n(&v, out, 2, NULL, BLK, SR, NULL);
+        CHECK(!done);
+    }
+    uint32_t expect_calls = (2 * rl_cmss3_block(cmss) + BLK - 1) / BLK;
+    CHECK(!v.playing && v.cmss_draining && v.cmss_tail == 2 * rl_cmss3_block(cmss));
+    double tail_energy = 0.0;
+    uint32_t drain_calls = 0;
+    while (!done && drain_calls < 16) {
+        memset(out, 0, sizeof(out));
+        done = rl_voice_mix_n(&v, out, 2, NULL, BLK, SR, NULL);
+        for (int i = 0; i < BLK * 2; i++) tail_energy += (double)out[i] * out[i];
+        drain_calls++;
+    }
+    CHECK(done == 1 && v.cmss_tail == 0 && drain_calls == expect_calls && tail_energy > 1e-3);
+
+    /* 2. Explicit Stop mid-playback also drains the full tail */
+    v.pos = 0;
+    rl_voice_start(&v);
+    memset(out, 0, sizeof(out));
+    CHECK(!rl_voice_mix_n(&v, out, 2, NULL, BLK, SR, NULL));
+    v.playing = 0;
+    tail_energy = 0.0;
+    drain_calls = 0;
+    done = 0;
+    while (!done && drain_calls < 16) {
+        memset(out, 0, sizeof(out));
+        done = rl_voice_mix_n(&v, out, 2, NULL, BLK, SR, NULL);
+        for (int i = 0; i < BLK * 2; i++) tail_energy += (double)out[i] * out[i];
+        drain_calls++;
+    }
+    CHECK(done == 1 && v.cmss_tail == 0 && drain_calls == expect_calls && tail_energy > 1e-3);
+
+    rl_virt_free(virt);
+    free(virt);
+    rl_cmss3_destroy(cmss);
+}
+
 int main(void)
 {
     test_send();
@@ -540,6 +615,7 @@ int main(void)
     test_u8_stereo();
     test_spatial();
     test_mono3d();
+    test_cmss_tail();
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
     printf("mixcore tests: all passed\n");
     return 0;

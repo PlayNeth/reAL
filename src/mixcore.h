@@ -88,6 +88,8 @@ typedef struct rl_voice {
     int      idle;
     uint32_t idle_frames;   /* frames idle since it went idle (or since a jump while idle) */
     uint32_t quiet;
+    int      cmss_draining; /* tail drain started on stop or end (ALchemy +0x11a8) */
+    uint32_t cmss_tail;     /* silent frames left to drain once stopped, 2 * block (ALchemy +0x22ac) */
 
     /* frames before the position the next mix reads again (the sinc kernel's taps behind it; owned by the mixer).
      * The play cursor an application sees stays behind them: DirectSound lets it write anywhere before the play

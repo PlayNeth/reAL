@@ -19,8 +19,40 @@ static void print_params(const char *types, const uint32_t *v)
     fprintf(stderr, "\n");
 }
 
+static int self_test(void)
+{
+    int fails = 0;
+    dsfx *f = dsfx_new(DSFX_I3DL2);
+    if (!f || dsfx_nparams(DSFX_I3DL2) != 13) return 1;
+    dsfx_pinfo pi;
+    if (dsfx_param_info(DSFX_I3DL2, 0, &pi) < 0 || pi.min != -10000.0f || pi.neutral != -1000.0f) fails++;
+    if (dsfx_param_info(DSFX_I3DL2, 12, &pi) < 0 || pi.max != 3.0f || pi.neutral != 2.0f) fails++;
+    if (dsfx_set_format(f, 1, 2, 44100, 16) < 0) fails++;
+
+    dsfx_envseg seg = { 0, 10000000, -10000.0f, 0.0f, DSFX_CURVE_LINEAR, 0 };
+    if (dsfx_add_envelope(f, 0, 1, &seg) < 0) fails++;
+    if (dsfx_get_param(f, 0) != 0.0f) fails++;
+
+    int16_t pcm[4410 * 2] = { 0 };
+    for (int i = 0; i < 4410; i++) pcm[2 * i] = pcm[2 * i + 1] = (i & 1) ? 4000 : -4000;
+    dsfx_process_at(f, pcm, 4410, 5000000);
+    int32_t all[12] = { 0 };
+    dsfx_get_all(f, all);
+    if (all[0] <= -10000 || all[0] >= 0) { printf("FAIL i3dl2 env Room=%d\n", all[0]); fails++; }
+
+    dsfx *c = dsfx_new(DSFX_I3DL2);
+    if (!c || dsfx_copy_envelopes(c, f) < 0 || dsfx_get_param(c, 0) != 0.0f) fails++;
+    dsfx_free(c);
+
+    if (dsfx_flush_envelope(f, 0, 0, 10000000) < 0 || dsfx_get_param(f, 0) != -1000.0f) fails++;
+    dsfx_free(f);
+    if (!fails) printf("test_dsfx --self: all passed\n");
+    return fails != 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--self")) return self_test();
     if (argc < 8) { fprintf(stderr, "usage: test_dsfx effect in ref rate ch bits chunk [params]\n"); return 2; }
     int e;
     for (e = 0; e < 9; e++) if (!strcmp(argv[1], s_names[e])) break;
@@ -70,7 +102,7 @@ int main(int argc, char **argv)
     }
     /* DMO_INFO: IMediaParamInfo; DMO_ENV / DMO_SETPARAM / DMO_FLUSH (as dmgt): envelopes, then GetParam */
     int np = dsfx_nparams(e);
-    if (getenv("DMO_INFO") && e != DSFX_I3DL2) {
+    if (getenv("DMO_INFO")) {
         fprintf(stderr, "count %d\n", np);
         for (int k = 0; k < np; k++) {
             dsfx_pinfo pi;

@@ -103,8 +103,8 @@ static HRESULT fx_qi(rl_fx *This, REFIID riid, void **out)
     else if (IsEqualIID(riid, &RL_IID_IMediaObject)) *out = &This->IMediaObject_iface;
     else if (IsEqualIID(riid, &RL_IID_IMediaObjectInPlace)) *out = &This->IMediaObjectInPlace_iface;
     else if (IsEqualIID(riid, &RL_IID_IPersistStream) || IsEqualIID(riid, &RL_IID_IPersist)) *out = &This->IPersistStream_iface;
-    else if (IsEqualIID(riid, &RL_IID_IMediaParams) && This->kind != DSFX_I3DL2) *out = &This->mp_vtbl;
-    else if (IsEqualIID(riid, &RL_IID_IMediaParamInfo) && This->kind != DSFX_I3DL2) *out = &This->mpi_vtbl;
+    else if (IsEqualIID(riid, &RL_IID_IMediaParams)) *out = &This->mp_vtbl;
+    else if (IsEqualIID(riid, &RL_IID_IMediaParamInfo)) *out = &This->mpi_vtbl;
     else return E_NOINTERFACE;
     InterlockedIncrement(&This->ref);
     return S_OK;

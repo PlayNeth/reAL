@@ -505,6 +505,8 @@ void rl_voice_start(rl_voice *v)
         if (v->hrtf) rl_hrtf_voice_restart(v->hrtf);
         v->idle = 0;
         v->quiet = 0;
+        v->cmss_draining = 0;
+        v->cmss_tail = 0;
     }
     v->playing = 1;
 }
@@ -1049,13 +1051,31 @@ static int mix_cmss(rl_voice *v, float *out, uint32_t nout, float *const *sends,
     while (done < frames) {
         uint32_t n = frames - done > ROUTE_CHUNK ? ROUTE_CHUNK : frames - done;
         int silent = 1;                 /* (nothing rendered: idle, or stopped) */
+        if (!v->playing) {
+            if (!v->cmss_draining) {
+                v->cmss_draining = 1;
+                v->cmss_tail = 2 * rl_cmss3_block(v->cmss);
+            }
+            if (!v->cmss_tail) break;
+        }
         memset(pair, 0, n * 2 * sizeof(float));
+        int ran_inner = 0;
         if (!stopped && v->playing) {
             float *sub[RL_SENDS];
+            ran_inner = 1;
             for (int k = 0; k < RL_SENDS; k++) sub[k] = sends && sends[k] ? sends[k] + done : NULL;
             stopped = mix_inner(v, pair, 2, NULL, sends ? sub : NULL, n, out_rate, signal);
             silent = v->idle;
+            if (stopped || !v->playing) {
+                if (!v->cmss_draining) {
+                    v->cmss_draining = 1;
+                    v->cmss_tail = 2 * rl_cmss3_block(v->cmss);
+                }
+                stopped = 0;
+            }
         }
+        if (!ran_inner)
+            v->cmss_tail = v->cmss_tail > n ? v->cmss_tail - n : 0;
         if (!silent) v->quiet = 0;
         else if (v->quiet >= tail) { rl_cmss3_skip(v->cmss, n); done += n; continue; }
         else v->quiet += n;
@@ -1084,7 +1104,7 @@ static int mix_cmss(rl_voice *v, float *out, uint32_t nout, float *const *sends,
         }
         done += n;
     }
-    return stopped;
+    return !v->playing && (!v->cmss_draining || !v->cmss_tail);
 }
 
 int rl_voice_mix_n(rl_voice *v, float *out, uint32_t nout, float *const *sends, uint32_t frames, uint32_t out_rate,
