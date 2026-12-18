@@ -1560,6 +1560,19 @@ isn't the object's changes is changed unconditionally; what a game could see is 
     negative and it jumps where the other mixers don't (memory-safe; not compared with dmsynth's MMX code).
   - A DX6-only segment's graph answering DMUS_S_LAST_TOOL (7731606a, by the state's version) isn't modelled.
 
+### Clicks in Condemned and F.E.A.R. (panned reverb)
+
+Reported: in Condemned and F.E.A.R., turning the camera while someone talks clicks / pops, mostly as the voice
+goes from one side to the other.  Both games (logs, 2.3.1) steer FX slot 3's reverb at the talking source: every
+frame (~100 ms) they set its reflections and reverb pan, as the listener turns.  reAL applied a change of the same
+room in place and ramped only the input gains, so the pan gains on the outputs stepped ten times a second on a
+ringing reverb (at the updates the output's second difference was 200 times its usual size).  Now the 18 output gains
+ramp with the input ones (21 ms, in steps of 4 frames; ALchemy cross-fades its parameter updates, 0x10060f10).  No
+extra CPU.  tests/test_mixcore.c turns a panned reverb every 100 ms and checks the updates no longer stand out.
+The other report from Condemned (a voice's pitch changes while the speaker moves) is Doppler: the game gives
+velocities in its own units with distance factor 1 (no SetDistanceFactor), e.g. 61 units/s for one frame when a
+voice starts, an 18% shift; ALchemy computes the same (verified port), so it is the game's.
+
 ### Ground truth rebuilt (tools/re)
 
 The emulator and the ALchemy capture generators were outside the repo and had been lost; they are now in

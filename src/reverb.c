@@ -88,16 +88,22 @@ void rl_reverb_free(rl_reverb *r)
     memset(r, 0, sizeof(*r));
 }
 
-static void get_gains(const alrv_params *p, float g[5])
+/* the gains a change in place ramps: the input ones (reflections, late taps) and the output ones the panning sets.
+ * Games that steer a slot's reverb toward a source (Condemned, F.E.A.R.: reflections / reverb pan every frame, as the
+ * camera turns) would otherwise step the output gains of a ringing reverb ten times a second, and click; ALchemy
+ * cross-fades its parameter updates (0x10060f10) */
+static void get_gains(const alrv_params *p, float g[RL_RV_GAINS])
 {
     g[0] = p->refl_gain;
     for (int i = 0; i < 4; i++) g[1 + i] = p->late_tap_gain[i];
+    for (int i = 0; i < 9; i++) { g[5 + i] = p->early_out[i]; g[14 + i] = p->late_out[i]; }
 }
 
-static void put_gains(alrv_params *p, const float g[5])
+static void put_gains(alrv_params *p, const float g[RL_RV_GAINS])
 {
     p->refl_gain = g[0];
     for (int i = 0; i < 4; i++) p->late_tap_gain[i] = g[1 + i];
+    for (int i = 0; i < 9; i++) { p->early_out[i] = g[5 + i]; p->late_out[i] = g[14 + i]; }
 }
 
 /* everything that sets the network's shape (delay lengths, modulation depth) */
@@ -124,9 +130,9 @@ void rl_reverb_set_props(rl_reverb *r, const alrv_props *props)
         r->target = p;
         r->pending = 0;
     } else if (same_structure(&p, &r->target)) {
-        /* same room, different levels/decay: update in place, ramp the input gains (this also drops a room
+        /* same room, different levels/decay/pans: update in place, ramp the gains (this also drops a room
          * change still waiting, as the game went back to the current room) */
-        float from[5];
+        float from[RL_RV_GAINS];
         memcpy(from, r->gain_cur, sizeof(from));
         if (!r->ramp_left) get_gains(&cur->p, from);
         alrv_set_params(cur, &p);
@@ -170,7 +176,7 @@ void rl_reverb_set_eax1(rl_reverb *r, uint32_t env, float volume, float decay, f
     rl_reverb_set_props(r, &e);
 }
 
-#define CHUNK 64
+#define CHUNK 4                 /* a ramp's step: the gains move every 4 frames (256 steps over RAMP_LEN) */
 
 /* the 8 reverb channels of this block (centre copy folded into the rear pair), or NULL when silent */
 static float *render(rl_reverb *r, const float *in, uint32_t frames, float *ch[ALRV_NOUT])
@@ -210,9 +216,9 @@ static float *render(rl_reverb *r, const float *in, uint32_t frames, float *ch[A
         uint32_t n = frames - pos;
         if (r->ramp_left) {
             if (n > CHUNK) n = CHUNK;
-            float tg[5], g[5], k = 1.0f - (float)(r->ramp_left > n ? r->ramp_left - n : 0) / RAMP_LEN;
+            float tg[RL_RV_GAINS], g[RL_RV_GAINS], k = 1.0f - (float)(r->ramp_left > n ? r->ramp_left - n : 0) / RAMP_LEN;
             get_gains(&r->target, tg);
-            for (int i = 0; i < 5; i++) g[i] = r->gain_from[i] + (tg[i] - r->gain_from[i]) * k;
+            for (int i = 0; i < RL_RV_GAINS; i++) g[i] = r->gain_from[i] + (tg[i] - r->gain_from[i]) * k;
             put_gains(&cur->p, g);
             memcpy(r->gain_cur, g, sizeof(g));
             r->ramp_left = r->ramp_left > n ? r->ramp_left - n : 0;

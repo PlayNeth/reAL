@@ -18,6 +18,8 @@ typedef struct rl_eax1_preset { float volume, decay, damping; } rl_eax1_preset;
 extern const rl_eax1_preset rl_eax1_presets[26];
 
 
+#define RL_RV_GAINS 23                 /* reflections + 4 late taps in, 9 + 9 pan gains out */
+
 typedef struct rl_reverb {
     uint32_t rate;
     alrv     eng[2];                     /* [cur] is fed; the other rings out after a change */
@@ -26,7 +28,7 @@ typedef struct rl_reverb {
     uint32_t ring_total;
     alrv_params target;                  /* parameters of eng[cur] */
     float    decay;                      /* its decay time */
-    float    gain_from[5], gain_cur[5];  /* input gains being ramped (room-type changes) */
+    float    gain_from[RL_RV_GAINS], gain_cur[RL_RV_GAINS];  /* input and output (pan) gains being ramped */
     uint32_t ramp_left;
     rl_virt  virt;
     float   *scratch;                    /* 2 x 8 channel buffers */

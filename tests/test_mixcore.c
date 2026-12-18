@@ -242,6 +242,41 @@ static double pan_side_ratio(float angle, float spread)
     return 10 * log10(er / el);
 }
 
+/* a reverb whose pan turns every 100 ms (Condemned, F.E.A.R. steer a slot's reverb at a talking source as the camera
+ * turns): the output must not step at the updates.  Second differences of the output at the updates against the
+ * rest, with a steady tone in */
+static void test_reverb_pan_turning(void)
+{
+    const uint32_t rate = 48000, blk = 480;
+    rl_reverb r;
+    rl_reverb_init(&r, rate);
+    alrv_props e;
+    alrv_props_default(&e);
+    e.room = 0.3162f;
+    rl_reverb_set_props(&r, &e);
+    float in[480], out[960];
+    double prev[2][2] = { { 0 } }, at_upd = 0, rest = 0;
+    for (uint32_t b = 0; b < 200; b++) {
+        if (b >= 50 && b % 10 == 0) {
+            e.reflections_pan[0] = e.reverb_pan[0] = (float)(b / 10) * 20.0f;
+            e.reflections_pan[1] = e.reverb_pan[1] = 0.0f;
+            rl_reverb_set_props(&r, &e);
+        }
+        for (uint32_t i = 0; i < blk; i++) in[i] = 0.3f * sinf((float)(b * blk + i) * 2.0f * 3.14159265f * 220.0f / rate);
+        memset(out, 0, sizeof(out));
+        rl_reverb_process(&r, in, out, blk);
+        for (uint32_t i = 0; i < blk; i++) for (int c = 0; c < 2; c++) {
+            double x = out[2 * i + c], d2 = fabs(x - 2 * prev[c][1] + prev[c][0]);
+            prev[c][0] = prev[c][1]; prev[c][1] = x;
+            if (b < 60) continue;
+            if (b % 10 == 0 && i < 64) { if (d2 > at_upd) at_upd = d2; } else if (d2 > rest) rest = d2;
+        }
+    }
+    rl_reverb_free(&r);
+    printf("     reverb pan turning: second difference at the updates %.5f, elsewhere %.5f\n", at_upd, rest);
+    CHECK(at_upd < 2.0 * rest && rest < 0.002);   /* (and no zipper from the ramp itself) */
+}
+
 static void test_reverb_pan(void)
 {
     double c = pan_side_ratio(0, 1), right = pan_side_ratio(90, 0), left = pan_side_ratio(-90, 0);
@@ -489,6 +524,7 @@ static void test_reverb(void)
 int main(void)
 {
     test_send();
+    test_reverb_pan_turning();
     test_eax_lowpass();
     test_doppler();
     test_resampler_quality();
