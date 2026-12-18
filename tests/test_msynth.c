@@ -30,8 +30,106 @@ static void stats_line(msynth *s, uint32_t pos)
     if (strcmp(l, last)) { printf("stats at %u: %s\n", pos, l); strcpy(last, l); }
 }
 
+static int self_test(void)
+{
+    int fails = 0;
+    /* 1. msynth_set_lr_gain: independent L/R master attenuation on stereo synth */
+    msynth *s = msynth_new(44100, 8, 1, 1);
+    if (!s) return 1;
+    enum { WLEN = 0x90000 }; /* > 2^19 samples to also cover da_rebase negative wrap in MMX */
+    uint32_t wbsz = 20 + 4 + (WLEN * 2);
+    uint8_t *wb = calloc(1, wbsz + 16);
+    uint32_t *wu = (uint32_t *)wb;
+    wu[0] = 6; wu[1] = 100; wu[2] = 1; wu[3] = wbsz; wu[4] = 20;
+    wu[5] = WLEN * 2;
+    int16_t *pcm = (int16_t *)(wb + 24);
+    for (uint32_t i = 0; i < WLEN; i++) pcm[i] = (int16_t)(16000.0 * sin(2.0 * 3.14159265358979323846 * 440.0 * i / 44100.0));
+    void *hw = NULL, *ha = NULL;
+    if (msynth_download(s, wb, wbsz, &hw) < 0) fails++;
+    free(wb);
+
+    uint8_t wa[16 + 12 + 20 + 20 + 4];
+    memset(wa, 0, sizeof(wa));
+    uint32_t *au = (uint32_t *)wa;
+    au[0] = 4; au[1] = 200; au[2] = 3; au[3] = sizeof(wa);
+    au[4] = 28; au[5] = 48; au[6] = 68;
+    au[7] = 0; au[8] = 0; au[9] = 1; au[10] = 0; *(uint16_t *)(wa + 44) = 0; /* 2D stereo */
+    *(uint16_t *)(wa + 48) = 1; *(uint16_t *)(wa + 50) = 1;
+    *(uint32_t *)(wa + 52) = 44100; *(uint32_t *)(wa + 56) = 88200;
+    *(uint16_t *)(wa + 60) = 2; *(uint16_t *)(wa + 62) = 16;
+    au[17] = 100;
+    if (msynth_download(s, wa, sizeof(wa), &ha) < 0) fails++;
+
+    msynth_set_lr_gain(s, 0, -9600);
+    if (msynth_play_voice(s, 0, 1, 1, 0, 200, 0, 0, 0, 0x8ff00 - 0x4000, 0x8ff00) < 0) fails++;
+    int16_t buf[512 * 2];
+    int32_t max_l = 0, max_r = 0;
+    for (int k = 0; k < 4; k++) {
+        memset(buf, 0, sizeof(buf));
+        msynth_render(s, buf, 512, k * 512);
+        for (int i = 0; i < 512; i++) {
+            int32_t al = abs(buf[2 * i]), ar = abs(buf[2 * i + 1]);
+            if (al > max_l) max_l = al;
+            if (ar > max_r) max_r = ar;
+        }
+    }
+    if (max_l < 1000 || max_r != 0) { printf("FAIL msynth L-only: max_l=%d max_r=%d\n", max_l, max_r); fails++; }
+
+    msynth_set_lr_gain(s, -9600, 0);
+    max_l = max_r = 0;
+    for (int k = 4; k < 14; k++) {
+        memset(buf, 0, sizeof(buf));
+        msynth_render(s, buf, 512, k * 512);
+        if (k >= 11) {
+            for (int i = 0; i < 512; i++) {
+                int32_t al = abs(buf[2 * i]), ar = abs(buf[2 * i + 1]);
+                if (al > max_l) max_l = al;
+                if (ar > max_r) max_r = ar;
+            }
+        }
+    }
+    if (max_r < 1000 || max_l != 0) { printf("FAIL msynth R-only: max_l=%d max_r=%d\n", max_l, max_r); fails++; }
+    msynth_stop_voice(s, 14 * 512, 1);
+
+    /* 2. MS_FIX_MMX_WRAP: long loop past 2^19 samples matches scalar across wrap without negative OOB read */
+    enum { WLEN2 = 0xa0000 };
+    uint32_t wb2sz = 20 + 4 + (WLEN2 * 2);
+    int16_t sc[12 * 1024], mx[12 * 1024];
+    for (int mmx = 0; mmx < 2; mmx++) {
+        msynth *t = msynth_new(44100, 8, 1, 1);
+        msynth_set_fixes(t, MS_FIX_MMX_WRAP);
+        msynth_set_gain(t, 0);
+        msynth_set_mmx(t, mmx);
+        wb = calloc(1, wb2sz + 16);
+        wu = (uint32_t *)wb;
+        wu[0] = 6; wu[1] = 100; wu[2] = 1; wu[3] = wb2sz; wu[4] = 20; wu[5] = WLEN2 * 2;
+        pcm = (int16_t *)(wb + 24);
+        for (uint32_t i = 0; i < WLEN2; i++) pcm[i] = (int16_t)(16000.0 * sin(2.0 * 3.14159265358979323846 * 440.0 * i / 44100.0));
+        void *tw = NULL, *ta = NULL;
+        if (msynth_download(t, wb, wb2sz, &tw) < 0 || msynth_download(t, wa, sizeof(wa), &ta) < 0) fails++;
+        free(wb);
+        if (msynth_play_voice(t, 0, 2, 1, 0, 200, 0, 0, 0x8fe00, 0x8fc00, 0x8ff00) < 0) fails++;
+        int16_t *dst = mmx ? mx : sc;
+        for (int k = 0; k < 12; k++) {
+            memset(dst + k * 1024, 0, 2048);
+            msynth_render(t, dst + k * 1024, 512, k * 512);
+        }
+        msynth_free(t);
+    }
+    int32_t wrap_max = 0, wrap_diff = 0;
+    for (int i = 0; i < 12 * 1024; i++) {
+        if (abs(mx[i]) > wrap_max) wrap_max = abs(mx[i]);
+        if (abs(mx[i] - sc[i]) > wrap_diff) wrap_diff = abs(mx[i] - sc[i]);
+    }
+    if (wrap_max < 1000 || wrap_diff > 256) { printf("FAIL msynth MMX long loop: wrap_max=%d diff=%d\n", wrap_max, wrap_diff); fails++; }
+    msynth_free(s);
+    if (!fails) printf("test_msynth --self: all passed\n");
+    return fails != 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--self")) return self_test();
     if (argc < 4) { fprintf(stderr, "usage: test_msynth dl.bin script ref.wav [out.wav]\n"); return 2; }
     long n;
     uint8_t *dl = readall(argv[1], &n);

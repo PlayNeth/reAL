@@ -12,7 +12,7 @@ MMSYSERR_NOTSUPPORTED, popping its arguments where their size is known."""
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROUTED = ('waveOut', 'midiOut', 'midiStream', 'mciSendCommand', 'mciSendString')
+ROUTED = ('waveOut', 'midiOut', 'midiStream', 'mciSendCommand', 'mciSendString', 'mixerOpen', 'mixerGetID')
 # stdcall argument bytes of the exports Wine's winmm lacks
 ARGS = {'NotifyCallbackData': 20, 'WOW32DriverCallback': 28, 'WOW32ResolveMultiMediaHandle': 24, 'WOWAppExit': 4,
         'mmDrvInstall': 16}

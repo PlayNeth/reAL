@@ -61,6 +61,8 @@ int msynth_stop_voice(msynth *s, int64_t t, uint32_t voiceid);
 #define MS_FIX_DEFAULT_ARTIC 4  /* an instrument with regions that have no articulation, and none of its own, plays
                                  * them with the DLS default articulation (download returns 1); the original refuses
                                  * it (-3: DMUS_E_NOARTICULATION), and it is silent */
+#define MS_FIX_MMX_WRAP 8       /* the MMX mixer uses signed wrap comparison and arithmetic indexing like the scalar
+                                 * mixers when a long loop rebases pos negative or past 2^31 */
 void msynth_set_fixes(msynth *s, uint32_t fixes);
 
 /* options matching the synth's environment: MMX mixing paths (default on, as on any CPU with MMX) */
@@ -86,5 +88,6 @@ void msynth_set_mmx(msynth *s, int on);
 void msynth_set_xp(msynth *s, int on);
 /* overall gain in millibels (GUID_DMUS_PROP_Volume; the synth's own default is +600, DirectMusic's port sets 0) */
 void msynth_set_gain(msynth *s, int32_t mb);
+void msynth_set_lr_gain(msynth *s, int32_t mb_l, int32_t mb_r);
 
 #endif

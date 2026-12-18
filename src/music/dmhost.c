@@ -594,7 +594,7 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
     int mono = channels == 1;
     h->syn = msynth_new(h->rate, voices ? (int)voices : 64, groups ? (int)groups : 64, !mono);
     if (h->syn) msynth_set_clock(h->syn, host_clock_ms);
-    if (h->syn) msynth_set_fixes(h->syn, MS_FIX_WAVE_END | MS_FIX_WAVE_PASTEND | MS_FIX_DEFAULT_ARTIC);
+    if (h->syn) msynth_set_fixes(h->syn, MS_FIX_WAVE_END | MS_FIX_WAVE_PASTEND | MS_FIX_DEFAULT_ARTIC | MS_FIX_MMX_WRAP);
     if (h->syn) msynth_set_gain(h->syn, 0);
     dls_sink sk = { sink_dl, sink_ul };
     h->dls = dls_port_new(&sk, h);
@@ -739,6 +739,12 @@ void dm_host_set_volume(dm_host *h, int32_t mb)
 {
     host_enter(h);
     msynth_set_gain(h->syn, mb);
+    host_leave(h);
+}
+void dm_host_set_lr_volume(dm_host *h, int32_t mb_l, int32_t mb_r)
+{
+    host_enter(h);
+    msynth_set_lr_gain(h->syn, mb_l, mb_r);
     host_leave(h);
 }
 

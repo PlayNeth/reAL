@@ -78,6 +78,8 @@ static MMRESULT (WINAPI *o_getvol)(HWAVEOUT, LPDWORD);
 static MMRESULT (WINAPI *o_setvol)(HWAVEOUT, DWORD);
 static MMRESULT (WINAPI *o_getid)(HWAVEOUT, LPUINT);
 static MMRESULT (WINAPI *o_message)(HWAVEOUT, UINT, DWORD_PTR, DWORD_PTR);
+static MMRESULT (WINAPI *o_mixeropen)(LPHMIXER, UINT, DWORD_PTR, DWORD_PTR, DWORD);
+static MMRESULT (WINAPI *o_mixergetid)(HMIXEROBJ, LPUINT, DWORD);
 
 static double now_s(void)
 {
@@ -776,6 +778,36 @@ static MMRESULT WINAPI w_message(HWAVEOUT h, UINT m, DWORD_PTR a, DWORD_PTR b)
     return MMSYSERR_NOTSUPPORTED;
 }
 
+#ifndef MIXER_OBJECTF_TYPEMASK
+#define MIXER_OBJECTF_TYPEMASK 0xf0000000u
+#endif
+
+static int mixer_is_ours(DWORD flags, UINT_PTR obj)
+{
+    if ((flags & MIXER_OBJECTF_TYPEMASK) != MIXER_OBJECTF_HWAVEOUT) return 0;
+    EnterCriticalSection(&s_wl);
+    int hit = ours((HWAVEOUT)obj) != NULL;
+    LeaveCriticalSection(&s_wl);
+    return hit;
+}
+
+static MMRESULT WINAPI w_mixergetid(HMIXEROBJ obj, LPUINT id, DWORD flags)
+{
+    if (mixer_is_ours(flags, (UINT_PTR)obj))
+        return o_mixergetid((HMIXEROBJ)(UINT_PTR)0, id, flags & ~MIXER_OBJECTF_HANDLE);
+    if (flags == MIXER_OBJECTF_WAVEOUT && id && sys_id((UINT_PTR)obj))
+        return MMSYSERR_BADDEVICEID;
+    return o_mixergetid(obj, id, flags);
+}
+static MMRESULT WINAPI w_mixeropen(LPHMIXER ph, UINT id, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
+{
+    if (mixer_is_ours(flags, (UINT_PTR)id))
+        return o_mixeropen(ph, 0, cb, inst, flags & ~MIXER_OBJECTF_HANDLE);
+    if ((flags & MIXER_OBJECTF_TYPEMASK) == MIXER_OBJECTF_WAVEOUT && !(flags & 0x0ff8ffffu) && ph && sys_id(id))
+        return MMSYSERR_BADDEVICEID;
+    return o_mixeropen(ph, id, cb, inst, flags);
+}
+
 /* ------------------------------------------------------------------ binding (winmm.dll, reAL's proxy) */
 static const struct { const char *name; void *fn; void **orig; } s_fns[] = {
     { "waveOutGetNumDevs", (void *)w_getnumdevs, (void **)&o_getnumdevs },
@@ -799,6 +831,8 @@ static const struct { const char *name; void *fn; void **orig; } s_fns[] = {
     { "waveOutSetVolume", (void *)w_setvol, (void **)&o_setvol },
     { "waveOutGetID", (void *)w_getid, (void **)&o_getid },
     { "waveOutMessage", (void *)w_message, (void **)&o_message },
+    { "mixerOpen", (void *)w_mixeropen, (void **)&o_mixeropen },
+    { "mixerGetID", (void *)w_mixergetid, (void **)&o_mixergetid },
 };
 
 static int wave_init(HMODULE sys)

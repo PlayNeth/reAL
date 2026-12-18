@@ -31,6 +31,7 @@ void dm_host_lock(dm_host *h);
 void dm_host_unlock(dm_host *h);
 dm_perf *dm_host_perf(dm_host *h);        /* call only with the lock held */
 void dm_host_set_volume(dm_host *h, int32_t mb);
+void dm_host_set_lr_volume(dm_host *h, int32_t mb_l, int32_t mb_r);
 rtime_t dm_host_clock(dm_host *h);
 /* a COM object released once this thread no longer holds a performance's lock (now if it holds none) */
 void dm_host_release_later(void *unk);

@@ -62,7 +62,7 @@ static int s_host_failed;     /* don't retry on every message; midiOutOpen tries
 static CRITICAL_SECTION s_scs;  /* the synth in use: a message, a volume change, a new synth (midirate=auto) */
 static dm_collection *s_gm;     /* the GM collection (a reference for the process) */
 static uint32_t s_have[4];      /* the programs whose instruments are in the synth */
-static int32_t s_vol_mb;        /* midiOutSetVolume's, once set */
+static int32_t s_vol_mb_l, s_vol_mb_r;  /* midiOutSetVolume's L/R, once set */
 static int s_vol_set;
 
 /* (s_scs held) the instruments of a program, once */
@@ -111,7 +111,7 @@ static dm_host *midi_host(void)
                  dls_count(s_gm));
     } else if (!gm[0]) LOG_INFO("midi: no GM collection: the synth has no instruments; midisynth=xp needs Microsoft's gm.dls");
     else LOG_INFO("midi: no GM collection (%s): the synth has no instruments; set gmdls= to a DLS file", gm);
-    if (s_vol_set) dm_host_set_volume(h, s_vol_mb);
+    if (s_vol_set) dm_host_set_lr_volume(h, s_vol_mb_l, s_vol_mb_r);
     s_host = h;
     LeaveCriticalSection(&s_scs);
     LeaveCriticalSection(&s_mcs);
@@ -133,7 +133,7 @@ static dm_host *follow_rate(dm_host *old)
         return old;
     }
     host_setup(h);
-    if (s_vol_set) dm_host_set_volume(h, s_vol_mb);
+    if (s_vol_set) dm_host_set_lr_volume(h, s_vol_mb_l, s_vol_mb_r);
     const uint32_t have[4] = { s_have[0], s_have[1], s_have[2], s_have[3] };
     memset(s_have, 0, sizeof(s_have));
     for (uint32_t p = 0; p < 128; p++) if (have[p >> 5] >> (p & 31) & 1) need_program(h, p);
@@ -411,9 +411,10 @@ static MMRESULT WINAPI h_setvol(HMIDIOUT h, DWORD v)
         WORD l = LOWORD(v), rr = HIWORD(v);
         if (midi_host()) {
             EnterCriticalSection(&s_scs);
-            s_vol_mb = vol_mb((WORD)(((DWORD)l + rr) / 2));
+            s_vol_mb_l = vol_mb(l);
+            s_vol_mb_r = vol_mb(rr);
             s_vol_set = 1;
-            if (s_host) dm_host_set_volume(s_host, s_vol_mb);
+            if (s_host) dm_host_set_lr_volume(s_host, s_vol_mb_l, s_vol_mb_r);
             LeaveCriticalSection(&s_scs);
         }
         r = 0;

@@ -380,6 +380,7 @@ struct msynth {
     int16_t maxvoices, extravoices;  /* +2c +2e */
     int64_t lastrender;     /* +18 */
     int32_t gain;           /* +84 */
+    int32_t gain_l, gain_r; /* per-channel master gain in millibels (midiOutSetVolume L/R) */
     int dynpan, dynvol;     /* +88 +8c */
     int64_t interval;       /* +98 */
     uint32_t rate;          /* +a0 */
@@ -1243,10 +1244,10 @@ static uint32_t mix_stereo(v_da *d, int16_t *out, const mixargs *m, int bits8)
 static inline int16_t pmulhw(int16_t a, int16_t b) { return (int16_t)(((int32_t)a * b) >> 16); }
 static inline int16_t packss(int32_t v) { return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
 
-static inline int16_t mmx_interp(const v_da *d, uint32_t pos, int bits8)
+static inline int16_t mmx_interp(const v_da *d, uint32_t pos, int bits8, int fixwrap)
 {
     int32_t a, b, f = pos & 0xfff;
-    uint32_t i = pos >> 12;
+    int32_t i = fixwrap ? ((int32_t)pos >> 12) : (int32_t)(pos >> 12);
     if (bits8) { a = (int16_t)(((uint8_t *)d->data)[i] << 8); b = (int16_t)(((uint8_t *)d->data)[i + 1] << 8); }
     else { a = ((int16_t *)d->data)[i]; b = ((int16_t *)d->data)[i + 1]; }
     return (int16_t)((a * (int16_t)(0x1000 - f) + b * (int16_t)f) >> 12);
@@ -1255,17 +1256,19 @@ static inline int16_t mmx_interp(const v_da *d, uint32_t pos, int bits8)
 /* 77492640 / 77492450: the MMX version, two frames at a time */
 static uint32_t mix_stereo_mmx(v_da *d, int16_t *out, const mixargs *m, int bits8)
 {
+    const int fixwrap = (d->synth->fixes & MS_FIX_MMX_WRAP) != 0;
     uint32_t pos = (uint32_t)d->pos, inc = (uint32_t)d->inc, accI = inc << 8, i = 0, n2 = (uint32_t)m->nsamples * 2;
     uint32_t end = (uint32_t)m->end, ll = (uint32_t)m->looplen;
     int32_t accL = m->old[0] << 8, accR = m->old[1] << 8;
     uint32_t mL = (uint32_t)accL >> 5, mR = (uint32_t)accR >> 5;
     int32_t cnt = m->step;
+#define MMX_PAST(e, p) (fixwrap ? past_end((int32_t)(e), (int32_t)(p)) : ((e) <= (p)))
     for (;;) {
         uint32_t next = pos;
         if (n2 <= i) { d->inc = (int32_t)inc; d->pos = (int32_t)next; return i >> 1; }
-        if (end <= pos) {
+        if (MMX_PAST(end, pos)) {
             if (!ll) { d->inc = (int32_t)inc; d->pos = (int32_t)next; return i >> 1; }
-            do pos -= ll; while (end <= pos);
+            do pos -= ll; while (MMX_PAST(end, pos));
         }
         uint32_t p1 = pos + inc;
         cnt -= 2;
@@ -1279,19 +1282,20 @@ static uint32_t mix_stereo_mmx(v_da *d, int16_t *out, const mixargs *m, int bits
         }
         int single = 0;
         if (n2 <= i + 2) single = 1;
-        else if (end <= p1) {
+        else if (MMX_PAST(end, p1)) {
             if (!ll) single = 1;
-            else do p1 -= ll; while (end <= p1);
+            else do p1 -= ll; while (MMX_PAST(end, p1));
         }
+#undef MMX_PAST
         int16_t gl = packss((int32_t)mL), gr = packss((int32_t)mR);
         if (single) {
-            int16_t s0 = mmx_interp(d, pos, bits8);
+            int16_t s0 = mmx_interp(d, pos, bits8, fixwrap);
             out[i] = sat16add(out[i], pmulhw(gl, s0));
             out[i + 1] = sat16add(out[i + 1], pmulhw(gr, s0));
             d->inc = (int32_t)inc; d->pos = (int32_t)p1;
             return (i + 2) >> 1;
         }
-        int16_t s0 = mmx_interp(d, pos, bits8), s1 = mmx_interp(d, p1, bits8);
+        int16_t s0 = mmx_interp(d, pos, bits8, fixwrap), s1 = mmx_interp(d, p1, bits8, fixwrap);
         out[i] = sat16add(out[i], pmulhw(gl, s0));
         out[i + 1] = sat16add(out[i + 1], pmulhw(gr, s0));
         out[i + 2] = sat16add(out[i + 2], pmulhw(gl, s1));
@@ -1593,9 +1597,16 @@ static void voice_vol(ms_voice *v, int64_t t, int32_t *base, int32_t *L, int32_t
     if (next < v->interval) v->interval = next;
     *base += curve_mb(v->expr, t);
     if (s->dynvol) *base += curve_mb(v->vol, t);
-    *base += s->gain + (s->xp ? MS_XP_BOOST : 0);
-    *L = *base;
-    *R = *base;
+    int32_t raw = *base;
+    int32_t boost = s->xp ? MS_XP_BOOST : 0;
+    *base = raw + s->gain + boost;
+    if (s->stereo) {
+        *L = raw + s->gain_l + boost;
+        *R = raw + s->gain_r + boost;
+    } else {
+        *L = *base;
+        *R = *base;
+    }
     if (s->stereo && s->dynpan && !v->multichan) {
         int p;
         if (!v->pan) p = 0x3f;
@@ -2312,6 +2323,8 @@ msynth *msynth_new(uint32_t rate, int voices, int groups, int stereo)
     s->dynpan = 1;
     s->dynvol = 1;
     s->gain = 600;
+    s->gain_l = 600;
+    s->gain_r = 600;
     s->imrate = rate;
     s->rate = rate;
     s->interval = (rate + 0x13) / 0x14;
@@ -2390,8 +2403,21 @@ void msynth_set_fixes(msynth *s, uint32_t fixes) { s->fixes = fixes; }
 
 void msynth_set_gain(msynth *s, int32_t mb)    /* GUID_DMUS_PROP_Volume: 774846d0 */
 {
-    s->gain = mb;
+    s->gain = s->gain_l = s->gain_r = mb;
     for (uint32_t i = 0; i < s->ncl; i++) s->cl[i]->gain = mb;
+}
+
+void msynth_set_lr_gain(msynth *s, int32_t mb_l, int32_t mb_r)
+{
+    s->gain_l = mb_l;
+    s->gain_r = mb_r;
+    if (mb_l == mb_r) s->gain = mb_l;
+    else {
+        double lin = 0.5 * (pow(10.0, (double)mb_l / 2000.0) + pow(10.0, (double)mb_r / 2000.0));
+        int32_t avg = lin > 0.0 ? (int32_t)(2000.0 * log10(lin)) : -9600;
+        s->gain = avg < -9600 ? -9600 : avg;
+    }
+    for (uint32_t i = 0; i < s->ncl; i++) s->cl[i]->gain = s->gain;
 }
 
 static void free_list(ms_voice *v) { while (v) { ms_voice *n = v->next; free(v); v = n; } }
