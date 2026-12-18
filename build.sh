@@ -311,7 +311,10 @@ if command -v cc >/dev/null 2>&1; then
     cc -O2 -std=gnu11 -fwrapv -Wall -ffp-contract=off -o build/test_wavesrev tests/test_wavesrev.c src/music/wavesrev.c -lm
     # dsdmo's effects against dsdmo.dll itself: tools/dsfx/cmp.sh
     cc -O1 -std=gnu11 -fwrapv -Wall -ffp-contract=off -Isrc -o build/test_dsfx tests/test_dsfx.c src/dsfx.c src/i3dl2.c src/music/wavesrev.c -lm
+    ./build/test_dsfx --self
     cc -O2 -std=gnu11 -fwrapv -Wall -o build/test_msynth tests/test_msynth.c src/music/msynth.c -lm
+    ./build/test_msynth --self
+    ./build/test_perf --self
     GT=${REAL_GT:-../re/gt}
     if [ -f "$GT/params.bin" ]; then
         ./build/test_alrv_params "$GT/params.bin"

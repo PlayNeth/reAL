@@ -124,7 +124,11 @@ open(sys.argv[1], 'wb').write(buf)
     for fx in chorus compressor distortion echo flanger gargle i3dl2 parameq wavesreverb; do
         run_san_only "$OUT/test_dsfx" "$fx" "$OUT/tmp/in.raw" "$OUT/tmp/in.raw" 44100 2 16 512
     done
-    echo "test_wavesrev + test_dsfx (all 9 effects): ok"
+    "$OUT/test_wavesrev" --help >/dev/null 2>&1 || true
+    "$OUT/test_dsfx" --self
+    "$OUT/test_msynth" --self
+    "$OUT/test_perf" --self
+    echo "test_wavesrev + test_dsfx (all 9 effects) + test_msynth + test_perf: ok"
 fi
 
 # 4. Fuzzing with fixed seeds: EAX 4 effects at every device rate up to 768 kHz, the DirectSound effects at every

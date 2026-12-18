@@ -1546,19 +1546,24 @@ isn't the object's changes is changed unconditionally; what a game could see is 
   are flushed as the rest of the log is.
 - **Cheaper, the same output:** the reverb's line wrap, the EAX 4 one-input effects' copy of the bus, script calls
   resolved at load, the composer's valid starts in one walk.
-- **Left open:**
-  - CMSS-3D's upmixer holds ~43 ms (one block and half an STFT frame): when a voice stops or ends, it leaves the
-    mix and what was held is lost, so every sound loses its last 30-40 ms with `cmss=on`. What ALchemy does there
-    isn't known yet.
-  - Which window and cooperative level reAL gives the system DirectSound it hands DirectMusic (`dsound.c`), against
-    ALchemy at 0x1001b4ed.
-  - The I3DL2 effect has no IMediaParams: XP's runs its parameter envelopes every 3 ms (6ca59670), which the
-    translation doesn't have.
-  - `midiOutSetVolume`'s left and right are averaged into one gain, while the caps say MIDICAPS_LRVOLUME.
-  - mixerOpen/mixerGetID with a reAL waveOut handle reach the system's winmm.
-  - The MMX mixer compares positions unsigned: after a loop of a wave over 2^19 samples wraps, the position is
-    negative and it jumps where the other mixers don't (memory-safe; not compared with dmsynth's MMX code).
-  - A DX6-only segment's graph answering DMUS_S_LAST_TOOL (7731606a, by the state's version) isn't modelled.
+- **Resolved since 2.4.0:**
+  - CMSS-3D tail on voice stop/end (`cmss3.c`, `mixcore.c`, `buffer8.c`, `device.c`): when a CMSS-3D voice stops or
+    reaches its end, it now drains `2 * block` silent frames (~42.7 ms at 48 kHz) through the upmixer and virtualizer
+    before leaving the mix (matching ALchemy 2.4.2.1 at `0x10032440` / `0x1003a040`).
+  - DirectMusic's system `DirectSoundCreate8` cooperative level (`dsound.c`): uses `DSSCL_NORMAL` when
+    `SetCooperativeLevel` has not been called yet, matching ALchemy at `0x1001b4ed` (`[this+0x850]`, initialized to `1`).
+  - I3DL2 `IMediaParams` and `IMediaParamInfo` (`fx.c`, `dsfx.c`): exposed on `DSFX_I3DL2` using XP's `dsdmo.dll`
+    parameter descriptors (`0x6ca6a1e0`) and 3 ms envelope quanta.
+  - `midiOutSetVolume` stereo balance (`midihook.c`, `dmhost.c`, `msynth.c`): left and right volumes are applied
+    separately to the left and right channels (`msynth_set_lr_gain`), with linear-average level on mono/send buses.
+  - `mixerOpen` / `mixerGetID` on reAL `waveOut` handles (`winmm/gen.py`, `waveout.c`): routed lazily and remapped from
+    `MIXER_OBJECTF_HWAVEOUT` to device `0` with `MIXER_OBJECTF_WAVEOUT` on the system `winmm.dll`.
+  - MMX mixer long-loop wrap past $2^{19}$ samples (`msynth.h`, `msynth.c`, `dmhost.c`): `dmsynth.dll` (`0x6cf42cb7`)
+    uses unsigned comparison and indexing (`fixes=false` preserves that); `MS_FIX_MMX_WRAP` uses signed distance and
+    arithmetic sample shifting so rebased negative positions wrap cleanly.
+  - DX6 segment `DMUS_S_LAST_TOOL` handling (`dmi.h`, `dmcomseg.c`, `dmcomtrk.c`, `dmstate.c`, `dmperf.c`): `seg_qi`
+    and `ss_create` track the segment interface version (`0` for DX6 `IDirectMusicSegment`, `2`/`8` for `Segment2`/`8`),
+    and `ss_stamp` checks `ss->version == 0` (`7731606a`) instead of `pf->dxver == 0`.
 
 ### Clicks in Condemned and F.E.A.R. (panned reverb)
 
