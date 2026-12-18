@@ -1560,6 +1560,28 @@ isn't the object's changes is changed unconditionally; what a game could see is 
     negative and it jumps where the other mixers don't (memory-safe; not compared with dmsynth's MMX code).
   - A DX6-only segment's graph answering DMUS_S_LAST_TOOL (7731606a, by the state's version) isn't modelled.
 
+### Ground truth rebuilt (tools/re)
+
+The emulator and the ALchemy capture generators were outside the repo and had been lost; they are now in
+`tools/re/` (`gen_all.sh`, README; the DLL itself stays out, given with `ALCHEMY_DSOUND`, checked to be 2.4.2.1).
+With fixes off, 2.4.0 against fresh captures:
+- the 11 EAX 4 effects (`test_fx`): identical to ALchemy (300+ dB), after one port error was fixed: the ring
+  modulator's high-pass gliding down to 0 Hz switched off at 0.0001f instead of below it, and in bypass reAL
+  overwrote the filter state ALchemy leaves alone (after the cutoff went to 0 and back, the left channel was off
+  by up to 0.005 of full scale: 58 dB worst case).  Not an ALchemy bug, so not behind the fixes;
+- the reverb (`test_alrv`, 12 cases): parameter blocks identical, audio bit-exact except the modulated environments
+  19, 22 and 25 (84-147 dB);
+- `test_alrv_params`: 800 records, 0 mismatches;
+- `test_eax`: 400 + 400 listener sequences, 1500 + 1500 source cases, 3000 coefficients identical, after a second
+  port error was fixed: the EAX 3 source's occlusion mix max(a b, a + b - 1) was rounded to float before it
+  multiplied the occlusion; ALchemy keeps it in the x87 register, so in rare cases (2 in 1500) the direct or room
+  gain came out 1 mB off.  20000 + 20000 more EAX 2 / 3 and 20000 EAX 4 conversions are identical too;
+- `test_eax4`: 1801 context ops, 5999 source ops, 3000 conversions, 7920 effect property ops and 132 effect
+  defaults identical.
+The tests now run with the fixes off (test_fx, test_eax, test_eax4 ran with them on before, and leaned on captures
+that avoided the fixed cases); the fixes' own checks stay with them on.  With the fixes on, 2.4.0 gives what 2.3.1
+gave on all of it except those two port errors.
+
 ## Remaining, in the agreed order
 
 1. ~~Surround / CMSS~~: speakers beyond stereo, CMSS-3D on quad/5.1/7.1, stereo speakers and headphones.

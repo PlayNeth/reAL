@@ -244,7 +244,7 @@ The voice gets a one-pole low-pass for direct HF and room HF at the HF reference
 `0x10031000`, |H(f_ref)|² = gain, coefficient quantised to Q15.  DS3DMODE_DISABLE voices have X = 0,
 cone factor 1 and still feed the reverb.
 
-Verification: `re/gen_eax_gt.py` runs ALchemy's setters, listener conversions, source conversions and the
+Verification: `tools/re/gen_eax_gt.py` runs ALchemy's setters, listener conversions, source conversions and the
 coefficient function on random inputs in the emulator; `tests/test_eax.c` matches all of it bit for bit
 (400+400 listener sequences, 1500+1500 source cases, 3000 coefficients).  `tests/eaxtest.c` +
 `tools/eaxtest_analyze.py` check the result end to end under Wine (room −1000 mB → tail −10.0 dB, etc.).
@@ -407,7 +407,7 @@ for headphones (no rear allpasses) at -130 dB.
 ## CHRvbReverb (ALchemy's software reverb) — DSP
 
 Tooling: Ghidra 11.0.3 headless project in `~/re/ghidra` (`dec.sh addr…` decompiles), Unicorn harness
-`~/re/tools/emu.py`. Engine needs **≤128-frame blocks** (internal buffers are 128 frames; 512 blows up),
+`tools/re/emu.py` (see tools/re/README.md). Engine needs **≤128-frame blocks** (internal buffers are 128 frames; 512 blows up),
 and the process call's `edx` is the sample rate. The first block after start is faded in (0→1 ramp).
 
 Call chain: CPlugReverb process 0x100537b0 → 0x1005c1b0(W=plug+0xbc) → CHRvbReverb v3 0x10060f10 →
@@ -472,9 +472,9 @@ input → HPF → LP2 → ring A (early taps) and ring B (late-input taps).
   (80/72 taps @48k, reversed + 1 sample delay), 3 biquads per side, crossfeed of each side through 2
   more biquads and a 12-sample delay into the other, then FL/FR direct and FC x0.7071.  Tables in
   src/alrv_virt_tables.h.
-- Verification: tests/test_alrv.c (8 environments incl. modulated ones: >76 dB SNR, most >100 dB),
-  tests/test_alrv_params.c (266 property sets: identical blocks), virtualizer 114 dB.
-  Ground truth: emulator scripts gen_gt.py / gen_params.py (re/gt).
+- Verification: tests/test_alrv.c (12 cases: 8 environments, 4 panned; bit-exact except the modulated environments
+  19, 22 and 25 at 84 dB and up), tests/test_alrv_params.c (800 property sets: identical blocks), virtualizer 114 dB.
+  Ground truth: tools/re/gen_rv_gt.py / gen_params_gt.py (fixes off; `REAL_GT` for tests/san.sh).
 
 ## EAX 4.0 (ported in src/eax.c, src/eax4fx.c; verified in the emulator)
 
@@ -537,22 +537,25 @@ Source conversion details (`0x1004e7e0`, EBX = source block, [0] context props, 
   absorption; nothing reverb specific when the slot holds another effect.
 * every HF filter of the voice (direct and sends) uses one reference: the primary ENVIRONMENT reverb's, else
   the context's.  Doppler factor = listener x source (max 10), speed of sound / (DS3D x context distance factor).
-Verification: re/gen_eax4_gt.py runs the context and source handlers (whole request path) on random
-sequences and the conversion on random states; re/gen_eax4fx_gt.py the slot handler's effect properties.
-tests/test_eax4.c: 1800 + 6000 + 3000 + 7920 cases identical.
+Verification: tools/re/gen_eax4_gt.py runs the context and source handlers (whole request path) on random
+sequences and the conversion on random states; tools/re/gen_eax4fx_gt.py the slot handler's effect properties and defaults.
+tests/test_eax4.c: 1801 + 5999 + 3000 + 7920 cases and the 132 effect defaults identical (fixes off).
 
-## EAX 4 effect DSP (`CPlug*`, ported in src/eax4dsp.c; verified with re/gen_fx_gt.py + tests/test_fx.c)
+## EAX 4 effect DSP (`CPlug*`, ported in src/eax4dsp.c; verified with tools/re/gen_fx_gt.py + tests/test_fx.c)
 
 Every `CFx*` object holds its `CPlug*` at +0x10 (distortion / ring modulator: +8); the CFx update (vtable at
 +8) takes `this = obj + 8`, swaps the dirty word with `InterlockedExchange` and calls the plug's setters.
 Plugs process a descriptor {+4 frames, +8.. channel buffers}; channels are picked with the mask at plug
 +0x14 / +0x30 and the bit table 0x100aeab4.  Ramps / glides are per sample (or per 8 samples for kernels).
 Effects that take one input (echo, chorus, pitch shifter) read channel 0 only.
+Kernels step 8 frames at a time while a value glides (ALchemy's mixer blocks are whole steps), and each plug has a
+rate range (+0x34 / +0x38): chorus, flanger and pitch shifter 22.05 to 48 kHz, the equalizer 16 kHz up, the rest
+200 Hz up.
 
 | effect | update | process | notes |
 |---|---|---|---|
 | distortion | 0x10051100 | 0x100543e0 | LP, `sign*log10(1+shape|x|)`, lattice EQ, ramped |
-| ring modulator | 0x10051480 | 0x10054ea0 | HPF kernel #97 gliding ×1.01/8 samples, sine/saw/square; **bug**: every channel loop re-tests the channel it just found → left processed twice, right dry |
+| ring modulator | 0x10051480 | 0x10054ea0 | HPF kernel #97 gliding ×1.01/8 samples (gliding down to 0 Hz: off once below 0.0001f; off, the SSE / SSE2 kernel 0x10067cf0 leaves its state alone; the plain C one 0x10071640 would keep the last input), sine/saw/square; **bug**: every channel loop re-tests the channel it just found → left processed twice, right dry |
 | frequency shifter | 0x10052460 | 0x10059010 | mono sum ×0.25, two 3-stage all-pass chains (90° pair), sin/cos; **bug**: increment 4πf/fs (shift ×2) |
 | AGC compressor | 0x10052620 | 0x10059690 | DC-blocked detector power, log10, threshold −6.2, ratio 0.4, 20 ms look-ahead with two cross-faded taps; **bug**: off→on fades to the wrong tap (look-ahead stays 30 samples) |
 | equalizer | 0x10052d60 | 0x1005b710 | `CParamEqFilter` low shelf / 2 peaks / high shelf (0x1006fce0 / 0x1006f8a0 / 0x10070120), biquad kernel #88; gain ×1.02, f and Q ×1.001 glides per 8 samples |
