@@ -286,6 +286,17 @@ static int primary_start_after(dm_perf *pf, mtime_t pos, mtime_t *t)
     return 1;
 }
 
+/* what a track's configuration (DMUS_TRACKCONFIG_*) adds to the state's flags for this piece; its first play starts it */
+static uint32_t track_flags(const dm_segstate *ss, sstrack *e, uint32_t cfg)
+{
+    uint32_t f = 0;
+    if (!(cfg & 0x20)) f |= TF_NOTIFY_OFF;
+    if (!(cfg & 0x10)) f |= TF_PLAY_OFF;
+    if (((ss->trackflags & TF_START) && (cfg & 0x80)) || ((ss->trackflags & TF_LOOP) && (cfg & 0x100))) f |= 0x200;
+    if (e->rtbits & 4) { f |= TF_START; e->rtbits &= ~4u; }
+    return f;
+}
+
 /* 773164ce: play one piece of len (100 ns units) of a segment whose loop and length are in clock time
  * (DMUS_SEGIOF_CLOCKTIME): the state's position, loop (rtloopstart to rtloopend) and length (rtlength) are all kept
  * in clock time, and only tracks set to play in it (DMUS_TRACKCONFIG_PLAY_CLOCKTIME) play.  Of those reDM plays wave
@@ -325,11 +336,7 @@ static int ss_play_clock(dm_perf *pf, dm_segstate *ss, rtime_t len)
                 pf->inplay = 1;
                 uint32_t cfg = e->cfg;
                 if (cfg & 0x30) {
-                    uint32_t f = 0;
-                    if (!(cfg & 0x20)) f |= TF_NOTIFY_OFF;
-                    if (!(cfg & 0x10)) f |= TF_PLAY_OFF;
-                    if (((ss->trackflags & TF_START) && (cfg & 0x80)) || ((ss->trackflags & TF_LOOP) && (cfg & 0x100))) f |= 0x200;
-                    if (e->rtbits & 4) { f |= TF_START; e->rtbits &= ~4u; }
+                    const uint32_t f = track_flags(ss, e, cfg);
                     pf->cfgplaying = cfg;
                     if ((cfg & 0x40) && track_clock_kind(e->t->kind) &&
                         track_play_clock(pf, ss, e, ss->rtsegpos, ss->rtsegpos + n, ss->rtoffset, ss->trackflags | f) != 0)
@@ -434,11 +441,7 @@ static int ss_play(dm_perf *pf, dm_segstate *ss, mtime_t len)
                 pf->inplay = 1;
                 uint32_t cfg = e->cfg;
                 if (cfg & 0x30) {
-                    uint32_t f = 0;
-                    if (!(cfg & 0x20)) f |= TF_NOTIFY_OFF;
-                    if (!(cfg & 0x10)) f |= TF_PLAY_OFF;
-                    if (((ss->trackflags & TF_START) && (cfg & 0x80)) || ((ss->trackflags & TF_LOOP) && (cfg & 0x100))) f |= 0x200;
-                    if (e->rtbits & 4) { f |= TF_START; e->rtbits &= ~4u; }
+                    const uint32_t f = track_flags(ss, e, cfg);
                     pf->cfgplaying = cfg;
                     int r;
                     if ((cfg & 0x40) && track_clock_kind(e->t->kind))  /* DMUS_TRACKCONFIG_PLAY_CLOCKTIME: PlayEx in rt */

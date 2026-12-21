@@ -28,4 +28,15 @@ HRESULT rm_desc_parse(IStream *s, DMUS_OBJECTDESC *d, DWORD form, REFCLSID cls);
 /* the same from a form in memory (the data after the form type) */
 void rm_desc_from_form(const BYTE *p, DWORD n, DMUS_OBJECTDESC *d);
 
+/* the loader's private interface (IDirectMusicLoader8P): references the loader's garbage collector follows */
+typedef struct ldr8p_vtbl {
+    HRESULT (WINAPI *QueryInterface)(void *, REFIID, void **);
+    ULONG (WINAPI *AddRef)(void *);
+    ULONG (WINAPI *Release)(void *);
+    HRESULT (WINAPI *GetDynamicallyReferencedObject)(void *, IDirectMusicObject *, DMUS_OBJECTDESC *, REFIID, void **);
+    HRESULT (WINAPI *ReportDynamicallyReferencedObject)(void *, IDirectMusicObject *, IUnknown *);
+    ULONG (WINAPI *AddRefP)(void *);
+    ULONG (WINAPI *ReleaseP)(void *);
+} ldr8p_vtbl;
+
 #endif

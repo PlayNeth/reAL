@@ -711,6 +711,21 @@ static inline void gain_run(float *gv, float g, float d, float t, uint32_t ramp,
     *out_g = g;
 }
 
+/* the end of a mix that began at p0, h0 (fire_mix): what the next one reads back, the notifications, a stop's too */
+static int mix_end(rl_voice *v, uint64_t step, uint32_t frames, int stopped, uint32_t p0, uint32_t h0, uint32_t wraps,
+                   rl_signal_fn signal)
+{
+    voice_hist(v, step, frames, stopped);
+    if (stopped) {
+        v->xfade_left = 0;
+        fire_range(v, cursor_at(v, p0, h0), v->size, 0, signal);
+        rl_fire_stop(v, signal);
+    } else {
+        fire_mix(v, p0, h0, wraps, signal);
+    }
+    return stopped;
+}
+
 static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, float *const *sends, uint32_t frames, uint32_t out_rate, rl_signal_fn signal)
 {
     uint32_t nframes = rl_voice_frames(v);
@@ -918,16 +933,7 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     v->cur_gain[0] = gl; v->cur_gain[1] = gr;
     for (int j = 0; j < ns; j++) { v->cur_send[sk[j]] = gs[j]; v->send_z[sk[j]] = zs[j]; }
     v->lp_z[0] = z0; v->lp_z[1] = z1;
-    voice_hist(v, step, frames, stopped);
-
-    if (stopped) {
-        v->xfade_left = 0;
-        fire_range(v, cursor_at(v, p0, h0), v->size, 0, signal);
-        rl_fire_stop(v, signal);
-    } else {
-        fire_mix(v, p0, h0, wraps, signal);
-    }
-    return stopped;
+    return mix_end(v, step, frames, stopped, p0, h0, wraps, signal);
 }
 
 int rl_voice_mix(rl_voice *v, float *out, float *const *sends, uint32_t frames, uint32_t out_rate, rl_signal_fn signal)
@@ -1163,15 +1169,7 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     }
     v->cur_gain[0] = v->cur_gain[1] = g;
     for (int j = 0; j < ns; j++) v->cur_send[sk[j]] = gs[j];
-    voice_hist(v, step, frames, stopped);
-    if (stopped) {
-        v->xfade_left = 0;
-        fire_range(v, cursor_at(v, p0, h0), v->size, 0, signal);
-        rl_fire_stop(v, signal);
-    } else {
-        fire_mix(v, p0, h0, wraps, signal);
-    }
-    return stopped;
+    return mix_end(v, step, frames, stopped, p0, h0, wraps, signal);
 }
 
 #define ROUTE_CHUNK 512

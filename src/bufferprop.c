@@ -72,6 +72,26 @@ static const char *const k_eax3b_names[] = { "none", "ALL", "obstructionParams",
     "occlusionLF", "occlusionRoom", "occlusionDirect", "#exclusion", "exclusionLF", "#outsideVolumeHF",
     "doppler", "rolloff", "roomRolloff", "airAbsorption", "#flags" };
 
+/* a property's value for the log, " = ...": a number, a vector, or a level with its ratio (the obstruction and
+ * exclusion structures); empty for the rest */
+static void eax_value(char *v, size_t size, int isint, const void *data, ULONG len)
+{
+    int32_t i;
+    float f[3];
+    *v = 0;
+    if (!data) return;
+    if (len == 4) {
+        memcpy(&i, data, 4); memcpy(f, data, 4);
+        if (isint) snprintf(v, size, " = %ld", (long)i);
+        else snprintf(v, size, " = %g", f[0]);
+    } else if (len == 12 && !isint) {
+        memcpy(f, data, 12);
+        snprintf(v, size, " = (%g, %g, %g)", f[0], f[1], f[2]);
+    } else if (len == 8 && !isint) {
+        memcpy(&i, data, 4); memcpy(f, (const char *)data + 4, 4);
+        snprintf(v, size, " = (%ld, %g)", (long)i, f[0]);
+    }
+}
 static void log_eax23(rl_buffer *b, const char *op, int which, ULONG id, const void *data, ULONG len, HRESULT hr)
 {
     if (!g_cfg.log_eax) return;
@@ -82,20 +102,8 @@ static void log_eax23(rl_buffer *b, const char *op, int which, ULONG id, const v
     const char *pname = pid < ntab ? tab[pid] : "?";
     const int isint = pname[0] == '#';
     if (isint) pname++;
-    char v[96] = "";
-    if (data && len == 4) {
-        int32_t i; float f;
-        memcpy(&i, data, 4); memcpy(&f, data, 4);
-        if (isint) snprintf(v, sizeof(v), " = %ld", (long)i);
-        else snprintf(v, sizeof(v), " = %g", f);
-    } else if (data && len == 12 && !isint) {
-        float f[3]; memcpy(f, data, 12);
-        snprintf(v, sizeof(v), " = (%g, %g, %g)", f[0], f[1], f[2]);
-    } else if (data && len == 8 && !isint) {
-        int32_t i; float f;
-        memcpy(&i, data, 4); memcpy(&f, (const char *)data + 4, 4);
-        snprintf(v, sizeof(v), " = (%ld, %g)", (long)i, f);
-    }
+    char v[96];
+    eax_value(v, sizeof(v), isint, data, len);
     rl_log(3, "Buffer[%d]::KsProp %s %s %s (id %lu)%s len %lu%s -> %08lx", b->id, op, names[which], pname,
            (unsigned long)pid, (id & EAX_DEFERRED) ? " (deferred)" : "", (unsigned long)len, v, (unsigned long)hr);
 }
@@ -127,12 +135,7 @@ static void log_eax4(rl_buffer *b, const char *op, int which, ULONG id, const vo
     const int isint = pname[0] == '#';
     if (isint) pname++;
     char v[96] = "";
-    if (data && len == 4) {
-        int32_t i; float f;
-        memcpy(&i, data, 4); memcpy(&f, data, 4);
-        if (isint) snprintf(v, sizeof(v), " = %ld", (long)i);
-        else snprintf(v, sizeof(v), " = %g", f);
-    }
+    if (len == 4 || strcmp(pname, "effect")) eax_value(v, sizeof(v), isint, data, len);  /* (an effect's own structures: not) */
     rl_log(3, "Buffer[%d]::KsProp %s %s %s (id %#lx)%s len %lu%s -> %08lx", b->id, op, where, pname,
            (unsigned long)pid, (id & EAX_DEFERRED) ? " (deferred)" : "", (unsigned long)len, v, (unsigned long)hr);
 }

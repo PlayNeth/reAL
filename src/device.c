@@ -861,6 +861,22 @@ void rl_device_addref(rl_device *dev)
     InterlockedIncrement(&dev->ref);
 }
 
+/* a device whose thread has ended, or never ran */
+static void device_free(rl_device *dev)
+{
+    CloseHandle(dev->quit_event);
+    DeleteCriticalSection(&dev->lock);
+    HeapFree(GetProcessHeap(), 0, dev->mixbuf);
+    HeapFree(GetProcessHeap(), 0, dev->postbuf);
+    HeapFree(GetProcessHeap(), 0, dev->sendbuf);
+    HeapFree(GetProcessHeap(), 0, dev->fxtmp);
+    rl_reverb_free(&dev->reverb);
+    for (int k = 0; k < 3; k++) if (dev->xreverb[k]) { rl_reverb_free(dev->xreverb[k]); HeapFree(GetProcessHeap(), 0, dev->xreverb[k]); }
+    for (int k = 0; k < 4; k++) eax4fx_unit_free(dev->fxunit[k]);
+    rl_hrtf_free(&dev->hrtf);
+    HeapFree(GetProcessHeap(), 0, dev);
+}
+
 HRESULT rl_device_acquire(rl_device **out)
 {
     InitOnceExecuteOnce(&s_dev_once, init_cs, NULL, NULL);
@@ -906,17 +922,7 @@ HRESULT rl_device_acquire(rl_device **out)
         dev->running = 0;
         SetEvent(dev->quit_event);
         if (dev->thread) { WaitForSingleObject(dev->thread, INFINITE); CloseHandle(dev->thread); }
-        CloseHandle(dev->quit_event);
-        DeleteCriticalSection(&dev->lock);
-        HeapFree(GetProcessHeap(), 0, dev->mixbuf);
-        HeapFree(GetProcessHeap(), 0, dev->postbuf);
-        HeapFree(GetProcessHeap(), 0, dev->sendbuf);
-        HeapFree(GetProcessHeap(), 0, dev->fxtmp);
-        rl_reverb_free(&dev->reverb);
-        for (int k = 0; k < 3; k++) if (dev->xreverb[k]) { rl_reverb_free(dev->xreverb[k]); HeapFree(GetProcessHeap(), 0, dev->xreverb[k]); }
-        for (int k = 0; k < 4; k++) eax4fx_unit_free(dev->fxunit[k]);
-        rl_hrtf_free(&dev->hrtf);       /* wasapi_open may have loaded it before failing */
-        HeapFree(GetProcessHeap(), 0, dev);
+        device_free(dev);               /* (wasapi_open may have loaded the HRTF before failing) */
         LeaveCriticalSection(&s_dev_cs);
         return DSERR_NODRIVER;
     }
@@ -989,15 +995,5 @@ void rl_device_release(rl_device *dev)
     SetEvent(dev->quit_event);
     WaitForSingleObject(dev->thread, INFINITE);
     CloseHandle(dev->thread);
-    CloseHandle(dev->quit_event);
-    DeleteCriticalSection(&dev->lock);
-    HeapFree(GetProcessHeap(), 0, dev->mixbuf);
-    HeapFree(GetProcessHeap(), 0, dev->postbuf);
-    HeapFree(GetProcessHeap(), 0, dev->sendbuf);
-    HeapFree(GetProcessHeap(), 0, dev->fxtmp);
-    rl_reverb_free(&dev->reverb);
-    for (int k = 0; k < 3; k++) if (dev->xreverb[k]) { rl_reverb_free(dev->xreverb[k]); HeapFree(GetProcessHeap(), 0, dev->xreverb[k]); }
-    for (int k = 0; k < 4; k++) eax4fx_unit_free(dev->fxunit[k]);
-    rl_hrtf_free(&dev->hrtf);
-    HeapFree(GetProcessHeap(), 0, dev);
+    device_free(dev);
 }

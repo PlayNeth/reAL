@@ -488,26 +488,10 @@ static HRESULT WINAPI sty_gettimesig(IDirectMusicStyle8 *i, DMUS_TIMESIGNATURE *
 static HRESULT WINAPI sty_getemblength(IDirectMusicStyle8 *i, DWORD type, DWORD level, DWORD *mn, DWORD *mx)
 {
     if (IsBadWritePtr(mn, 4) || IsBadWritePtr(mx, 4)) return E_POINTER;
-    *mx = 0; *mn = 0;
     sty_state *x = sty_hold(sty(i));
-    const dms_style *s = x->s;
-    for (int k = 0; s && k < s->npatterns; k++) {
-        const dms_pattern *p = s->patterns[k];
-        int ok;
-        switch (type) {
-        case 0: ok = p->embellish == 0 && p->groovelo <= (uint8_t)level && (uint8_t)level <= p->groovehi; break;
-        case 1: ok = p->embellish == 1; break;
-        case 2: ok = p->embellish == 4; break;
-        case 3: ok = p->embellish == 2; break;
-        case 4: ok = p->embellish == 8; break;
-        default: ok = (p->embellish >> 8) && (uint16_t)(p->embellish >> 8) == (uint16_t)type; break;
-        }
-        if (!ok) continue;
-        if (*mx < p->measures) *mx = p->measures;
-        if (p->measures < *mn || *mn == 0) *mn = p->measures;
-    }
+    const int found = dms_style_emblength(x->s, type, level, (uint32_t *)mn, (uint32_t *)mx);
     sty_unhold(x);
-    return *mn && *mx ? S_OK : S_FALSE;
+    return found ? S_OK : S_FALSE;
 }
 /* 77406e31 */
 static HRESULT WINAPI sty_gettempo(IDirectMusicStyle8 *i, double *t)

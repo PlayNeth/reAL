@@ -582,6 +582,26 @@ const uint8_t *dms_part_ts(const dms_part *pt, const dms_style *s, const dms_pat
 }
 
 /* (counted atomically: a style is shared, and a Load parses without the performance's lock) */
+int dms_style_emblength(const dms_style *s, uint32_t type, uint32_t level, uint32_t *mn, uint32_t *mx)
+{
+    *mn = *mx = 0;
+    for (int k = 0; s && k < s->npatterns; k++) {
+        const dms_pattern *p = s->patterns[k];
+        int ok;
+        switch (type) {
+        case 0: ok = p->embellish == 0 && p->groovelo <= (uint8_t)level && (uint8_t)level <= p->groovehi; break;
+        case 1: ok = p->embellish == 1; break;
+        case 2: ok = p->embellish == 4; break;
+        case 3: ok = p->embellish == 2; break;
+        case 4: ok = p->embellish == 8; break;
+        default: ok = (p->embellish >> 8) && (uint16_t)(p->embellish >> 8) == (uint16_t)type; break;
+        }
+        if (!ok) continue;
+        if (*mx < p->measures) *mx = p->measures;
+        if (p->measures < *mn || *mn == 0) *mn = p->measures;
+    }
+    return *mn && *mx;
+}
 void dms_style_addref(dms_style *s) { if (s) __sync_add_and_fetch(&s->refs, 1); }
 static void part_release(dms_part *p)
 {

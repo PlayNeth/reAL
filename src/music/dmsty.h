@@ -149,6 +149,9 @@ dms_style *dms_style_load(const uint8_t *p, size_t n, dm_getcoll_fn getcoll, voi
 /* the host's lock around a shared style's events sorted again by a Load (enter 1, then 0); NULL: none */
 extern void (*dms_resort_hook)(int enter);
 void dms_style_addref(dms_style *s);
+/* 774085da: the shortest and longest pattern of an embellishment type (as DMUS_EMBELLISHT_* and the commands number
+ * them), type 0 at a groove level; whether there is one (0 and 0 without) */
+int dms_style_emblength(const dms_style *s, uint32_t type, uint32_t level, uint32_t *mn, uint32_t *mx);
 void dms_style_release(dms_style *s);
 /* the style track's Load sorts every part's events again (77412645: the sort is not stable) */
 void dms_style_resort(dms_style *s);

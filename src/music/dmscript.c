@@ -52,16 +52,6 @@ static const GUID G_IidComposer8 = { 0xd2ac28bf, 0xb39b, 0x11d1, { 0x87, 0x04, 0
 static const GUID G_MasterTempo = { 0xd2ac28b0, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const GUID G_MasterGroove = { 0xd2ac28b2, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 
-/* the loader's private interface (IDirectMusicLoader8P): references the loader's garbage collector follows */
-typedef struct ldr8p_vtbl {
-    HRESULT (WINAPI *QueryInterface)(void *, REFIID, void **);
-    ULONG (WINAPI *AddRef)(void *);
-    ULONG (WINAPI *Release)(void *);
-    HRESULT (WINAPI *GetDynamicallyReferencedObject)(void *, IDirectMusicObject *, DMUS_OBJECTDESC *, REFIID, void **);
-    HRESULT (WINAPI *ReportDynamicallyReferencedObject)(void *, IDirectMusicObject *, IUnknown *);
-    ULONG (WINAPI *AddRefP)(void *);
-    ULONG (WINAPI *ReleaseP)(void *);
-} ldr8p_vtbl;
 typedef struct { const ldr8p_vtbl *lpVtbl; } ldr8p;
 static ldr8p *loader_p(IUnknown *l)             /* the private interface, held by its private count */
 {

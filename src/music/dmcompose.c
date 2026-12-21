@@ -1707,28 +1707,11 @@ static void chord_from_key(composer *cp, dmc_chord *d, const dm_chord_key *k)
 }
 static void chord_free_subs_(dmc_chord *c) { for (dmc_subnode *x = c->subs, *y; x; x = y) { y = x->next; free(x->sub); free(x); } c->subs = NULL; }
 
-/* 774085da: the longest embellishment of a type (as the command numbers it) and groove level; S_FALSE without */
+/* the longest pattern of an embellishment (dms_style_emblength); S_FALSE without */
 static int style_emblength(const dms_style *st, unsigned type, unsigned level, uint32_t *mx)
 {
-    uint32_t mn = 0;
-    *mx = 0;
-    if (!st || !st->npatterns) return 1;
-    for (int k = 0; k < st->npatterns; k++) {
-        const dms_pattern *p = st->patterns[k];
-        int ok;
-        switch (type) {
-        case 0: ok = p->embellish == 0 && p->groovelo <= (uint8_t)level && (uint8_t)level <= p->groovehi; break;
-        case 1: ok = p->embellish == 1; break;
-        case 2: ok = p->embellish == 4; break;
-        case 3: ok = p->embellish == 2; break;
-        case 4: ok = p->embellish == 8; break;
-        default: ok = (p->embellish >> 8) && (uint16_t)(p->embellish >> 8) == (uint16_t)type; break;
-        }
-        if (!ok) continue;
-        if (*mx < p->measures) *mx = p->measures;
-        if (p->measures < mn || mn == 0) mn = p->measures;
-    }
-    return mn && *mx ? 0 : 1;
+    uint32_t mn;
+    return dms_style_emblength(st, type, level, &mn, mx) ? 0 : 1;
 }
 /* 7728219d: the segment's first tempo track's tempo at 0 */
 static int seg_tempo(dm_segment *s, double *t)

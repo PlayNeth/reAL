@@ -210,15 +210,6 @@ struct lclass {
     lentry *ecur;
     BOOL scanned;
 };
-typedef struct ldr8p_vtbl {
-    HRESULT (WINAPI *QueryInterface)(void *, REFIID, void **);
-    ULONG (WINAPI *AddRef)(void *);
-    ULONG (WINAPI *Release)(void *);
-    HRESULT (WINAPI *GetDynamicallyReferencedObject)(void *, IDirectMusicObject *, DMUS_OBJECTDESC *, REFIID, void **);
-    HRESULT (WINAPI *ReportDynamicallyReferencedObject)(void *, IDirectMusicObject *, IUnknown *);
-    ULONG (WINAPI *AddRefP)(void *);
-    ULONG (WINAPI *ReleaseP)(void *);
-} ldr8p_vtbl;
 struct loader {
     IDirectMusicLoader8 IDirectMusicLoader8_iface;
     const ldr8p_vtbl *p_vtbl;           /* IDirectMusicLoader8P (3939facd) */

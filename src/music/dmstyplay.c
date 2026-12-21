@@ -1573,6 +1573,24 @@ static int stytrack_getparam(const dm_track *t, stystate *S, int prm, mtime_t mt
     return DMUS_E_GET_UNSUPPORTED;
 }
 
+/* what the style and the motif track take alike (774129be, 7740e216) */
+static int styletrack_setcommon(dms_styletrack *T, int prm, const void *data)
+{
+    if (prm == PRM_ENABLETIMESIG) {
+        if (!T->tsset || !T->tsenabled) { T->tsset = 1; T->tsenabled = 1; return DM_OK; }
+        return DMUS_E_TYPE_DISABLED;
+    }
+    if (prm == PRM_DISABLETIMESIG) {
+        if (!T->tsset || T->tsenabled) { T->tsset = 1; T->tsenabled = 0; return DM_OK; }
+        return DMUS_E_TYPE_DISABLED;
+    }
+    if (prm == PRM_SEEDVAR) {
+        if (!data) return STY_E_POINTER;
+        T->seed = *(const int32_t *)data;
+        return DM_OK;
+    }
+    return DMUS_E_SET_UNSUPPORTED;
+}
 /* 774129be */
 static int stytrack_setparam(dm_track *t, int prm, mtime_t mt, void *data)
 {
@@ -1589,23 +1607,23 @@ static int stytrack_setparam(dm_track *t, int prm, mtime_t mt, void *data)
         T->gen++;
         return dms_styletrack_pchs(T);
     }
-    if (prm == PRM_ENABLETIMESIG) {
-        if (!T->tsset || !T->tsenabled) { T->tsset = 1; T->tsenabled = 1; return DM_OK; }
-        return DMUS_E_TYPE_DISABLED;
-    }
-    if (prm == PRM_DISABLETIMESIG) {
-        if (!T->tsset || T->tsenabled) { T->tsset = 1; T->tsenabled = 0; return DM_OK; }
-        return DMUS_E_TYPE_DISABLED;
-    }
-    if (prm == PRM_SEEDVAR) {
-        if (!data) return STY_E_POINTER;
-        T->seed = *(int32_t *)data;
-        return DM_OK;
-    }
-    return DMUS_E_SET_UNSUPPORTED;
+    return styletrack_setcommon(T, prm, data);
 }
 
 /* ------------------------------------------------------------------ the motif track (CMotifTrack, MotifTrackState) */
+/* a motif or pattern track's new state set to the track's pattern (the ends of 7740eaea and 77414673, the same) */
+static void motif_state_start(dm_perf *pf, sstrack *e, stystate *S, uint32_t segflags)
+{
+    dms_styletrack *T = e->t->data;
+    S->style = T->styles->style;
+    if (st_set_pattern(S, T->motif, 0) < 0 || st_mute_reset(S) < 0) { stytrack_endplay_state(S); return; }
+    S->pf = pf;
+    S->tsenabled = T->tsset ? T->tsenabled : (segflags & (SEGF_SECONDARY | SEGF_CONTROL)) == 0;
+    if (T->seed) st_seed(S, T->seed);
+    S->group = e->group;
+    st_audition(S, T->au_flags, T->au_part, &T->au_guid, T->au_byguid, T->au_all);
+    e->state = S;
+}
 /* 7740eaea: the state plays the track's pattern with the first style */
 static void motiftrack_initplay(dm_perf *pf, dm_segstate *ss, sstrack *e, uint32_t segflags)
 {
@@ -1616,14 +1634,7 @@ static void motiftrack_initplay(dm_perf *pf, dm_segstate *ss, sstrack *e, uint32
     S->group = 0xffffffff; S->newpat = 1; S->tsenabled = 1;
     S->chord = g_sty_m7;
     S->kind = TRK_MOTIF; S->ss = ss; S->vid = e->vid; S->ti = T;
-    S->style = T->styles->style;
-    if (st_set_pattern(S, T->motif, 0) < 0 || st_mute_reset(S) < 0) { stytrack_endplay_state(S); return; }
-    S->pf = pf;
-    S->tsenabled = T->tsset ? T->tsenabled : (segflags & (SEGF_SECONDARY | SEGF_CONTROL)) == 0;
-    if (T->seed) st_seed(S, T->seed);
-    S->group = e->group;
-    st_audition(S, T->au_flags, T->au_part, &T->au_guid, T->au_byguid, T->au_all);
-    e->state = S;
+    motif_state_start(pf, e, S, segflags);
 }
 
 /* 7740e0d8 / 7740e70b */
@@ -1693,20 +1704,7 @@ static int motiftrack_setparam(dm_track *t, int prm, void *data)
 {
     dms_styletrack *T = t->data;
     if (!T) return (int)0x88781162;
-    if (prm == PRM_ENABLETIMESIG) {
-        if (!T->tsset || !T->tsenabled) { T->tsset = 1; T->tsenabled = 1; return DM_OK; }
-        return DMUS_E_TYPE_DISABLED;
-    }
-    if (prm == PRM_DISABLETIMESIG) {
-        if (!T->tsset || T->tsenabled) { T->tsset = 1; T->tsenabled = 0; return DM_OK; }
-        return DMUS_E_TYPE_DISABLED;
-    }
-    if (prm == PRM_SEEDVAR) {
-        if (!data) return STY_E_POINTER;
-        T->seed = *(int32_t *)data;
-        return DM_OK;
-    }
-    return DMUS_E_SET_UNSUPPORTED;
+    return styletrack_setcommon(T, prm, data);
 }
 
 /* ------------------------------------------------------------------ the pattern track (CPatternTrack, PatternTrackState) */
@@ -1722,14 +1720,7 @@ static void patterntrack_initplay(dm_perf *pf, dm_segstate *ss, sstrack *e, uint
     S->gen = T->gen;
     S->kind = TRK_PATTERN; S->noinv = 1;
     S->ss = ss; S->vid = e->vid; S->ti = T;
-    S->style = T->styles->style;
-    if (st_set_pattern(S, T->motif, 0) < 0 || st_mute_reset(S) < 0) { stytrack_endplay_state(S); return; }
-    S->pf = pf;
-    S->tsenabled = T->tsset ? T->tsenabled : (segflags & (SEGF_SECONDARY | SEGF_CONTROL)) == 0;
-    if (T->seed) st_seed(S, T->seed);
-    S->group = e->group;
-    st_audition(S, T->au_flags, T->au_part, &T->au_guid, T->au_byguid, T->au_all);
-    e->state = S;
+    motif_state_start(pf, e, S, segflags);
 }
 
 /* 774140ad */
