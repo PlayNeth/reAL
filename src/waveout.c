@@ -808,6 +808,24 @@ static MMRESULT WINAPI w_mixeropen(LPHMIXER ph, UINT id, DWORD_PTR cb, DWORD_PTR
     return o_mixeropen(ph, id, cb, inst, flags);
 }
 
+/* the rest that take a waveOut handle in a mixer's place: with one of reAL's, the first device's, as mixerGetID */
+#define MIXER_FN(name) \
+    static MMRESULT (WINAPI *o_##name)(HMIXEROBJ, void *, DWORD); \
+    static MMRESULT WINAPI w_##name(HMIXEROBJ obj, void *p, DWORD flags) \
+    { \
+        if (mixer_is_ours(flags, (UINT_PTR)obj)) return o_##name((HMIXEROBJ)(UINT_PTR)0, p, flags & ~MIXER_OBJECTF_HANDLE); \
+        if ((flags & MIXER_OBJECTF_TYPEMASK) == MIXER_OBJECTF_WAVEOUT && p && sys_id((UINT_PTR)obj)) \
+            return MMSYSERR_BADDEVICEID; \
+        return o_##name(obj, p, flags); \
+    }
+MIXER_FN(mixerGetLineInfoA)
+MIXER_FN(mixerGetLineInfoW)
+MIXER_FN(mixerGetLineControlsA)
+MIXER_FN(mixerGetLineControlsW)
+MIXER_FN(mixerGetControlDetailsA)
+MIXER_FN(mixerGetControlDetailsW)
+MIXER_FN(mixerSetControlDetails)
+
 /* ------------------------------------------------------------------ binding (winmm.dll, reAL's proxy) */
 static const struct { const char *name; void *fn; void **orig; } s_fns[] = {
     { "waveOutGetNumDevs", (void *)w_getnumdevs, (void **)&o_getnumdevs },
@@ -833,6 +851,13 @@ static const struct { const char *name; void *fn; void **orig; } s_fns[] = {
     { "waveOutMessage", (void *)w_message, (void **)&o_message },
     { "mixerOpen", (void *)w_mixeropen, (void **)&o_mixeropen },
     { "mixerGetID", (void *)w_mixergetid, (void **)&o_mixergetid },
+    { "mixerGetLineInfoA", (void *)w_mixerGetLineInfoA, (void **)&o_mixerGetLineInfoA },
+    { "mixerGetLineInfoW", (void *)w_mixerGetLineInfoW, (void **)&o_mixerGetLineInfoW },
+    { "mixerGetLineControlsA", (void *)w_mixerGetLineControlsA, (void **)&o_mixerGetLineControlsA },
+    { "mixerGetLineControlsW", (void *)w_mixerGetLineControlsW, (void **)&o_mixerGetLineControlsW },
+    { "mixerGetControlDetailsA", (void *)w_mixerGetControlDetailsA, (void **)&o_mixerGetControlDetailsA },
+    { "mixerGetControlDetailsW", (void *)w_mixerGetControlDetailsW, (void **)&o_mixerGetControlDetailsW },
+    { "mixerSetControlDetails", (void *)w_mixerSetControlDetails, (void **)&o_mixerSetControlDetails },
 };
 
 static int wave_init(HMODULE sys)

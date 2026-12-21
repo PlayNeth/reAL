@@ -111,6 +111,7 @@ struct dm_host {
     msynth *syn;
     dls_port *dls;
     wavesrev *rev;
+    float wet_to[2], wet_at[2];  /* the reverb's sides' volume (midiOutSetVolume): wanted, reached */
     uint32_t rate;
     rl_device *dev;
     rl_buffer *dry, *wet;
@@ -408,6 +409,18 @@ static void hb_reap(dm_host *h)
         IDirectSoundBuffer8_Release(b);
     }
 }
+/* midiOutSetVolume's two sides on the reverb's: its send is one, at full volume, so what still rings follows a change
+ * too.  A change goes over the block (no step) */
+static void wet_sides(dm_host *h, int16_t *v, uint32_t n)
+{
+    for (int c = 0; c < 2; c++) {
+        const float a = h->wet_at[c], b = h->wet_to[c];
+        if (a == 1.0f && b == 1.0f) continue;
+        for (uint32_t i = 0; i < n; i++)
+            v[2 * i + c] = (int16_t)lrintf((float)v[2 * i + c] * (a + (b - a) * (float)(i + 1) / (float)n));
+        h->wet_at[c] = b;
+    }
+}
 static void sink_pass(dm_host *h)
 {
     DWORD play = 0, wr = 0;
@@ -485,6 +498,7 @@ static void sink_pass(dm_host *h)
                 for (uint32_t i = 0; i < n; i++) v[2 * i] = v[2 * i + 1] = a[i];
                 if (h->noreverb) memset(v, 0, n * 4);
                 else wavesrev_stereo16(h->rev, v, n);
+                wet_sides(h, v, n);
                 write_buffer(x->b, at, v, n, 2);
                 break;
             }
@@ -599,6 +613,7 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
     dls_sink sk = { sink_dl, sink_ul };
     h->dls = dls_port_new(&sk, h);
     h->rev = wavesrev_new(h->rate);
+    h->wet_to[0] = h->wet_to[1] = h->wet_at[0] = h->wet_at[1] = 1.0f;
     h->dry = make_buffer(h);
     h->wet = make_buffer(h);
     if (!h->syn || !h->dls || !h->rev || !h->dry || !h->wet) { dm_host_free(h); return NULL; }
@@ -739,12 +754,15 @@ void dm_host_set_volume(dm_host *h, int32_t mb)
 {
     host_enter(h);
     msynth_set_gain(h->syn, mb);
+    h->wet_to[0] = h->wet_to[1] = 1.0f;
     host_leave(h);
 }
 void dm_host_set_lr_volume(dm_host *h, int32_t mb_l, int32_t mb_r)
 {
     host_enter(h);
     msynth_set_lr_gain(h->syn, mb_l, mb_r);
+    h->wet_to[0] = mb_l > -9600 ? (float)pow(10.0, (double)mb_l / 2000.0) : 0.0f;
+    h->wet_to[1] = mb_r > -9600 ? (float)pow(10.0, (double)mb_r / 2000.0) : 0.0f;
     host_leave(h);
 }
 

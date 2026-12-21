@@ -2435,12 +2435,8 @@ void msynth_set_lr_gain(msynth *s, int32_t mb_l, int32_t mb_r)
 {
     s->gain_l = mb_l;
     s->gain_r = mb_r;
-    if (mb_l == mb_r) s->gain = mb_l;
-    else {
-        double lin = 0.5 * (pow(10.0, (double)mb_l / 2000.0) + pow(10.0, (double)mb_r / 2000.0));
-        int32_t avg = lin > 0.0 ? (int32_t)(2000.0 * log10(lin)) : -9600;
-        s->gain = avg < -9600 ? -9600 : avg;
-    }
+    /* the mono sends at full volume: the host sets the sides' on what the reverb makes of them */
+    s->gain = s->stereo ? 0 : mb_l > mb_r ? mb_l : mb_r;
     for (uint32_t i = 0; i < s->ncl; i++) s->cl[i]->gain = s->gain;
 }
 

@@ -6,13 +6,14 @@
 Every export is a jump through g_fn[i].  Each entry starts out at a stub that asks proxy.c where the call goes
 (proxy_target) and jumps there: an export may be called before the proxy's DllMain has filled the table (the real
 winmm's own imports, while it loads), and the ones reAL may take over (waveOut*, midiOut*, midiStream*,
-mciSendCommand*, mciSendString*) stay there until reAL is bound, on their first call.  The others DllMain points
-straight at the system winmm's function.  An export the system's winmm lacks (Wine has no WOW thunks) answers
-MMSYSERR_NOTSUPPORTED, popping its arguments where their size is known."""
+mciSendCommand*, mciSendString*, the mixer* that take a waveOut handle) stay there until reAL is bound, on their
+first call.  The others DllMain points straight at the system winmm's function.  An export the system's winmm lacks
+(Wine has no WOW thunks) answers MMSYSERR_NOTSUPPORTED, popping its arguments where their size is known."""
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROUTED = ('waveOut', 'midiOut', 'midiStream', 'mciSendCommand', 'mciSendString', 'mixerOpen', 'mixerGetID')
+ROUTED = ('waveOut', 'midiOut', 'midiStream', 'mciSendCommand', 'mciSendString', 'mixerOpen', 'mixerGetID',
+          'mixerGetLineInfo', 'mixerGetLineControls', 'mixerGetControlDetails', 'mixerSetControlDetails')
 # stdcall argument bytes of the exports Wine's winmm lacks
 ARGS = {'NotifyCallbackData': 20, 'WOW32DriverCallback': 28, 'WOW32ResolveMultiMediaHandle': 24, 'WOWAppExit': 4,
         'mmDrvInstall': 16}
