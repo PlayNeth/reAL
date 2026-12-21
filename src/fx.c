@@ -623,7 +623,7 @@ static HRESULT WINAPI ip_Clone(IMediaObjectInPlace *i, IMediaObjectInPlace **out
     unsigned int cw = rl_fpu_enter();
     EnterCriticalSection(&This->cs);
     dsfx_get_all(This->fx, p);
-    if (This->kind != DSFX_I3DL2) dsfx_copy_envelopes(n->fx, This->fx);
+    dsfx_copy_envelopes(n->fx, This->fx);       /* (the I3DL2 one's too: XP's dsdmo 6ca665cc) */
     dsfx_set_all(n->fx, p);
     if (This->kind == DSFX_I3DL2) {
         int32_t q = 0;

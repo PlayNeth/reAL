@@ -28,6 +28,12 @@ int i3dl2_set_format(i3dl2 *r, unsigned tag, unsigned channels, unsigned rate, u
 /* IMediaParams::SetParam / GetParam (13 parameters: the DSFXI3DL2Reverb fields, then the quality) */
 int i3dl2_set_param(i3dl2 *r, int index, float v);
 float i3dl2_get_param(const i3dl2 *r, int index);
+/* the value GetParam, GetAllParameters and what is built on them (SetQuality, a format set) read, without the effect
+ * set to it: IMediaParams' envelopes (dsfx.c) keep the newest segment's end there */
+void i3dl2_store_param(i3dl2 *r, int index, float v);
+/* a bit for each parameter stored by the original's own code (SetParam, SetAllParameters, SetPreset, SetQuality, a
+ * format set) since the last call: SetAllParameters stops at the first one refused */
+uint32_t i3dl2_take_stored(i3dl2 *r);
 /* IDirectSoundFXI3DL2Reverb */
 int i3dl2_set_all(i3dl2 *r, const void *params);       /* DSFXI3DL2Reverb, 48 bytes */
 int i3dl2_get_all(i3dl2 *r, void *params);

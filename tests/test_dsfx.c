@@ -38,10 +38,36 @@ static int self_test(void)
     dsfx_process_at(f, pcm, 4410, 5000000);
     int32_t all[12] = { 0 };
     dsfx_get_all(f, all);
-    if (all[0] <= -10000 || all[0] >= 0) { printf("FAIL i3dl2 env Room=%d\n", all[0]); fails++; }
+    /* GetAllParameters gives GetParam's values, the newest segment's end, not the moment's (which the sound has:
+     * the object's own Room, +0x1f8) */
+    if (all[0] != 0) { printf("FAIL i3dl2 env GetAll Room=%d\n", all[0]); fails++; }
+    uint8_t obj[0x4c8];
+    float room;
+    dsfx_i3dl2_object(f, obj);
+    memcpy(&room, obj + 0x1f8, 4);
+    if (!(room > -10000.0f && room < 0.0f)) { printf("FAIL i3dl2 env Room of the moment=%f\n", room); fails++; }
 
     dsfx *c = dsfx_new(DSFX_I3DL2);
     if (!c || dsfx_copy_envelopes(c, f) < 0 || dsfx_get_param(c, 0) != 0.0f) fails++;
+    dsfx_free(c);
+    /* a clone made as IMediaObjectInPlace::Clone makes it, and a format set, keep the end's value */
+    c = dsfx_new(DSFX_I3DL2);
+    if (!c || dsfx_copy_envelopes(c, f) < 0 || dsfx_set_all(c, all) < 0 || dsfx_set_format(c, 1, 2, 22050, 16) < 0) fails++;
+    if (dsfx_get_param(c, 0) != 0.0f) { printf("FAIL i3dl2 clone Room=%f\n", dsfx_get_param(c, 0)); fails++; }
+    memset(all, 0xff, sizeof(all));
+    dsfx_get_all(c, all);
+    if (all[0] != 0) { printf("FAIL i3dl2 clone GetAll Room=%d\n", all[0]); fails++; }
+    /* SetAllParameters refused part way (a DecayTime out of range): the ones before it are set, GetParam says so */
+    all[0] = -500; all[1] = -600;
+    float bad = 1000.0f;
+    memcpy(&all[3], &bad, 4);
+    if (dsfx_set_all(c, all) >= 0) { printf("FAIL i3dl2 DecayTime 1000 taken\n"); fails++; }
+    int32_t got[12];
+    dsfx_get_all(c, got);
+    if (dsfx_get_param(c, 0) != -500.0f || dsfx_get_param(c, 1) != -600.0f || got[0] != -500 || got[1] != -600) {
+        printf("FAIL i3dl2 SetAll refused: GetParam %f %f, GetAll %d %d\n", dsfx_get_param(c, 0), dsfx_get_param(c, 1), got[0], got[1]);
+        fails++;
+    }
     dsfx_free(c);
 
     if (dsfx_flush_envelope(f, 0, 0, 10000000) < 0 || dsfx_get_param(f, 0) != -1000.0f) fails++;

@@ -42,6 +42,7 @@ struct i3dl2 {
     uint32_t fixes;
     uint32_t pv[NPARAMS];           /* CParams' values (float bits), once set */
     uint8_t pset[NPARAMS];
+    uint32_t stored;                /* the ones the original's code stored since i3dl2_take_stored */
     uint32_t size;                  /* arena bytes from I3_BASE */
     uint32_t top;                   /* the heap's end */
     blk *freel; uint32_t nfree, capfree;
@@ -142,7 +143,7 @@ static void f_6ca58e70(i3m *c)
     i3dl2 *r = of(c);
     uint32_t i = M32(c->esp + 8), v = M32(c->esp + 12);
     if (i >= NPARAMS) c->eax = 0x80070057u;
-    else { r->pv[i] = v; r->pset[i] = 1; c->eax = 0; }
+    else { r->pv[i] = v; r->pset[i] = 1; r->stored |= 1u << i; c->eax = 0; }
     c->esp += 16;
 }
 /* the parameter table (6ca6a1e0): 0x9c bytes an entry, the neutral (default) value at +0x14 */
@@ -277,6 +278,19 @@ float i3dl2_get_param(const i3dl2 *r, int i)
     float v;
     memcpy(&v, &b, 4);
     return v;
+}
+
+void i3dl2_store_param(i3dl2 *r, int i, float v)
+{
+    if (i < 0 || i >= NPARAMS) return;
+    memcpy(&r->pv[i], &v, 4);
+    r->pset[i] = 1;
+}
+uint32_t i3dl2_take_stored(i3dl2 *r)
+{
+    uint32_t m = r->stored;
+    r->stored = 0;
+    return m;
 }
 
 int i3dl2_set_all(i3dl2 *r, const void *p)

@@ -1014,9 +1014,17 @@ static void waves_process(dsfx *f, void *data, uint32_t n)
 }
 
 static void record(dsfx *f, int i, float v);
-static void i3dl2_sync(dsfx *f, int n)
+/* the I3DL2 reverb keeps its parameters' values itself (i3dl2.c): each it stored is SetParam's, kept as the others' */
+static void i3dl2_sync(dsfx *f, uint32_t which)
 {
-    for (int i = 0; i < n; i++) record(f, i, i3dl2_get_param(f->u.i3, i));
+    for (int i = 0; i < 13; i++) if (which & (1u << i)) record(f, i, i3dl2_get_param(f->u.i3, i));
+}
+#define I3DL2_ALL 0x1fffu
+/* p[i] changed by an envelope: what the I3DL2 reverb reads its value from too */
+static void keep(dsfx *f, int i, float v)
+{
+    f->p[i] = v;
+    if (f->kind == DSFX_I3DL2) i3dl2_store_param(f->u.i3, i, v);
 }
 
 /* ------------------------------------------------------------------ the common part */
@@ -1028,7 +1036,8 @@ dsfx *dsfx_new(int kind)
     f->kind = kind;
     if (kind == DSFX_I3DL2) {           /* its parameters are the translated original's */
         if (!(f->u.i3 = i3dl2_new(0))) { free(f); return NULL; }
-        i3dl2_sync(f, s_nparams[kind]);
+        i3dl2_sync(f, I3DL2_ALL);
+        i3dl2_take_stored(f->u.i3);
         return f;
     }
     switch (kind) {
@@ -1063,7 +1072,7 @@ void dsfx_set_fixes(dsfx *f, uint32_t fixes)
     if (f->kind == DSFX_I3DL2 && (fixes & DSFX_FIX_I3DL2_QUALITY) && !(f->fixes & DSFX_FIX_I3DL2_QUALITY)) {
         uint32_t fx = I3DL2_FIX_QUALITY;    /* made again with the fix: only before anything is set */
         i3dl2 *n = i3dl2_new(fx);
-        if (n) { i3dl2_free(f->u.i3); f->u.i3 = n; i3dl2_sync(f, 13); }
+        if (n) { i3dl2_free(f->u.i3); f->u.i3 = n; i3dl2_sync(f, I3DL2_ALL); i3dl2_take_stored(n); }
     }
     if (f->kind == DSFX_I3DL2)
         i3dl2_set_fixes(f->u.i3, (fixes & DSFX_FIX_I3DL2_RING ? I3DL2_FIX_RING : 0) |
@@ -1075,7 +1084,7 @@ int dsfx_i3dl2_set_preset(dsfx *f, uint32_t p)
 {
     if (f->kind != DSFX_I3DL2) return DSFX_E_INVALIDARG;
     int hr = i3dl2_set_preset(f->u.i3, p);
-    if (hr >= 0) i3dl2_sync(f, 12);
+    i3dl2_sync(f, i3dl2_take_stored(f->u.i3));
     return hr;
 }
 int dsfx_i3dl2_get_preset(dsfx *f, uint32_t *p) { return f->kind == DSFX_I3DL2 ? i3dl2_get_preset(f->u.i3, p) : DSFX_E_INVALIDARG; }
@@ -1083,7 +1092,7 @@ int dsfx_i3dl2_set_quality(dsfx *f, int32_t q)
 {
     if (f->kind != DSFX_I3DL2) return DSFX_E_INVALIDARG;
     int hr = i3dl2_set_quality(f->u.i3, q);
-    if (hr >= 0) record(f, 12, i3dl2_get_param(f->u.i3, 12));
+    i3dl2_sync(f, i3dl2_take_stored(f->u.i3));
     return hr;
 }
 void dsfx_i3dl2_frame(dsfx *f, uint32_t fn, void *out) { if (f->kind == DSFX_I3DL2) i3dl2_frame(f->u.i3, fn, out); }
@@ -1104,8 +1113,8 @@ int dsfx_set_format(dsfx *f, unsigned tag, unsigned ch, unsigned rate, unsigned 
         int hr = i3dl2_set_format(f->u.i3, tag, ch, rate, bits);
         if (hr >= 0) {
             f->tag = tag; f->ch = ch; f->rate = rate; f->bits = bits; f->is8 = bits == 8; f->hasfmt = 1;
-            i3dl2_sync(f, 13);
         }
+        i3dl2_sync(f, i3dl2_take_stored(f->u.i3));      /* (Init's GetAllParameters and SetAllParameters) */
         return hr;
     }
     f->tag = tag; f->ch = ch; f->rate = rate; f->bits = bits; f->is8 = bits == 8; f->hasfmt = 1;
@@ -1178,7 +1187,9 @@ int dsfx_set_param(dsfx *f, int i, float v)
      * I3DL2 reverb (its own range checks in i3dl2.inc pass it too) would run on it for good */
     if (v != v) return DSFX_E_INVALIDARG;
     int hr = apply(f, i, &v);
-    if (hr >= 0) record(f, i, v);
+    if (f->kind == DSFX_I3DL2) i3dl2_sync(f, i3dl2_take_stored(f->u.i3));   /* (more than this one when the quality goes
+                                                                             * on as SetQuality) */
+    else if (hr >= 0) record(f, i, v);
     return hr;
 }
 float dsfx_get_param(const dsfx *f, int i)
@@ -1201,7 +1212,7 @@ int dsfx_add_envelope(dsfx *f, int i, uint32_t n, const dsfx_envseg *segs)
         e->next = f->env[i];
         f->env[i] = e;
         f->active |= 1u << i;
-        f->p[i] = e->s.v1;
+        keep(f, i, e->s.v1);
     }
     return DSFX_OK;
 }
@@ -1217,7 +1228,7 @@ int dsfx_copy_envelopes(dsfx *dst, const dsfx *src)
             (*pp)->s = n->s; (*pp)->next = NULL;
             pp = &(*pp)->next;
         }
-        dst->p[i] = src->p[i];
+        keep(dst, i, src->p[i]);
     }
     return DSFX_OK;
 }
@@ -1231,7 +1242,7 @@ int dsfx_flush_envelope(dsfx *f, int i, int64_t start, int64_t end)
         if (e->s.start >= start && e->s.end <= end) { *pp = e->next; free(e); }
         else pp = &e->next;
     }
-    f->p[i] = f->env[i] ? f->env[i]->s.v1 : s_ranges[f->kind][i].def;
+    keep(f, i, f->env[i] ? f->env[i]->s.v1 : s_ranges[f->kind][i].def);
     return DSFX_OK;
 }
 /* 10018ac0 UpdateActiveParams: each parameter with an envelope set to its value at t (the effect's SetParam, nothing
@@ -1265,6 +1276,10 @@ static void update_params(dsfx *f, int64_t t)
         }
         apply(f, i, &v);
     }
+    /* the values of the moment aren't kept (XP's dsdmo: 6ca66660, not SetParam's 6ca66630): the I3DL2 reverb's calls
+     * go through SetParam, so its values are put back */
+    if (f->kind == DSFX_I3DL2 && i3dl2_take_stored(f->u.i3))
+        for (int i = 0; i < 13; i++) i3dl2_store_param(f->u.i3, i, f->p[i]);
 }
 int dsfx_params_size(int kind)
 {
@@ -1282,7 +1297,7 @@ int dsfx_set_all(dsfx *f, const void *params)
         static const int fl[] = { 2, 3, 4, 6, 8, 9, 10, 11 };
         for (int k = 0; k < 8; k++) { float v; memcpy(&v, &w[fl[k]], 4); if (v != v) return DSFX_E_INVALIDARG; }
         hr = i3dl2_set_all(f->u.i3, params);
-        if (hr >= 0) i3dl2_sync(f, 12);
+        i3dl2_sync(f, i3dl2_take_stored(f->u.i3));      /* (refused part way, the ones before it are set) */
         return hr;
     }
     case DSFX_GARGLE:                   /* 10015ae0 */
