@@ -1594,6 +1594,26 @@ mistakes of reAL's own, so none behind `fixes`:
   `midi=on`, `midireverb=on`, `waveout=on`); 2.5.1 fails the first two.
 - `cmss3.c` refuses to build with -ffast-math (build.sh never did): the FFT's sign flips are dropped and it is noise.
 
+### The I3DL2 reverb on SSE2, and shared code (2.5.2)
+
+- **I3DL2 reverb** (`src/i3dl2_sse2.inc`, `src/i3dl2_sse2.h`, `tools/i3dl2/asm2c.py --sse2`): the six process kernels
+  (and `6ca5c020`) are generated a second time as plain C on SSE2 doubles.  The original's x87 runs at 53-bit
+  precision, which is a double's, so every operation rounds the same.  What the emulated machine worked out as it ran
+  (the x87 stack's top, the flags, the stack frame) the generator works out.  The samples and the whole state are the
+  original's bit for bit (which NaN a NaN is aside): `tests/test_i3dl2.c` compares them with the x87 kernels (now built only with
+  `-DI3DL2_REFERENCE`) over formats, qualities, presets, rates, uneven blocks, the fixes on and
+  off, NaN, infinite and denormal input, and parameters changed as it plays.
+  8 to 13 times faster (16-bit stereo at 48 kHz, quality 2: 363 -> 46 us per 10 ms), and dsound.dll is 240 KB smaller.
+  Denormals are kept, as the x87 keeps them (MXCSR set around the kernels).
+- **Measured and left alone:** HRTF (32 voices: 177 us per 10 ms, where its multiplies and adds by themselves take
+  176: only fewer taps would make it cheaper); 24-bit stereo sources (at best 0.03% of a core per voice to gain).
+- **Repeated code merged, nothing changed but the log:** the device's freeing (`device.c`), the end of a mix
+  (`mixcore.c`), the EAX log's values (`bufferprop.c`; the vectors and level / ratio pairs of EAX 4's sources and reverbs are
+  written now too),
+  a track's play flags (`dmstate.c`), the style and motif tracks' SetParam and the motif and pattern tracks' start
+  (`dmstyplay.c`), the embellishment lengths (`dms_style_emblength`), the loader's private interface (`dmldr.h`).
+  Blocks that are alike because Microsoft's functions are (the script manager's calls) stay apart, as they are there.
+
 ### Clicks in Condemned and F.E.A.R. (panned reverb)
 
 Reported: in Condemned and F.E.A.R., turning the camera while someone talks clicks / pops, mostly as the voice
