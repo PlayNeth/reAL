@@ -88,7 +88,8 @@ int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out
         f->delay[0] = rdf(p) * (float)ratio;
         f->delay[1] = rdf(p + 4) * (float)ratio;
         for (int ch = 0; ch < 2; ch++) {    /* (a file's delay inside the history the convolution reads) */
-            const float dmax = (float)(RL_HRTF_HIST - RL_HRTF_MAX_TAPS - 1);
+            const float dmax = (float)(RL_HRTF_HIST - RL_HRTF_MAX_TAPS - 1 - 3);   /* (3: up to 4 samples go in before
+                                                                             * the first of them is convolved) */
             uint32_t u;                     /* (NaN by its bits: fast math folds the comparisons) */
             memcpy(&u, &f->delay[ch], 4);
             __asm__("" : "+r"(u));
@@ -216,6 +217,7 @@ static inline void conv(const rl_hrtf_voice *v, const rl_hrtf_filter *f, uint32_
 int rl_hrtf_render(rl_hrtf_voice *v, const rl_hrtf_set *s, const float *in, float *out, uint32_t frames)
 {
     const uint32_t mask = RL_HRTF_HIST - 1, taps = s->taps;
+    if (!frames) return 1;                  /* (a pending crossfade would write one) */
     /* silence on a history of silence: every window the convolution reads is zero, so the output is exactly zero;
      * only what the block would have moved moves (the write position, a pending crossfade, which ends within a
      * block) */

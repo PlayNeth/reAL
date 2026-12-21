@@ -298,7 +298,10 @@ static HRESULT WINAPI dsb_GetStatus(IDirectSoundBuffer8 *iface, LPDWORD status)
     rl_buffer_lock(This);
     if (This->is_primary) {
         /* no location (ALchemy 0x1001dda0, and Windows') */
-        if (This->dev->primary_playing || This->dev->playing) s = DSBSTATUS_PLAYING | DSBSTATUS_LOOPING;
+        BOOL playing = This->dev->primary_playing;
+        for (rl_buffer *b = This->dev->playing; b && !playing; b = b->next_playing)
+            playing = b->voice.playing;     /* (not one stopped, still in the list for CMSS-3D's tail) */
+        if (playing) s = DSBSTATUS_PLAYING | DSBSTATUS_LOOPING;
         LeaveCriticalSection(&This->dev->lock);
         *status = s;
         return DS_OK;

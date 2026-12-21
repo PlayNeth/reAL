@@ -294,7 +294,7 @@ static void mix(rl_device *dev, UINT32 frames)
     while (b) {
         rl_buffer *next = b->next_playing;
         const uint32_t from = b->is_primary ? rl_voice_cursor_bytes(&b->voice) : 0;
-        if (b->fx) rl_buffer_fx_run(b, frames, dev->out_rate);
+        if (b->fx && b->voice.playing) rl_buffer_fx_run(b, frames, dev->out_rate);  /* (not one only draining CMSS-3D's tail) */
         float *to = dev->mixbuf;
         if (b->unlimited) {
             if (!post) { memset(dev->postbuf, 0, frames * nch * sizeof(float)); post = TRUE; }

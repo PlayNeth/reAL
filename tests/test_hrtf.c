@@ -108,6 +108,35 @@ int main(void)
     }
     printf("render az 80: L %.1f dB, R %.1f dB\n", 10 * log10(l / N), 10 * log10(rr / N));
     CHECK(finite && rr > 4 * l, "render");
+    /* a file's delays past the history are brought inside it: a block (4 samples at a time) and sample by sample agree */
+    {
+        enum { T = RL_HRTF_MAX_TAPS };          /* (the longest filter reaches furthest back) */
+        uint8_t set[20 + 8 + 8 + 8 * T], *p = set;
+        const uint32_t hd[3] = { 48000, T, 1 }, naz = 1;
+        const float el = 0.0f, far[2] = { 5000.0f, 5000.0f }, one = 1.0f, none = 0.0f;
+        memcpy(p, "RLHRTF01", 8); p += 8;
+        memcpy(p, hd, 12); p += 12;
+        memcpy(p, &el, 4); memcpy(p + 4, &naz, 4); p += 8;
+        memcpy(p, far, 8); p += 8;
+        for (int k = 0; k < 2 * T; k++) { memcpy(p, k % T == T - 1 ? &one : &none, 4); p += 4; }
+        rl_hrtf_set t;
+        CHECK(rl_hrtf_load(&t, set, (uint32_t)(p - set), 48000), "a set of one direction");
+        rl_hrtf_voice *x = calloc(1, sizeof(*x)), *y = calloc(1, sizeof(*y));
+        float *o2 = calloc(2 * N, sizeof(float));
+        rl_hrtf_lookup(&t, 0.0f, 0.0f, &a);
+        CHECK(a.delay[0] + (float)t.taps + 3.0f <= (float)RL_HRTF_HIST, "delay %.1f is past the history", a.delay[0]);
+        rl_hrtf_voice_reset(x); rl_hrtf_voice_set(x, &a);
+        rl_hrtf_voice_reset(y); rl_hrtf_voice_set(y, &a);
+        memset(out, 0, 2 * N * sizeof(float));
+        CHECK(rl_hrtf_render(x, &t, in, out, 0) == 1 && out[0] == 0.0f && out[1] == 0.0f, "a block of nothing wrote");
+        rl_hrtf_render(x, &t, in, out, N);
+        for (int i = 0; i < N; i++) rl_hrtf_render(y, &t, in + i, o2 + 2 * i, 1);
+        double d = 0;
+        for (int i = 2048; i < 2 * N; i++) if (fabs(out[i] - o2[i]) > d) d = fabs(out[i] - o2[i]);
+        CHECK(d < 1e-5, "far delay: a block and single samples differ by %g", d);
+        free(x); free(y); free(o2);
+        rl_hrtf_free(&t);
+    }
     free(in); free(out); free(v);
     rl_hrtf_free(&s);
 

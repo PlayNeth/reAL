@@ -11,6 +11,12 @@
 #include <emmintrin.h>
 #endif
 
+/* build.sh builds this file without fast math, and it has to stay so: with no signed zeros the compiler drops the FFT's
+ * sign flips (the -0.0f masks) and the output is noise */
+#ifdef __FAST_MATH__
+#error "cmss3.c: build without -ffast-math"
+#endif
+
 #include "cmss3_tables.h"
 
 #define FFT_N   1024u         /* STFT size (+0x36218) */

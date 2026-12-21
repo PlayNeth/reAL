@@ -711,6 +711,8 @@ HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl
     b->voice.hist = 0;
     b->voice.playing = 0;
     b->voice.looping = 0;
+    b->voice.cmss_draining = 0;
+    b->voice.cmss_tail = 0;
     b->voice.notifies = NULL;
     b->voice.n_notifies = 0;
     b->volume = src->volume;
