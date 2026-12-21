@@ -1555,7 +1555,7 @@ isn't the object's changes is changed unconditionally; what a game could see is 
   - I3DL2 `IMediaParams` and `IMediaParamInfo` (`fx.c`, `dsfx.c`): exposed on `DSFX_I3DL2` using XP's `dsdmo.dll`
     parameter descriptors (`0x6ca6a1e0`) and 3 ms envelope quanta.
   - `midiOutSetVolume` stereo balance (`midihook.c`, `dmhost.c`, `msynth.c`): left and right volumes are applied
-    separately to the left and right channels (`msynth_set_lr_gain`), with linear-average level on mono/send buses.
+    separately to the left and right channels (`msynth_set_lr_gain`), the mono sends at full volume (2.5.2; see below).
   - `mixerOpen` / `mixerGetID` on reAL `waveOut` handles (`winmm/gen.py`, `waveout.c`): routed lazily and remapped from
     `MIXER_OBJECTF_HWAVEOUT` to device `0` with `MIXER_OBJECTF_WAVEOUT` on the system `winmm.dll`.
   - MMX mixer long-loop wrap past $2^{19}$ samples (`msynth.h`, `msynth.c`, `dmhost.c`): `dmsynth.dll` (`0x6cf42cb7`)
@@ -1564,6 +1564,34 @@ isn't the object's changes is changed unconditionally; what a game could see is 
   - DX6 segment `DMUS_S_LAST_TOOL` handling (`dmi.h`, `dmcomseg.c`, `dmcomtrk.c`, `dmstate.c`, `dmperf.c`): `seg_qi`
     and `ss_create` track the segment interface version (`0` for DX6 `IDirectMusicSegment`, `2`/`8` for `Segment2`/`8`),
     and `ss_stamp` checks `ss->version == 0` (`7731606a`) instead of `pf->dxver == 0`.
+
+### Fixes for 2.5.0 and 2.5.1 (for 2.5.2)
+
+Against 2.4.0, with the captures of tools/re: the 2.5.1 fast paths give the same sound (mixer 156 dB, CMSS-3D 135 dB,
+upmixer, integer output and the synth identical, HRTF 149 dB, virtualiser 112 dB and up).  What was wrong, all of it
+mistakes of reAL's own, so none behind `fixes`:
+- **I3DL2 reverb's envelopes** (`i3dl2.c`, `dsfx.c`, `fx.c`): the reverb keeps its parameter values itself, apart from
+  the envelope lists, and the two went out of step.  XP's dsdmo has one store: SetParam (`6ca66630`) keeps its value,
+  an envelope's value of the moment (`6ca66660`) isn't kept, GetAllParameters (`6ca5a890`) reads the store.  So, now:
+  GetAllParameters gives the newest segment's end as GetParam does (it gave the moment's value); Clone (`6ca664e0`)
+  and a format set keep it (it went back to the old value); a SetAllParameters refused part way shows in GetParam;
+  SetQuality and SetPreset record what they set.  `tests/test_dsfx.c --self`.
+- **CMSS-3D's tail** (`device.c`, `buffer8.c`, `buffer.c`): a stopped buffer's effects ran on through the ~43 ms its
+  tail drains; the primary's GetStatus said PLAYING until then.
+- **Segment trigger tracks** (`dmcompattern.c`): the segment is asked for as IDirectMusicSegment, as Microsoft's
+  (`77323566`).  As IDirectMusicSegment8 it raised the version of a DirectX 6 game's own segment.  The same where a
+  segment or performance is given by another of its interfaces (`unsafe_segment`, `perf_from_unknown`).
+- **midiOutSetVolume with one side lower, `midireverb=on`** (`msynth.c`, `dmhost.c`): the reverb came out of both
+  sides, and what still rang kept its old volume.  The send is at full volume now, and the sides' volumes are set on
+  the reverb's output.
+- **HRTF** (`hrtf.c`): with a 256-tap filter and the longest delay, the 4-at-a-time path wrote over samples it still
+  needed (a file's set only; the built-in one is far from it); a block of 0 frames with a change pending wrote one.
+- **Mixer calls with a waveOut handle** (`waveout.c`, `winmm/gen.py`): mixerGetLineInfo, mixerGetLineControls,
+  mixerGetControlDetails and mixerSetControlDetails with one of reAL's handles, as mixerOpen and mixerGetID; the
+  ids reAL doesn't list are BADDEVICEID there too.
+- `tests/voltest.c` checks the primary's status, the MIDI volume's sides and the mixer calls (reAL.ini: `cmss=on`,
+  `midi=on`, `midireverb=on`, `waveout=on`); 2.5.1 fails the first two.
+- `cmss3.c` refuses to build with -ffast-math (build.sh never did): the FFT's sign flips are dropped and it is noise.
 
 ### Clicks in Condemned and F.E.A.R. (panned reverb)
 
