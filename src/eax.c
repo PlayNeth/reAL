@@ -4,6 +4,7 @@
  * ALchemy stores them, the rest is done in double (ALchemy runs the FPU at 53-bit precision).  Build
  * this file without -ffast-math. */
 #include "eax.h"
+#include "dsp_util.h"
 #include <math.h>
 #include <string.h>
 
@@ -12,11 +13,7 @@
 /* ------------------------------------------------------------------ shared helpers */
 
 /* millibels -> linear as ALchemy does it everywhere: 2^(log2(10) * (float)(mb * 0.0005)) */
-static float mb_lin(int32_t mb)
-{
-    float x = (float)((double)mb * 0.0005000000237487257);
-    return (float)exp2((double)3.321928024291992f * (double)x);
-}
+#define mb_lin rl_mb_lin
 
 /* reverb property setters (fns 0x10043fe0 etc.): nothing below -9999 mB */
 static float mb_lin_l(int32_t mb) { return mb < -9999 ? 0.0f : mb_lin(mb); }

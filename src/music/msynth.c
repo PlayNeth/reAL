@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 #include "msynth_tables.h"
 
@@ -1406,7 +1409,28 @@ static inline __attribute__((always_inline)) uint32_t mix_multi_(v_da *d, int16_
             for (int i = (int)nb - 1; i >= 0; i--) {
                 int16_t *o = bufs[i] + k;
                 const uint32_t gi = (uint32_t)g[i];
-                for (uint32_t j = 0; j < len; j++) o[j] = sat16add(o[j], (int16_t)((int32_t)(gi * (uint32_t)xs[j]) >> sh));
+                uint32_t j = 0;
+#ifdef __SSE2__
+                const __m128i vgi = _mm_set1_epi32((int32_t)gi);
+                const __m128i vsh = _mm_cvtsi32_si128(sh);
+                for (; j + 8 <= len; j += 8) {
+                    __m128i x0 = _mm_loadu_si128((const __m128i *)(xs + j));
+                    __m128i x1 = _mm_loadu_si128((const __m128i *)(xs + j + 4));
+                    __m128i p0e = _mm_mul_epu32(x0, vgi);
+                    __m128i p0o = _mm_mul_epu32(_mm_srli_si128(x0, 4), vgi);
+                    __m128i p0 = _mm_unpacklo_epi32(_mm_shuffle_epi32(p0e, _MM_SHUFFLE(0, 0, 2, 0)),
+                                                    _mm_shuffle_epi32(p0o, _MM_SHUFFLE(0, 0, 2, 0)));
+                    __m128i p1e = _mm_mul_epu32(x1, vgi);
+                    __m128i p1o = _mm_mul_epu32(_mm_srli_si128(x1, 4), vgi);
+                    __m128i p1 = _mm_unpacklo_epi32(_mm_shuffle_epi32(p1e, _MM_SHUFFLE(0, 0, 2, 0)),
+                                                    _mm_shuffle_epi32(p1o, _MM_SHUFFLE(0, 0, 2, 0)));
+                    p0 = _mm_srai_epi32(_mm_slli_epi32(_mm_sra_epi32(p0, vsh), 16), 16);
+                    p1 = _mm_srai_epi32(_mm_slli_epi32(_mm_sra_epi32(p1, vsh), 16), 16);
+                    __m128i packed = _mm_packs_epi32(p0, p1);
+                    _mm_storeu_si128((__m128i *)(o + j), _mm_adds_epi16(_mm_loadu_si128((const __m128i *)(o + j)), packed));
+                }
+#endif
+                for (; j < len; j++) o[j] = sat16add(o[j], (int16_t)((int32_t)(gi * (uint32_t)xs[j]) >> sh));
             }
             k += len;
         }

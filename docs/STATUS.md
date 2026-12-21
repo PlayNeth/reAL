@@ -1680,9 +1680,8 @@ Smaller items still open: none.
     pass, so a file with a loop of 100 ns would keep it busy for good (dmime's too).
     `tests/waveloop.c clock` writes such a segment with a wave track and compares its notifications with
     Microsoft's: no repeats, 2, 2 with a loop from 100 to 300 ms (loops at 300 and 500 ms, the end at 900) and an
-    endless loop all match, and the wave sounds through each pass as with Microsoft's. Not ported: tracks other
-    than wave tracks set to play in clock time (dmime calls any track's PlayEx and GetParamEx with clock times;
-    reDM's other tracks have no clock-time mode, so in such a segment they don't play).
+    endless loop all match, and the wave sounds through each pass as with Microsoft's. (Clock-time mode for the
+    tempo, sequence, sysex, lyrics, segment trigger and parameter control tracks was added later in 2.2.0; see above.)
   - A segment with a length in clock time (a WAV loaded as a segment, or a file whose header has one) played by its `SetLength`, `SetStartPoint` and `SetLoopPoints`, until 2.2.0. dmime makes such a state's length,
     start and loop from the segment's clock-time ones when the state is made (773153e0, through 77312e8c: by the
     segment's own tempo track, 120 without one), so what those three set doesn't count: a WAV given a length of 768

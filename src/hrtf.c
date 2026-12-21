@@ -1,33 +1,25 @@
 #include "hrtf.h"
+#include "dsp_util.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static float rdf(const uint8_t *p) { uint32_t u = rd32(p); float f; memcpy(&f, &u, 4); return f; }
 
 /* the resampling kernel: sinc windowed by a Kaiser window (beta 8), RS_HALF zero crossings either side */
 #define RS_HALF 12
-static double bessel_i0(double x)
-{
-    double s = 1.0, t = 1.0;
-    for (int k = 1; k < 40; k++) { t *= (x / (2 * k)) * (x / (2 * k)); s += t; }
-    return s;
-}
 static double rs_kernel(double x)
 {
     if (x <= -RS_HALF || x >= RS_HALF) return 0.0;
-    const double r = x / RS_HALF, w = bessel_i0(8.0 * sqrt(1.0 - r * r)) / bessel_i0(8.0);
+    const double r = x / RS_HALF, w = rl_bessel_i0(8.0 * sqrt(1.0 - r * r)) / rl_bessel_i0(8.0);
     return x == 0.0 ? 1.0 : sin(M_PI * x) / (M_PI * x) * w;
 }
 
-static int hfin(float f)                  /* (by its bits: safe under -ffast-math too) */
-{
-    uint32_t u;
-    memcpy(&u, &f, 4);
-    __asm__("" : "+r"(u));
-    return (u & 0x7f800000u) != 0x7f800000u;
-}
+#define hfin rl_isfinite_f
 
 /* a coefficient an impulse response can have: finite and below 2^20 in magnitude (larger finite ones overflowed to
  * inf where the lookup and the resampling add them up) */
@@ -205,7 +197,16 @@ static inline void conv(const rl_hrtf_voice *v, const rl_hrtf_filter *f, uint32_
         const float *x0 = v->hist + ((w - d) & mask) + RL_HRTF_HIST - (taps - 1);
         const float *c = f->coef[ch] + RL_HRTF_MAX_TAPS - taps;          /* reversed: c[j] = h[taps - 1 - j] */
         float a = 0.0f;
-        for (uint32_t j = 0; j < taps; j++) a += c[j] * x0[j];
+        uint32_t j = 0;
+#ifdef __SSE2__
+        __m128 va = _mm_setzero_ps();
+        for (; j + 4 <= taps; j += 4)
+            va = _mm_add_ps(va, _mm_mul_ps(_mm_loadu_ps(c + j), _mm_loadu_ps(x0 + j)));
+        __m128 sh = _mm_add_ps(va, _mm_movehl_ps(va, va));
+        sh = _mm_add_ss(sh, _mm_shuffle_ps(sh, sh, 1));
+        a = _mm_cvtss_f32(sh);
+#endif
+        for (; j < taps; j++) a += c[j] * x0[j];
         acc[ch] = a;
     }
     *l = acc[0];
@@ -235,20 +236,79 @@ int rl_hrtf_render(rl_hrtf_voice *v, const rl_hrtf_set *s, const float *in, floa
         if (xf > frames) xf = frames;
         if (xf < 1) xf = 1;
     }
-    for (uint32_t n = 0; n < frames; n++) {
+    uint32_t n = 0;
+    uint32_t d0 = (uint32_t)(v->cur.delay[0] + 0.5f), d1 = (uint32_t)(v->cur.delay[1] + 0.5f);
+    for (; n < xf; n++) {
+        const float x = in ? in[n] : 0.0f;
+        v->hist[v->w & mask] = x;
+        v->hist[(v->w & mask) + RL_HRTF_HIST] = x;
+        q = x == 0.0f ? (q < RL_HRTF_HIST ? q + 1 : q) : 0;
+        float l, r, l2, r2, t = (float)(n + 1) / (float)xf;
+        conv(v, &v->cur, taps, v->w, &l, &r);
+        conv(v, &v->target, taps, v->w, &l2, &r2);
+        l += (l2 - l) * t;
+        r += (r2 - r) * t;
+        if (n + 1 == xf) {
+            v->cur = v->target;
+            v->dirty = 0;
+            d0 = (uint32_t)(v->cur.delay[0] + 0.5f);
+            d1 = (uint32_t)(v->cur.delay[1] + 0.5f);
+        }
+        out[n * 2] += l;
+        out[n * 2 + 1] += r;
+        v->w++;
+    }
+#ifdef __SSE2__
+    const float *cL = v->cur.coef[0] + RL_HRTF_MAX_TAPS - taps;
+    const float *cR = v->cur.coef[1] + RL_HRTF_MAX_TAPS - taps;
+    for (; n + 4 <= frames; n += 4) {
+        const uint32_t w0 = v->w;
+        for (uint32_t k = 0; k < 4; k++) {
+            const float x = in ? in[n + k] : 0.0f;
+            const uint32_t idx = (w0 + k) & mask;
+            v->hist[idx] = x;
+            v->hist[idx + RL_HRTF_HIST] = x;
+            q = x == 0.0f ? (q < RL_HRTF_HIST ? q + 1 : q) : 0;
+        }
+        const uint32_t i0 = (w0 - d0) & mask, i1 = (w0 - d1) & mask;
+        if (i0 <= RL_HRTF_HIST - 4 && i1 <= RL_HRTF_HIST - 4) {
+            const float *x0L = v->hist + i0 + RL_HRTF_HIST - (taps - 1);
+            const float *x0R = v->hist + i1 + RL_HRTF_HIST - (taps - 1);
+            __m128 accL = _mm_setzero_ps(), accR = _mm_setzero_ps();
+            if (d0 == d1) {
+                for (uint32_t j = 0; j < taps; j++) {
+                    const __m128 xv = _mm_loadu_ps(x0L + j);
+                    accL = _mm_add_ps(accL, _mm_mul_ps(_mm_set1_ps(cL[j]), xv));
+                    accR = _mm_add_ps(accR, _mm_mul_ps(_mm_set1_ps(cR[j]), xv));
+                }
+            } else {
+                for (uint32_t j = 0; j < taps; j++) {
+                    accL = _mm_add_ps(accL, _mm_mul_ps(_mm_set1_ps(cL[j]), _mm_loadu_ps(x0L + j)));
+                    accR = _mm_add_ps(accR, _mm_mul_ps(_mm_set1_ps(cR[j]), _mm_loadu_ps(x0R + j)));
+                }
+            }
+            const __m128 lo = _mm_unpacklo_ps(accL, accR);
+            const __m128 hi = _mm_unpackhi_ps(accL, accR);
+            _mm_storeu_ps(out + n * 2, _mm_add_ps(_mm_loadu_ps(out + n * 2), lo));
+            _mm_storeu_ps(out + n * 2 + 4, _mm_add_ps(_mm_loadu_ps(out + n * 2 + 4), hi));
+        } else {
+            for (uint32_t k = 0; k < 4; k++) {
+                float l, r;
+                conv(v, &v->cur, taps, w0 + k, &l, &r);
+                out[(n + k) * 2] += l;
+                out[(n + k) * 2 + 1] += r;
+            }
+        }
+        v->w = w0 + 4;
+    }
+#endif
+    for (; n < frames; n++) {
         const float x = in ? in[n] : 0.0f;
         v->hist[v->w & mask] = x;
         v->hist[(v->w & mask) + RL_HRTF_HIST] = x;
         q = x == 0.0f ? (q < RL_HRTF_HIST ? q + 1 : q) : 0;
         float l, r;
         conv(v, &v->cur, taps, v->w, &l, &r);
-        if (n < xf) {
-            float l2, r2, t = (float)(n + 1) / (float)xf;
-            conv(v, &v->target, taps, v->w, &l2, &r2);
-            l += (l2 - l) * t;
-            r += (r2 - r) * t;
-            if (n + 1 == xf) { v->cur = v->target; v->dirty = 0; }
-        }
         out[n * 2] += l;
         out[n * 2 + 1] += r;
         v->w++;

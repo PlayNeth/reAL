@@ -7,6 +7,9 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 #include "cmss3_tables.h"
 
@@ -208,11 +211,10 @@ static void iir4_design_peaks(iir4 *f, float a1, float f1, float q1, float a2, f
 /* ---- real FFT in ALchemy's packed layout: buf[k] = Re X[k] (k <= n/2), buf[n-k] = Im X[k], X[k] =
  * sum x[t] e^{-2 pi i k t / n}; the inverse is scaled by 1/n ---- */
 
-typedef struct { float re, im; } cpx;
-
 typedef struct {
-    cpx tw[FFT_N / 2];        /* e^{-2 pi i k / (n/2)}, for the n/2-point complex FFT */
-    cpx post[FFT_N / 2];      /* e^{-2 pi i k / n}, for the real split */
+    float tw_re[FFT_N / 2], tw_im[FFT_N / 2];      /* e^{-2 pi i k / (n/2)}, for the n/2-point complex FFT */
+    float post_re[FFT_N / 2], post_im[FFT_N / 2];  /* e^{-2 pi i k / n}, for the real split */
+    float st_re[FFT_N / 2], st_im[FFT_N / 2];      /* contiguous stage twiddles at offset half (half >= 4) */
     uint16_t rev[FFT_N / 2];
 } fftplan;
 
@@ -221,80 +223,192 @@ static void fft_plan(fftplan *p)
     unsigned m = FFT_N / 2, bits = 0;
     while ((1u << bits) < m) bits++;
     for (unsigned k = 0; k < m; k++) {
-        p->tw[k].re = (float)cos(2 * M_PI * k / m);
-        p->tw[k].im = (float)-sin(2 * M_PI * k / m);
-        p->post[k].re = (float)cos(2 * M_PI * k / FFT_N);
-        p->post[k].im = (float)-sin(2 * M_PI * k / FFT_N);
+        p->tw_re[k] = (float)cos(2 * M_PI * k / m);
+        p->tw_im[k] = (float)-sin(2 * M_PI * k / m);
+        p->post_re[k] = (float)cos(2 * M_PI * k / FFT_N);
+        p->post_im[k] = (float)-sin(2 * M_PI * k / FFT_N);
         unsigned r = 0;
         for (unsigned b = 0; b < bits; b++)
             if (k & (1u << b)) r |= 1u << (bits - 1 - b);
         p->rev[k] = (uint16_t)r;
     }
+    for (unsigned len = 8; len <= m; len <<= 1) {
+        unsigned step = m / len, half = len / 2;
+        for (unsigned k = 0; k < half; k++) {
+            p->st_re[half + k] = p->tw_re[k * step];
+            p->st_im[half + k] = p->tw_im[k * step];
+        }
+    }
 }
 
-/* in-place complex FFT of m points; inv conjugates the twiddles */
-static void cfft(const fftplan *p, cpx *a, int inv)
+/* in-place SoA complex FFT of m points; inv conjugates the twiddles */
+static void cfft(const fftplan *p, float *re, float *im, int inv)
 {
     unsigned m = FFT_N / 2;
     for (unsigned i = 0; i < m; i++) {
         unsigned j = p->rev[i];
-        if (j > i) { cpx t = a[i]; a[i] = a[j]; a[j] = t; }
+        if (j > i) {
+            float tr = re[i], ti = im[i];
+            re[i] = re[j]; im[i] = im[j];
+            re[j] = tr; im[j] = ti;
+        }
     }
-    for (unsigned len = 2; len <= m; len <<= 1) {
-        unsigned step = m / len, half = len / 2;
-        for (unsigned i = 0; i < m; i += len)
-            for (unsigned k = 0; k < half; k++) {
-                cpx w = p->tw[k * step];
-                if (inv) w.im = -w.im;
-                cpx u = a[i + k], v = a[i + k + half];
-                cpx t = { v.re * w.re - v.im * w.im, v.re * w.im + v.im * w.re };
-                a[i + k].re = u.re + t.re; a[i + k].im = u.im + t.im;
-                a[i + k + half].re = u.re - t.re; a[i + k + half].im = u.im - t.im;
+    /* len = 2: w = (1, 0) */
+    for (unsigned i = 0; i < m; i += 2) {
+        float ur = re[i], ui = im[i], vr = re[i + 1], vi = im[i + 1];
+        re[i] = ur + vr; im[i] = ui + vi;
+        re[i + 1] = ur - vr; im[i + 1] = ui - vi;
+    }
+    /* len = 4: w0 = (1, 0), w1 = (0, inv ? 1 : -1) */
+    if (m >= 4) {
+        const float s = inv ? 1.0f : -1.0f;
+        for (unsigned i = 0; i < m; i += 4) {
+            float u0r = re[i], u0i = im[i], v0r = re[i + 2], v0i = im[i + 2];
+            re[i] = u0r + v0r; im[i] = u0i + v0i;
+            re[i + 2] = u0r - v0r; im[i + 2] = u0i - v0i;
+            float u1r = re[i + 1], u1i = im[i + 1], v1r = re[i + 3], v1i = im[i + 3];
+            float t1r = -v1i * s, t1i = v1r * s;
+            re[i + 1] = u1r + t1r; im[i + 1] = u1i + t1i;
+            re[i + 3] = u1r - t1r; im[i + 3] = u1i - t1i;
+        }
+    }
+#ifdef __SSE2__
+    const __m128 sign = inv ? _mm_set1_ps(-0.0f) : _mm_setzero_ps();
+#endif
+    for (unsigned len = 8; len <= m; len <<= 1) {
+        unsigned half = len / 2;
+        const float *wre = p->st_re + half, *wim = p->st_im + half;
+        for (unsigned i = 0; i < m; i += len) {
+            unsigned k = 0;
+#ifdef __SSE2__
+            for (; k + 4 <= half; k += 4) {
+                __m128 ur = _mm_loadu_ps(re + i + k);
+                __m128 ui = _mm_loadu_ps(im + i + k);
+                __m128 vr = _mm_loadu_ps(re + i + k + half);
+                __m128 vi = _mm_loadu_ps(im + i + k + half);
+                __m128 wr = _mm_loadu_ps(wre + k);
+                __m128 wi = _mm_xor_ps(_mm_loadu_ps(wim + k), sign);
+                __m128 tr = _mm_sub_ps(_mm_mul_ps(vr, wr), _mm_mul_ps(vi, wi));
+                __m128 ti = _mm_add_ps(_mm_mul_ps(vr, wi), _mm_mul_ps(vi, wr));
+                _mm_storeu_ps(re + i + k, _mm_add_ps(ur, tr));
+                _mm_storeu_ps(im + i + k, _mm_add_ps(ui, ti));
+                _mm_storeu_ps(re + i + k + half, _mm_sub_ps(ur, tr));
+                _mm_storeu_ps(im + i + k + half, _mm_sub_ps(ui, ti));
             }
+#endif
+            for (; k < half; k++) {
+                float wr0 = wre[k], wi0 = inv ? -wim[k] : wim[k];
+                float ur = re[i + k], ui = im[i + k];
+                float vr = re[i + k + half], vi = im[i + k + half];
+                float tr = vr * wr0 - vi * wi0, ti = vr * wi0 + vi * wr0;
+                re[i + k] = ur + tr; im[i + k] = ui + ti;
+                re[i + k + half] = ur - tr; im[i + k + half] = ui - ti;
+            }
+        }
     }
 }
 
 static void rfft_fwd(const fftplan *p, float *buf)
 {
     unsigned m = FFT_N / 2;
-    cpx z[FFT_N / 2];
-    for (unsigned i = 0; i < m; i++) { z[i].re = buf[2 * i]; z[i].im = buf[2 * i + 1]; }
-    cfft(p, z, 0);
-    buf[0] = z[0].re + z[0].im;
-    buf[m] = z[0].re - z[0].im;
-    for (unsigned k = 1; k < m; k++) {
-        cpx a = z[k], b = { z[m - k].re, -z[m - k].im };          /* conj Z[m-k] */
-        cpx e = { (a.re + b.re) * 0.5f, (a.im + b.im) * 0.5f };   /* even part */
-        cpx o = { (a.re - b.re) * 0.5f, (a.im - b.im) * 0.5f };   /* odd part times i */
-        /* X[k] = E + w^k * (-i) O  with O' = o: X = e + w * (o.im - i o.re) */
-        cpx w = p->post[k];
-        cpx t = { o.im, -o.re };
-        buf[k] = e.re + (w.re * t.re - w.im * t.im);
-        buf[FFT_N - k] = e.im + (w.re * t.im + w.im * t.re);
+    float zr[FFT_N / 2], zi[FFT_N / 2];
+    unsigned i = 0;
+#ifdef __SSE2__
+    for (; i + 4 <= m; i += 4) {
+        __m128 v0 = _mm_loadu_ps(buf + 2 * i);
+        __m128 v1 = _mm_loadu_ps(buf + 2 * i + 4);
+        _mm_storeu_ps(zr + i, _mm_shuffle_ps(v0, v1, _MM_SHUFFLE(2, 0, 2, 0)));
+        _mm_storeu_ps(zi + i, _mm_shuffle_ps(v0, v1, _MM_SHUFFLE(3, 1, 3, 1)));
+    }
+#endif
+    for (; i < m; i++) { zr[i] = buf[2 * i]; zi[i] = buf[2 * i + 1]; }
+    cfft(p, zr, zi, 0);
+    buf[0] = zr[0] + zi[0];
+    buf[m] = zr[0] - zi[0];
+    unsigned k = 1;
+#ifdef __SSE2__
+    const __m128 half = _mm_set1_ps(0.5f), neg0 = _mm_set1_ps(-0.0f);
+    for (; k + 4 <= m; k += 4) {
+        __m128 ar = _mm_loadu_ps(zr + k), ai = _mm_loadu_ps(zi + k);
+        __m128 br = _mm_shuffle_ps(_mm_loadu_ps(zr + m - k - 3), _mm_loadu_ps(zr + m - k - 3), _MM_SHUFFLE(0, 1, 2, 3));
+        __m128 bi = _mm_xor_ps(_mm_shuffle_ps(_mm_loadu_ps(zi + m - k - 3), _mm_loadu_ps(zi + m - k - 3), _MM_SHUFFLE(0, 1, 2, 3)), neg0);
+        __m128 er = _mm_mul_ps(_mm_add_ps(ar, br), half);
+        __m128 ei = _mm_mul_ps(_mm_add_ps(ai, bi), half);
+        __m128 tr = _mm_mul_ps(_mm_sub_ps(ai, bi), half);
+        __m128 ti = _mm_xor_ps(_mm_mul_ps(_mm_sub_ps(ar, br), half), neg0);
+        __m128 wr = _mm_loadu_ps(p->post_re + k), wi = _mm_loadu_ps(p->post_im + k);
+        __m128 out_r = _mm_add_ps(er, _mm_sub_ps(_mm_mul_ps(wr, tr), _mm_mul_ps(wi, ti)));
+        __m128 out_i = _mm_add_ps(ei, _mm_add_ps(_mm_mul_ps(wr, ti), _mm_mul_ps(wi, tr)));
+        _mm_storeu_ps(buf + k, out_r);
+        _mm_storeu_ps(buf + FFT_N - k - 3, _mm_shuffle_ps(out_i, out_i, _MM_SHUFFLE(0, 1, 2, 3)));
+    }
+#endif
+    for (; k < m; k++) {
+        float ar = zr[k], ai = zi[k];
+        float br = zr[m - k], bi = -zi[m - k];
+        float er = (ar + br) * 0.5f, ei = (ai + bi) * 0.5f;
+        float or_ = (ar - br) * 0.5f, oi = (ai - bi) * 0.5f;
+        float wr = p->post_re[k], wi = p->post_im[k];
+        float tr = oi, ti = -or_;
+        buf[k] = er + (wr * tr - wi * ti);
+        buf[FFT_N - k] = ei + (wr * ti + wi * tr);
     }
 }
 
 static void rfft_inv(const fftplan *p, float *buf)
 {
     unsigned m = FFT_N / 2;
-    cpx z[FFT_N / 2];
-    for (unsigned k = 0; k < m; k++) {
-        /* X[k] and conj X[m-k] from the packed spectrum */
-        cpx x = { buf[k], k ? buf[FFT_N - k] : 0.0f };
-        unsigned j = m - k;
-        cpx y = { buf[j], (j < m) ? -buf[FFT_N - j] : 0.0f };
-        cpx e = { (x.re + y.re) * 0.5f, (x.im + y.im) * 0.5f };
-        cpx d = { (x.re - y.re) * 0.5f, (x.im - y.im) * 0.5f };
-        cpx w = { p->post[k].re, -p->post[k].im };                 /* e^{+2 pi i k / n} */
-        cpx o = { d.re * w.re - d.im * w.im, d.re * w.im + d.im * w.re };
-        z[k].re = e.re - o.im;                                      /* Z = E + i O */
-        z[k].im = e.im + o.re;
+    float zr[FFT_N / 2], zi[FFT_N / 2];
+    zr[0] = (buf[0] + buf[m]) * 0.5f;
+    zi[0] = (buf[0] - buf[m]) * 0.5f;
+    unsigned k = 1;
+#ifdef __SSE2__
+    const __m128 half = _mm_set1_ps(0.5f), neg0 = _mm_set1_ps(-0.0f);
+    for (; k + 4 <= m; k += 4) {
+        __m128 xr = _mm_loadu_ps(buf + k);
+        __m128 xi = _mm_loadu_ps(buf + FFT_N - k - 3);
+        xi = _mm_shuffle_ps(xi, xi, _MM_SHUFFLE(0, 1, 2, 3));
+        __m128 yr = _mm_loadu_ps(buf + m - k - 3);
+        yr = _mm_shuffle_ps(yr, yr, _MM_SHUFFLE(0, 1, 2, 3));
+        __m128 yi = _mm_xor_ps(_mm_loadu_ps(buf + m + k), neg0);
+        __m128 er = _mm_mul_ps(_mm_add_ps(xr, yr), half);
+        __m128 ei = _mm_mul_ps(_mm_add_ps(xi, yi), half);
+        __m128 dr = _mm_mul_ps(_mm_sub_ps(xr, yr), half);
+        __m128 di = _mm_mul_ps(_mm_sub_ps(xi, yi), half);
+        __m128 wr = _mm_loadu_ps(p->post_re + k);
+        __m128 wi = _mm_xor_ps(_mm_loadu_ps(p->post_im + k), neg0);
+        __m128 or_ = _mm_sub_ps(_mm_mul_ps(dr, wr), _mm_mul_ps(di, wi));
+        __m128 oi = _mm_add_ps(_mm_mul_ps(dr, wi), _mm_mul_ps(di, wr));
+        _mm_storeu_ps(zr + k, _mm_sub_ps(er, oi));
+        _mm_storeu_ps(zi + k, _mm_add_ps(ei, or_));
     }
-    cfft(p, z, 1);
+#endif
+    for (; k < m; k++) {
+        float xr = buf[k], xi = buf[FFT_N - k];
+        unsigned j = m - k;
+        float yr = buf[j], yi = -buf[FFT_N - j];
+        float er = (xr + yr) * 0.5f, ei = (xi + yi) * 0.5f;
+        float dr = (xr - yr) * 0.5f, di = (xi - yi) * 0.5f;
+        float wr = p->post_re[k], wi = -p->post_im[k];
+        float or_ = dr * wr - di * wi, oi = dr * wi + di * wr;
+        zr[k] = er - oi;
+        zi[k] = ei + or_;
+    }
+    cfft(p, zr, zi, 1);
     float s = 2.0f / FFT_N;
-    for (unsigned i = 0; i < m; i++) {
-        buf[2 * i] = z[i].re * s;
-        buf[2 * i + 1] = z[i].im * s;
+    unsigned i = 0;
+#ifdef __SSE2__
+    const __m128 sv = _mm_set1_ps(s);
+    for (; i + 4 <= m; i += 4) {
+        __m128 rr = _mm_mul_ps(_mm_loadu_ps(zr + i), sv);
+        __m128 ii = _mm_mul_ps(_mm_loadu_ps(zi + i), sv);
+        _mm_storeu_ps(buf + 2 * i, _mm_unpacklo_ps(rr, ii));
+        _mm_storeu_ps(buf + 2 * i + 4, _mm_unpackhi_ps(rr, ii));
+    }
+#endif
+    for (; i < m; i++) {
+        buf[2 * i] = zr[i] * s;
+        buf[2 * i + 1] = zi[i] * s;
     }
 }
 
@@ -590,7 +704,26 @@ static void fc_gains(rl_cmss3 *c)
 static void amb_gains(rl_cmss3 *c)
 {
     float a = c->am_a, b = 1.0f - a, thr = 0.00160708081f;
-    for (unsigned k = 0; k < NBIN; k++) {
+    unsigned k = 0;
+#ifdef __SSE2__
+    const __m128 av = _mm_set1_ps(a), bv = _mm_set1_ps(b), thrv = _mm_set1_ps(thr), one = _mm_set1_ps(1.0f);
+    for (; k + 4 <= NBIN; k += 4) {
+        __m128 spl = _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(c->spl + k), av), _mm_mul_ps(_mm_loadu_ps(c->pl + k), bv));
+        __m128 spr = _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(c->pr + k), bv), _mm_mul_ps(av, _mm_loadu_ps(c->spr + k)));
+        __m128 scr = _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(c->scr + k), av), _mm_mul_ps(_mm_loadu_ps(c->cr + k), bv));
+        __m128 sci = _mm_add_ps(_mm_mul_ps(av, _mm_loadu_ps(c->sci + k)), _mm_mul_ps(_mm_loadu_ps(c->ci + k), bv));
+        _mm_storeu_ps(c->spl + k, spl);
+        _mm_storeu_ps(c->spr + k, spr);
+        _mm_storeu_ps(c->scr + k, scr);
+        _mm_storeu_ps(c->sci + k, sci);
+        __m128 ok = _mm_andnot_ps(_mm_cmplt_ps(spl, thrv), _mm_cmpnlt_ps(spr, thrv));
+        __m128 num = _mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(scr, scr), _mm_mul_ps(sci, sci)));
+        __m128 den = _mm_sqrt_ps(_mm_mul_ps(spl, spr));
+        __m128 val = _mm_sub_ps(one, _mm_div_ps(num, den));
+        _mm_storeu_ps(c->amb + k, _mm_and_ps(ok, val));
+    }
+#endif
+    for (; k < NBIN; k++) {
         c->spl[k] = c->spl[k] * a + c->pl[k] * b;
         c->spr[k] = c->pr[k] * b + a * c->spr[k];
         c->scr[k] = c->scr[k] * a + c->cr[k] * b;
@@ -603,7 +736,7 @@ static void amb_gains(rl_cmss3 *c)
             c->amb[k] = 0.0f;
         }
     }
-    for (unsigned k = 0; k < NBIN; k++) {
+    for (k = 0; k < NBIN; k++) {
         float fac = !(c->coh[k] < 0.5f) ? 1.0f : 0.001f;
         float v = (fac + fac) * k_cm3_ambcurve[tab_idx((double)(c->amb[k] * 201.0f), 202)];
         c->amb[k] = v;
@@ -616,13 +749,31 @@ static void amb_gains(rl_cmss3 *c)
 static void rear_spec(rl_cmss3 *c, float *out, const float *in)
 {
     float f1 = 2.04173994f * 0.96f, f2 = 2.04173994f * (1.0f - 0.96f);
-    for (unsigned k = (unsigned)c->start_bin; k < NBIN; k++) {
+    unsigned k = (unsigned)c->start_bin;
+#ifdef __SSE2__
+    const __m128 f1v = _mm_set1_ps(f1), f2v = _mm_set1_ps(f2);
+    for (; k + 4 <= NBIN; k += 4) {
+        __m128 g = _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(c->g_amb + k), f1v), f2v);
+        __m128 gr = _mm_shuffle_ps(g, g, _MM_SHUFFLE(0, 1, 2, 3));
+        _mm_storeu_ps(out + k, _mm_mul_ps(_mm_loadu_ps(in + k), g));
+        _mm_storeu_ps(out + FFT_N - k - 3, _mm_mul_ps(gr, _mm_loadu_ps(in + FFT_N - k - 3)));
+    }
+#endif
+    for (; k < NBIN; k++) {
         float g = c->g_amb[k] * f1 + f2;
         out[k] = in[k] * g;
         out[FFT_N - k] = g * in[FFT_N - k];
     }
     out[0] = in[0];
-    for (unsigned k = 1; k < (unsigned)c->start_bin; k++) {
+    k = 1;
+#ifdef __SSE2__
+    const __m128 flv = _mm_set1_ps(c->floor_lo);
+    for (; k + 4 <= (unsigned)c->start_bin; k += 4) {
+        _mm_storeu_ps(out + k, _mm_mul_ps(_mm_loadu_ps(in + k), flv));
+        _mm_storeu_ps(out + FFT_N - k - 3, _mm_mul_ps(_mm_loadu_ps(in + FFT_N - k - 3), flv));
+    }
+#endif
+    for (; k < (unsigned)c->start_bin; k++) {
         out[k] = in[k] * c->floor_lo;
         out[FFT_N - k] = in[FFT_N - k] * c->floor_lo;
     }
@@ -644,7 +795,27 @@ static void fc_extract(rl_cmss3 *c, float *fc, float *fl, float *fr)
 
     fc[0] = (fl[0] + fr[0]) * 0.0025f;
     fc[NBIN] = (fl[NBIN] + fr[NBIN]) * 0.0025f;
-    for (unsigned k = 1; k < NBIN; k++) {
+    unsigned k = 1;
+#ifdef __SSE2__
+    const __m128 k707 = _mm_set1_ps(0.707106769f), one = _mm_set1_ps(1.0f);
+    for (; k + 4 <= NBIN; k += 4) {
+        __m128 a = _mm_mul_ps(_mm_loadu_ps(w + k), _mm_loadu_ps(c->g_fc + k));
+        __m128 g = _mm_mul_ps(a, k707);
+        __m128 h = _mm_sub_ps(one, a);
+        __m128 gr = _mm_shuffle_ps(g, g, _MM_SHUFFLE(0, 1, 2, 3));
+        __m128 hr = _mm_shuffle_ps(h, h, _MM_SHUFFLE(0, 1, 2, 3));
+        __m128 fl0 = _mm_loadu_ps(fl + k), fr0 = _mm_loadu_ps(fr + k);
+        _mm_storeu_ps(fc + k, _mm_mul_ps(_mm_add_ps(fl0, fr0), g));
+        _mm_storeu_ps(fl + k, _mm_mul_ps(fl0, h));
+        _mm_storeu_ps(fr + k, _mm_mul_ps(fr0, h));
+        unsigned ri = FFT_N - k - 3;
+        __m128 fl1 = _mm_loadu_ps(fl + ri), fr1 = _mm_loadu_ps(fr + ri);
+        _mm_storeu_ps(fc + ri, _mm_mul_ps(_mm_add_ps(fl1, fr1), gr));
+        _mm_storeu_ps(fl + ri, _mm_mul_ps(fl1, hr));
+        _mm_storeu_ps(fr + ri, _mm_mul_ps(fr1, hr));
+    }
+#endif
+    for (; k < NBIN; k++) {
         float a = w[k] * c->g_fc[k];
         float g = a * 0.707106769f, h = 1.0f - a;
         fc[k] = (fl[k] + fr[k]) * g;
@@ -658,14 +829,25 @@ static void fc_extract(rl_cmss3 *c, float *fc, float *fl, float *fr)
 static void synth(rl_cmss3 *c, float *buf, float *tail)
 {
     rfft_inv(&c->fft, buf);
-    for (unsigned i = 0; i < FFT_N; i++)
+    unsigned i = 0;
+#ifdef __SSE2__
+    for (; i + 4 <= FFT_N; i += 4)
+        _mm_storeu_ps(buf + i, _mm_mul_ps(_mm_loadu_ps(buf + i), _mm_loadu_ps(k_cm3_win + i)));
+    for (i = 0; i + 4 <= HOP; i += 4) {
+        __m128 ov = _mm_add_ps(_mm_loadu_ps(buf + HOP + i), _mm_loadu_ps(tail + i));
+        _mm_storeu_ps(tail + i, _mm_loadu_ps(buf + i));
+        _mm_storeu_ps(buf + i, _mm_mul_ps(ov, _mm_loadu_ps(k_cm3_olanorm + i)));
+    }
+#else
+    for (; i < FFT_N; i++)
         buf[i] *= k_cm3_win[i];
-    for (unsigned i = 0; i < HOP; i++)
+    for (i = 0; i < HOP; i++)
         buf[HOP + i] += tail[i];
     memcpy(tail, buf, HOP * sizeof(float));
     memcpy(buf, buf + HOP, HOP * sizeof(float));
-    for (unsigned i = 0; i < HOP; i++)
+    for (i = 0; i < HOP; i++)
         buf[i] *= k_cm3_olanorm[i];
+#endif
 }
 
 /* fn 0x1003e780: an allpass pair and the intensity-dependent level */
@@ -675,7 +857,15 @@ static void side_stage(rl_cmss3 *c, apring ap[2], float mult, float *o0, float *
     ap_run(&ap[0], o0, i0, n);
     ap_run(&ap[1], o1, i1, n);
     float g = curve_y(c->ap_inten) * mult;
-    for (unsigned i = 0; i < n; i++) { o0[i] *= g; o1[i] *= g; }
+    unsigned i = 0;
+#ifdef __SSE2__
+    const __m128 gv = _mm_set1_ps(g);
+    for (; i + 4 <= n; i += 4) {
+        _mm_storeu_ps(o0 + i, _mm_mul_ps(_mm_loadu_ps(o0 + i), gv));
+        _mm_storeu_ps(o1 + i, _mm_mul_ps(_mm_loadu_ps(o1 + i), gv));
+    }
+#endif
+    for (; i < n; i++) { o0[i] *= g; o1[i] *= g; }
 }
 
 /* upsample one output buffer from len to 2 len frames at tier t */
@@ -715,15 +905,45 @@ static void block(rl_cmss3 *c)
         float *b = c->o[i];
         memcpy(b + HOP, c->prev[i], HOP * sizeof(float));
         memcpy(c->prev[i], b, HOP * sizeof(float));
-        for (unsigned k = 0; k < FFT_N; k++)
+        unsigned k = 0;
+#ifdef __SSE2__
+        for (; k + 4 <= FFT_N; k += 4)
+            _mm_storeu_ps(b + k, _mm_mul_ps(_mm_loadu_ps(b + k), _mm_loadu_ps(k_cm3_win + k)));
+#else
+        for (; k < FFT_N; k++)
             b[k] *= k_cm3_win[k];
+#endif
         rfft_fwd(&c->fft, b);
     }
 
     /* fn 0x1006bf20: power, cross spectrum and level similarity */
     c->pl[0] = c->pr[0] = c->cr[0] = c->ci[0] = 0.0f;
     c->coh[0] = 1.0f;
-    for (unsigned k = 1; k < NBIN; k++) {
+    unsigned k = 1;
+#ifdef __SSE2__
+    const __m128 thrv = _mm_set1_ps(9.99999997e-07f), one = _mm_set1_ps(1.0f);
+    for (; k + 4 <= NBIN; k += 4) {
+        __m128 lr = _mm_loadu_ps(L + k), rr = _mm_loadu_ps(R + k);
+        __m128 li = _mm_loadu_ps(L + FFT_N - k - 3);
+        li = _mm_shuffle_ps(li, li, _MM_SHUFFLE(0, 1, 2, 3));
+        __m128 ri = _mm_loadu_ps(R + FFT_N - k - 3);
+        ri = _mm_shuffle_ps(ri, ri, _MM_SHUFFLE(0, 1, 2, 3));
+        __m128 pl = _mm_add_ps(_mm_mul_ps(lr, lr), _mm_mul_ps(li, li));
+        __m128 pr = _mm_add_ps(_mm_mul_ps(rr, rr), _mm_mul_ps(ri, ri));
+        __m128 cr = _mm_sub_ps(_mm_mul_ps(lr, rr), _mm_mul_ps(li, ri));
+        __m128 ci = _mm_add_ps(_mm_mul_ps(li, rr), _mm_mul_ps(lr, ri));
+        _mm_storeu_ps(c->pl + k, pl);
+        _mm_storeu_ps(c->pr + k, pr);
+        _mm_storeu_ps(c->cr + k, cr);
+        _mm_storeu_ps(c->ci + k, ci);
+        __m128 sum = _mm_add_ps(pl, pr);
+        __m128 ok = _mm_cmpge_ps(sum, thrv);
+        __m128 mag = _mm_sqrt_ps(_mm_add_ps(_mm_mul_ps(cr, cr), _mm_mul_ps(ci, ci)));
+        __m128 cv = _mm_div_ps(_mm_add_ps(mag, mag), sum);
+        _mm_storeu_ps(c->coh + k, _mm_or_ps(_mm_and_ps(ok, cv), _mm_andnot_ps(ok, one)));
+    }
+#endif
+    for (; k < NBIN; k++) {
         float lr = L[k], li = L[FFT_N - k], rr = R[k], ri = R[FFT_N - k];
         c->pl[k] = lr * lr + li * li;
         c->pr[k] = rr * rr + ri * ri;
@@ -890,9 +1110,19 @@ void rl_cmss3_process(rl_cmss3 *c, const float *l, const float *r, float *const 
 
         if (c->incount == c->bs) {
             /* fn 0x1003a740: one block, dithered by +-1e-8 (vtable 0x68) */
-            for (int i = 0; i < 2; i++)
-                for (unsigned k = 0; k < c->bs; k++)
+            for (int i = 0; i < 2; i++) {
+                unsigned k = 0;
+#ifdef __SSE2__
+                const __m128 d0 = _mm_setr_ps(-9.99999994e-09f, -9.99999994e-09f, 9.99999994e-09f, -9.99999994e-09f);
+                const __m128 d1 = _mm_setr_ps(9.99999994e-09f, 9.99999994e-09f, 9.99999994e-09f, -9.99999994e-09f);
+                for (; k + 8 <= c->bs; k += 8) {
+                    _mm_storeu_ps(c->o[i] + k, _mm_add_ps(_mm_loadu_ps(c->inr[i] + k), d0));
+                    _mm_storeu_ps(c->o[i] + k + 4, _mm_add_ps(_mm_loadu_ps(c->inr[i] + k + 4), d1));
+                }
+#endif
+                for (; k < c->bs; k++)
                     c->o[i][k] = c->inr[i][k] + dith[k & 7] * 9.99999994e-09f;
+            }
             block(c);
             /* the frames read so far came from the previous block; this one is read from here on */
             unsigned wp = c->outpos;

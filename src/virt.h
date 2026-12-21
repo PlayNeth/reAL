@@ -10,8 +10,12 @@
 #include <stdint.h>
 #include "alrv.h"
 
+#define RL_VIRT_MAXLEN 80
+
 typedef struct rl_virt {                 /* stereo virtualizer state */
     const void *tab;                     /* alrv_virt_tables*, NULL = plain fold-down */
+    float   rev_side_s[RL_VIRT_MAXLEN], rev_side_d[RL_VIRT_MAXLEN];
+    float   rev_back_s[RL_VIRT_MAXLEN], rev_back_d[RL_VIRT_MAXLEN];
     float  *hist;                        /* 4 FIR inputs (side sum/diff, back sum/diff) with history */
     uint32_t hist_cap, hist_len;
     float   bq[10][2];                   /* biquad states w1 w2 */

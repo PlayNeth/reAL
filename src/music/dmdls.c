@@ -18,7 +18,7 @@
 #include <string.h>
 
 #define FCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
-static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+#define u32 riff_u32
 
 typedef struct { const uint8_t *p; uint32_t n; } blob;
 

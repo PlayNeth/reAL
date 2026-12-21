@@ -1,6 +1,7 @@
 /* reAL - EAX 4 effect DSP ported from ALchemy (see eax4dsp.h).  Rounded to float exactly where
  * ALchemy stores; the rest in double (ALchemy runs the FPU at 53-bit precision). */
 #include "eax4dsp.h"
+#include "dsp_util.h"
 #include "eax.h"
 #include <emmintrin.h>
 #include <math.h>
@@ -9,9 +10,7 @@
 
 static float mb_lin(int32_t mb)
 {
-    if (mb < -9999) return 0.0f;
-    float x = (float)((double)mb * 0.0005000000237487257);
-    return (float)exp2((double)3.321928024291992f * (double)x);
+    return mb < -9999 ? 0.0f : rl_mb_lin(mb);
 }
 
 /* per-sample parameter ramp: cur moves toward target by step, flag cleared on arrival */

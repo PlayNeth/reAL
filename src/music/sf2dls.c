@@ -23,8 +23,8 @@
 #include <math.h>
 
 #define FCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
-static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+#define u32 riff_u32
+#define u16 riff_u16
 
 /* ------------------------------------------------------------------ SF2 parsing */
 typedef struct { char name[21]; uint16_t preset, bank, bag; } sf_phdr;

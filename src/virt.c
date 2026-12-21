@@ -4,11 +4,14 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 #include "alrv_virt_tables.h"
 #include "virt_hp_tables.h"
 
-#define VIRT_MAXLEN 80
+#define VIRT_MAXLEN RL_VIRT_MAXLEN
 #define C_TO_LR    0.7071067690849304f       /* converter: centre into both sides (0x100b5158) */
 
 #define NHIST 6                 /* FIR inputs: side sum/diff, back sum/diff, front sum/diff */
@@ -18,6 +21,7 @@
 /* headphones: early reflections (fn 0x100376d0) */
 struct rl_virt_hp {
     const virt_hp_tables *tab;
+    float rev_front_s[VIRT_MAXLEN], rev_front_d[VIRT_MAXLEN];
     float ring[8][ER_RING];     /* one per input slot */
     uint32_t pos[8], len[8];    /* fixed: write position; ALchemy mode: its block ring length */
     float lp[2];                /* one-pole smoothers (fn 0x10037990) */
@@ -27,10 +31,22 @@ struct rl_virt_hp {
     float e[2][ER_RING];        /* its per-block tap sums */
 };
 
+static void rev_taps(float *dst, const float *src, uint32_t len)
+{
+    for (uint32_t k = 0; k < len; k++) dst[k] = src[len - 1 - k];
+}
+
 void rl_virt_init(rl_virt *v, uint32_t rate)
 {
     memset(v, 0, sizeof(*v));
     for (int i = 0; i < 3; i++) if (k_virt[i].rate == rate) v->tab = &k_virt[i];
+    if (v->tab) {
+        const alrv_virt_tables *t = v->tab;
+        rev_taps(v->rev_side_s, t->side_s, t->side_len);
+        rev_taps(v->rev_side_d, t->side_d, t->side_len);
+        rev_taps(v->rev_back_s, t->back_s, t->back_len);
+        rev_taps(v->rev_back_d, t->back_d, t->back_len);
+    }
     v->hist_len = VIRT_MAXLEN;
 }
 
@@ -41,6 +57,8 @@ int rl_virt_init_hp(rl_virt *v, uint32_t rate)
     v->hp = calloc(1, sizeof(*v->hp));
     if (!v->hp) return 0;
     for (int i = 0; i < 3; i++) if (k_vhp[i].rate == rate) v->hp->tab = &k_vhp[i];
+    rev_taps(v->hp->rev_front_s, v->hp->tab->front_s, v->hp->tab->front_len);
+    rev_taps(v->hp->rev_front_d, v->hp->tab->front_d, v->hp->tab->front_len);
     for (int i = 0; i < 8; i++) v->hp->len[i] = (v->hp->tab->er_size[i] + 8) & ~7u;
     /* fn 0x10037470: rate * 256 / 48000, rounded */
     v->hp->ap_delay = (uint32_t)lrint((double)(float)(rate << 8) / 48000.0 + 1.4999999464748726e-08);
@@ -55,16 +73,32 @@ static inline float biquad(float x, const float *c, float *s)
     return y;
 }
 
-/* y[n] += sum h[k] u[n-1-k];  u points at sample n=0, history before it.  The taps are reversed once per
- * call so the inner loop reads both arrays forwards (it vectorizes). */
-static void fir_add(float *y, const float *u, const float *h, uint32_t len, uint32_t frames)
+/* y[n] += sum hr[j] u[n - len + j];  u points at sample n=0, history before it, hr is pre-reversed. */
+static void fir_add(float *y, const float *u, const float *hr, uint32_t len, uint32_t frames)
 {
-    float hr[VIRT_MAXLEN];
-    for (uint32_t k = 0; k < len; k++) hr[k] = h[len - 1 - k];
-    for (uint32_t n = 0; n < frames; n++) {
+    uint32_t n = 0;
+#ifdef __SSE2__
+    for (; n + 4 <= frames; n += 4) {
+        const float *x = u + n - len;
+        __m128 acc = _mm_loadu_ps(y + n);
+        for (uint32_t j = 0; j < len; j++)
+            acc = _mm_add_ps(acc, _mm_mul_ps(_mm_set1_ps(hr[j]), _mm_loadu_ps(x + j)));
+        _mm_storeu_ps(y + n, acc);
+    }
+#endif
+    for (; n < frames; n++) {
         const float *x = u + n - len;              /* x[j] = u[n - len + j] = u[n - 1 - (len - 1 - j)] */
         float acc = 0.0f;
-        for (uint32_t j = 0; j < len; j++) acc += hr[j] * x[j];
+        uint32_t j = 0;
+#ifdef __SSE2__
+        __m128 va = _mm_setzero_ps();
+        for (; j + 4 <= len; j += 4)
+            va = _mm_add_ps(va, _mm_mul_ps(_mm_loadu_ps(hr + j), _mm_loadu_ps(x + j)));
+        __m128 sh = _mm_add_ps(va, _mm_movehl_ps(va, va));
+        sh = _mm_add_ss(sh, _mm_shuffle_ps(sh, sh, 1));
+        acc = _mm_cvtss_f32(sh);
+#endif
+        for (; j < len; j++) acc += hr[j] * x[j];
         y[n] += acc;
     }
 }
@@ -80,19 +114,30 @@ static int hp_process(rl_virt *v, float *const ch[ALRV_NOUT], float *out, uint32
     const alrv_virt_tables *t = v->tab;
     struct rl_virt_hp *h = v->hp;
     const virt_hp_tables *ht = h->tab;
-    for (uint32_t n = 0; n < frames; n++) {
+    uint32_t n0 = 0;
+#ifdef __SSE2__
+    for (; n0 + 4 <= frames; n0 += 4) {
+        __m128 sl = _mm_loadu_ps(ch[ALRV_SL] + n0), sr = _mm_loadu_ps(ch[ALRV_SR] + n0);
+        __m128 bl = _mm_loadu_ps(ch[ALRV_BL] + n0), br = _mm_loadu_ps(ch[ALRV_BR] + n0);
+        __m128 fl = _mm_loadu_ps(ch[ALRV_FL] + n0), fr = _mm_loadu_ps(ch[ALRV_FR] + n0);
+        _mm_storeu_ps(u[0] + n0, _mm_add_ps(sl, sr)); _mm_storeu_ps(u[1] + n0, _mm_sub_ps(sl, sr));
+        _mm_storeu_ps(u[2] + n0, _mm_add_ps(bl, br)); _mm_storeu_ps(u[3] + n0, _mm_sub_ps(bl, br));
+        _mm_storeu_ps(u[4] + n0, _mm_add_ps(fl, fr)); _mm_storeu_ps(u[5] + n0, _mm_sub_ps(fl, fr));
+    }
+#endif
+    for (uint32_t n = n0; n < frames; n++) {
         u[0][n] = ch[ALRV_SL][n] + ch[ALRV_SR][n]; u[1][n] = ch[ALRV_SL][n] - ch[ALRV_SR][n];
         u[2][n] = ch[ALRV_BL][n] + ch[ALRV_BR][n]; u[3][n] = ch[ALRV_BL][n] - ch[ALRV_BR][n];
         u[4][n] = ch[ALRV_FL][n] + ch[ALRV_FR][n]; u[5][n] = ch[ALRV_FL][n] - ch[ALRV_FR][n];
     }
     float *S = tmp, *D = tmp + frames;
     memset(tmp, 0, 2 * frames * sizeof(float));
-    fir_add(S, u[2], t->back_s, t->back_len, frames);
-    fir_add(D, u[3], t->back_d, t->back_len, frames);
-    fir_add(S, u[0], t->side_s, t->side_len, frames);
-    fir_add(D, u[1], t->side_d, t->side_len, frames);
-    fir_add(S, u[4], ht->front_s, ht->front_len, frames);
-    fir_add(D, u[5], ht->front_d, ht->front_len, frames);
+    fir_add(S, u[2], v->rev_back_s, t->back_len, frames);
+    fir_add(D, u[3], v->rev_back_d, t->back_len, frames);
+    fir_add(S, u[0], v->rev_side_s, t->side_len, frames);
+    fir_add(D, u[1], v->rev_side_d, t->side_len, frames);
+    fir_add(S, u[4], h->rev_front_s, ht->front_len, frames);
+    fir_add(D, u[5], h->rev_front_d, ht->front_len, frames);
     for (int s = 0; s < NHIST; s++)
         memmove(u[s] - VIRT_MAXLEN, u[s] + frames - VIRT_MAXLEN, VIRT_MAXLEN * sizeof(float));
 
@@ -170,7 +215,19 @@ int rl_virt_process(rl_virt *v, float *const ch[ALRV_NOUT], float *out, uint32_t
     for (int s = 0; s < NHIST; s++) u[s] = v->hist + s * v->hist_cap + VIRT_MAXLEN;
     if (v->hp) return hp_process(v, ch, out, frames, tmp, u);
     int sides_zero = 1;
-    for (uint32_t n = 0; n < frames; n++) {
+    uint32_t n0 = 0;
+#ifdef __SSE2__
+    const __m128 zero = _mm_setzero_ps();
+    for (; n0 + 4 <= frames; n0 += 4) {
+        __m128 sl = _mm_loadu_ps(ch[ALRV_SL] + n0), sr = _mm_loadu_ps(ch[ALRV_SR] + n0);
+        __m128 bl = _mm_loadu_ps(ch[ALRV_BL] + n0), br = _mm_loadu_ps(ch[ALRV_BR] + n0);
+        __m128 s0 = _mm_add_ps(sl, sr), d0 = _mm_sub_ps(sl, sr);
+        _mm_storeu_ps(u[0] + n0, s0); _mm_storeu_ps(u[1] + n0, d0);
+        _mm_storeu_ps(u[2] + n0, _mm_add_ps(bl, br)); _mm_storeu_ps(u[3] + n0, _mm_sub_ps(bl, br));
+        if (_mm_movemask_ps(_mm_or_ps(_mm_cmpneq_ps(s0, zero), _mm_cmpneq_ps(d0, zero)))) sides_zero = 0;
+    }
+#endif
+    for (uint32_t n = n0; n < frames; n++) {
         u[0][n] = ch[ALRV_SL][n] + ch[ALRV_SR][n]; u[1][n] = ch[ALRV_SL][n] - ch[ALRV_SR][n];
         u[2][n] = ch[ALRV_BL][n] + ch[ALRV_BR][n]; u[3][n] = ch[ALRV_BL][n] - ch[ALRV_BR][n];
         if (u[0][n] != 0.0f || u[1][n] != 0.0f) sides_zero = 0;
@@ -179,12 +236,12 @@ int rl_virt_process(rl_virt *v, float *const ch[ALRV_NOUT], float *out, uint32_t
     memset(tmp, 0, 2 * frames * sizeof(float));
     /* side filters reading only zeros (CMSS-3D's quad has no sides) would add +0: skipped */
     if (!sides_zero || v->side_quiet < t->side_len) {
-        fir_add(S, u[0], t->side_s, t->side_len, frames);
-        fir_add(D, u[1], t->side_d, t->side_len, frames);
+        fir_add(S, u[0], v->rev_side_s, t->side_len, frames);
+        fir_add(D, u[1], v->rev_side_d, t->side_len, frames);
     }
     v->side_quiet = !sides_zero ? 0 : v->side_quiet + frames > VIRT_MAXLEN ? VIRT_MAXLEN : v->side_quiet + frames;
-    fir_add(S, u[2], t->back_s, t->back_len, frames);
-    fir_add(D, u[3], t->back_d, t->back_len, frames);
+    fir_add(S, u[2], v->rev_back_s, t->back_len, frames);
+    fir_add(D, u[3], v->rev_back_d, t->back_len, frames);
     for (int s = 0; s < 4; s++)       /* keep history */
         memmove(u[s] - VIRT_MAXLEN, u[s] + frames - VIRT_MAXLEN, VIRT_MAXLEN * sizeof(float));
     const uint32_t D_ = t->delay;

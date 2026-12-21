@@ -14,9 +14,9 @@
 #define DMUS_E_INVALID_CHORDMAP ((int32_t)0x88781162)
 #define DMUS_E_CHUNKNOTFOUND_ ((int32_t)0x88781117)
 
-static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
-static void get_guid(dm_guid *g, const uint8_t *p) { g->d1 = u32(p); g->d2 = u16(p + 4); g->d3 = u16(p + 6); memcpy(g->d4, p + 8, 8); }
+#define u32 riff_u32
+#define u16 riff_u16
+static void get_guid(dm_guid *g, const uint8_t *p) { riff_guid(&g->d1, &g->d2, &g->d3, g->d4, p); }
 
 /* a chunk reader over a list's data; `end` is the whole file's end (dmcompos's reads run past a chunk's end) */
 typedef struct { const uint8_t *p, *e, *end; } rd;

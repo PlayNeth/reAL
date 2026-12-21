@@ -10,8 +10,8 @@
 #define DMUS_E_CHUNKNOTFOUND_ ((int32_t)0x88781117)
 #define DMUS_E_NOT_FOUND_ ((int32_t)0x88781161)
 
-static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+#define u32 riff_u32
+#define u16 riff_u16
 
 /* ------------------------------------------------------------------ the merge sort */
 #define NEXT(e) (*(void **)((char *)(e) + off))

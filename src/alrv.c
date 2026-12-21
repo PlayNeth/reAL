@@ -3,22 +3,17 @@
  * ALchemy runs the network block-wise (chunks no longer than the shortest delay in each feedback
  * path); that is equivalent to the per-sample loop below.  Addresses refer to ALchemy's dsound.dll. */
 #include "alrv.h"
+#include "dsp_util.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
+#endif
 
 #define TWO_PI_F 6.2831854820251465   /* ALchemy's 2*pi constant (a float widened to double) */
 
 /* ------------------------------------------------------------------ coefficient helpers */
-
-/* inf or NaN, by its bits: alrv.c is built with fast math, which folds isinf / isnan to 0 */
-static int not_finite(float v)
-{
-    uint32_t u;
-    memcpy(&u, &v, 4);
-    __asm__("" : "+r"(u));             /* (kept from fast math's folding) */
-    return (u & 0x7f800000u) == 0x7f800000u;
-}
 
 /* one-pole high-pass for room LF (fn 0x1005c210); 1 = bypass */
 float alrv_coef_hp(float g, float f)
@@ -32,7 +27,7 @@ float alrv_coef_hp(float g, float f)
     float r = (-B - S) / A;
     /* (where A goes through 0 this is 0 / 0, or inf as the rounding falls: its limit there is r = 0.  By its bits,
      * fast math or not; finite values are as before) */
-    if (not_finite(r)) r = 0.0f;
+    if (!rl_isfinite_f(r)) r = 0.0f;
     return 0.5f * r + 0.5f;
 }
 
@@ -54,7 +49,7 @@ float alrv_coef_damp(float g, float f, float r)
     if (r < 0.1f) r = 0.1f;
     else if (r > 1.0f) w = 3.1415927410125732f;
     float p = (float)pow(g, 2.0 - 2.0 / r);
-    if (not_finite(p)) return 0.0f;    /* (a tiny g: ALchemy's guard; by the bits, as isinf / isnan go with fast math) */
+    if (!rl_isfinite_f(p)) return 0.0f;    /* (a tiny g: ALchemy's guard; by the bits, as isinf / isnan go with fast math) */
     double c = (float)cos(w);
     double B = (p - 1.0) / (1.0 - c);
     if (B == 0.0) return 1.0f;
@@ -84,7 +79,7 @@ void alrv_coef_shelf(float g, float f, int high, float *c0, float *c1, float *a)
      * makes q infinite (low shelf) or 0 / 0 (high), and a NaN: ALchemy's too, and it runs through the feedback into
      * every output, and from there into the whole mix.  With fixes the shelf is its limit there, the gain g at every
      * frequency (a = 0: the allpass's part drops out). */
-    if (eax_fixes && not_finite(q)) { *c0 = g; *c1 = 0.0f; *a = 0.0f; return; }
+    if (eax_fixes && !rl_isfinite_f(q)) { *c0 = g; *c1 = 0.0f; *a = 0.0f; return; }
     *a = (1.0f - q) / (1.0f + q);
 }
 
@@ -250,11 +245,29 @@ void alrv_process(alrv *r, const float *in, float *const out[ALRV_NOUT], uint32_
 
         /* ---- early reflections: 4 allpasses */
         float ye[4];
+#ifdef __SSE2__
+        {
+            const __m128 ve = _mm_loadu_ps(e);
+            const __m128 vd = _mm_mul_ps(_mm_setr_ps(ring_read(&r->eap[0], (uint32_t)P->eap_delay[0]),
+                                                     ring_read(&r->eap[1], (uint32_t)P->eap_delay[1]),
+                                                     ring_read(&r->eap[2], (uint32_t)P->eap_delay[2]),
+                                                     ring_read(&r->eap[3], (uint32_t)P->eap_delay[3])),
+                                         _mm_loadu_ps(P->eap_gain));
+            const __m128 vke = _mm_set1_ps(ke);
+            const __m128 vye = _mm_sub_ps(vd, _mm_mul_ps(ve, vke));
+            const __m128 vew = _mm_add_ps(ve, _mm_mul_ps(vye, vke));
+            float ew[4];
+            _mm_storeu_ps(ye, vye);
+            _mm_storeu_ps(ew, vew);
+            for (int i = 0; i < 4; i++) ring_write(&r->eap[i], ew[i]);
+        }
+#else
         for (int i = 0; i < 4; i++) {
             float d = ring_read(&r->eap[i], (uint32_t)P->eap_delay[i]) * P->eap_gain[i];
             ye[i] = d + e[i] * -ke;
             ring_write(&r->eap[i], e[i] + ye[i] * ke);
         }
+#endif
         float o[ALRV_NOUT];
         o[ALRV_FC] = ye[0] * G[1];
         o[ALRV_CX] = ye[0] * G[5];
@@ -270,6 +283,52 @@ void alrv_process(alrv *r, const float *in, float *const out[ALRV_NOUT], uint32_
 
         /* ---- late reverb: FDN lines -> LF shelf -> + feed -> HF damping -> nested allpasses */
         float L[4], A[4];
+#ifdef __SSE2__
+        {
+            const __m128 v = _mm_mul_ps(_mm_setr_ps(ring_read(&r->fdn[0], (uint32_t)P->fdn_delay[0]),
+                                                    ring_read(&r->fdn[1], (uint32_t)P->fdn_delay[1]),
+                                                    ring_read(&r->fdn[2], (uint32_t)P->fdn_delay[2]),
+                                                    ring_read(&r->fdn[3], (uint32_t)P->fdn_delay[3])),
+                                        _mm_loadu_ps(P->fdn_gain));
+            const __m128 sa = _mm_loadu_ps(r->shelf_a), st = _mm_loadu_ps(r->shelf_t);
+            const __m128 tt = _mm_add_ps(v, _mm_mul_ps(st, sa));
+            const __m128 ap = _mm_sub_ps(st, _mm_mul_ps(tt, sa));
+            _mm_storeu_ps(r->shelf_t, tt);
+            __m128 lv = _mm_add_ps(_mm_add_ps(_mm_mul_ps(ap, _mm_loadu_ps(r->shelf_c1)),
+                                              _mm_mul_ps(v, _mm_loadu_ps(r->shelf_c0))),
+                                   _mm_loadu_ps(t));
+            const __m128 da = _mm_loadu_ps(r->damp_a);
+            const __m128 zero = _mm_setzero_ps(), one = _mm_set1_ps(1.0f);
+            const __m128 dy_old = _mm_loadu_ps(r->damp_y);
+            const __m128 dy_new = _mm_add_ps(_mm_mul_ps(dy_old, _mm_sub_ps(one, da)), _mm_mul_ps(lv, da));
+            const __m128 m0 = _mm_cmpneq_ps(da, zero);
+            const __m128 m1 = _mm_cmpneq_ps(da, one);
+            const __m128 mf = _mm_and_ps(m0, m1);
+            _mm_storeu_ps(r->damp_y, _mm_or_ps(_mm_and_ps(mf, dy_new), _mm_andnot_ps(mf, dy_old)));
+            lv = _mm_and_ps(m0, _mm_or_ps(_mm_and_ps(m1, dy_new), _mm_andnot_ps(m1, lv)));
+
+            const __m128 lap_d = _mm_mul_ps(_mm_setr_ps(ring_read(&r->lap[0], (uint32_t)P->lap_delay[0]),
+                                                        ring_read(&r->lap[1], (uint32_t)P->lap_delay[1]),
+                                                        ring_read(&r->lap[2], (uint32_t)P->lap_delay[2]),
+                                                        ring_read(&r->lap[3], (uint32_t)P->lap_delay[3])),
+                                            _mm_loadu_ps(P->lap_gain));
+            const __m128 vkl = _mm_set1_ps(kl);
+            __m128 va = _mm_sub_ps(lap_d, _mm_mul_ps(lv, vkl));
+            __m128 vl = _mm_add_ps(lv, _mm_mul_ps(va, vkl));
+            /* rotation of the allpass states (fn 0x10064160) */
+            const __m128 s_rl0 = _mm_setr_ps(rl, -rl, rl, -rl);
+            const __m128 s_rl1 = _mm_setr_ps(rl, rl, -rl, -rl);
+            vl = _mm_add_ps(vl, _mm_mul_ps(s_rl0, _mm_shuffle_ps(vl, vl, _MM_SHUFFLE(2, 3, 0, 1))));
+            vl = _mm_add_ps(vl, _mm_mul_ps(s_rl1, _mm_shuffle_ps(vl, vl, _MM_SHUFFLE(1, 0, 3, 2))));
+            _mm_storeu_ps(L, vl);
+            for (int i = 0; i < 4; i++) ring_write(&r->lap[i], L[i]);
+            /* output rotation (fn 0x10064220) */
+            const __m128 s_rf = _mm_setr_ps(rf, -rf, rf, -rf);
+            va = _mm_add_ps(va, _mm_mul_ps(s_rf, _mm_shuffle_ps(va, va, _MM_SHUFFLE(2, 3, 0, 1))));
+            va = _mm_add_ps(va, _mm_mul_ps(s_rf, _mm_shuffle_ps(va, va, _MM_SHUFFLE(0, 1, 2, 3))));
+            _mm_storeu_ps(A, va);
+        }
+#else
         for (int i = 0; i < 4; i++) {
             float v = ring_read(&r->fdn[i], (uint32_t)P->fdn_delay[i]) * P->fdn_gain[i];
             float a = r->shelf_a[i];
@@ -299,6 +358,7 @@ void alrv_process(alrv *r, const float *in, float *const out[ALRV_NOUT], uint32_
         { float a0 = A[2], a1 = A[3]; A[2] = rf * a1 + a0; A[3] = a1 - rf * a0; }
         { float a0 = A[0], a1 = A[3]; A[0] = rf * a1 + a0; A[3] = a1 - rf * a0; }
         { float a0 = A[1], a1 = A[2]; A[1] = a0 - a1 * rf; A[2] = rf * a0 + a1; }
+#endif
 
         /* modulated delay on line 0 (inline loop in fn 0x10062580) */
         float fv = (float)r->mod_tap[1] + r->osc_y * r->mod_amp;

@@ -6,12 +6,13 @@
  * the PCM format acmFormatSuggest gives (or the one 'wavu' names); only 8 and 16-bit PCM is accepted.  dswave decodes
  * while streaming; here the whole file is decoded at load (through the host's decoder), which plays the same. */
 #include "dmi.h"
+#include "riff.h"
 #include <stdlib.h>
 #include <string.h>
 
 #define FCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
-static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+#define u32 riff_u32
+#define u16 riff_u16
 
 static dm_wave_decoder g_decode;
 void dm_wave_set_decoder(dm_wave_decoder fn) { g_decode = fn; }

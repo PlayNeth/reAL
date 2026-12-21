@@ -1,5 +1,6 @@
 #include "mixcore.h"
 #include "cmss3.h"
+#include "dsp_util.h"
 #include "virt.h"
 #include <math.h>
 #include <stdlib.h>
@@ -134,12 +135,7 @@ static const struct { int w; double fc, beta; } s_kern[2] = { { 16, 0.93, 7.5 },
 typedef struct sinc_tab { int half, taps; float s; float w[]; } sinc_tab;
 static sinc_tab *s_tabs[2][SINC_LEVELS];
 
-static double bessel_i0(double x)
-{
-    double sum = 1.0, term = 1.0, q = x * x / 4.0;
-    for (int k = 1; k < 64 && term > 1e-12 * sum; k++) { term *= q / ((double)k * k); sum += term; }
-    return sum;
-}
+#define bessel_i0 rl_bessel_i0
 
 static float level_scale(int j)
 {
@@ -793,36 +789,128 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
             v->xfade_left--;
         }
 
-        if (v->mono3d)
-            for (uint32_t i = 0; i < n; i++) L[i] = R[i] = 0.5f * (L[i] + R[i]);
+        if (v->mono3d) {
+            uint32_t i = 0;
+#ifdef __SSE2__
+            const __m128 half = _mm_set1_ps(0.5f);
+            for (; i + 4 <= n; i += 4) {
+                __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
+                _mm_storeu_ps(L + i, m);
+                _mm_storeu_ps(R + i, m);
+            }
+#endif
+            for (; i < n; i++) L[i] = R[i] = 0.5f * (L[i] + R[i]);
+        }
         /* effect sends: the mono sum, through each send's HF filter */
         for (int j = 0; j < ns; j++) {
-            gain_run(G, gs[j], ds[j], v->send_gain[sk[j]], ramp, i0, n, &gs[j]);
+            const float stgt = v->send_gain[sk[j]];
             float *dst = sb[j] + i0;
+            if (gs[j] == stgt || i0 >= ramp) {
+                gs[j] = stgt;
+                if (sa[j] < 1.0f) {
+                    float z = zs[j];
+                    for (uint32_t i = 0; i < n; i++) { z += sa[j] * (0.5f * (L[i] + R[i]) - z); dst[i] += z * stgt; }
+                    zs[j] = z;
+                } else {
+                    uint32_t i = 0;
+#ifdef __SSE2__
+                    const __m128 half = _mm_set1_ps(0.5f), vg = _mm_set1_ps(stgt);
+                    for (; i + 4 <= n; i += 4) {
+                        __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
+                        _mm_storeu_ps(dst + i, _mm_add_ps(_mm_loadu_ps(dst + i), _mm_mul_ps(m, vg)));
+                    }
+#endif
+                    for (; i < n; i++) dst[i] += 0.5f * (L[i] + R[i]) * stgt;
+                }
+                continue;
+            }
+            gain_run(G, gs[j], ds[j], stgt, ramp, i0, n, &gs[j]);
             if (sa[j] < 1.0f) {
                 float z = zs[j];
                 for (uint32_t i = 0; i < n; i++) { z += sa[j] * (0.5f * (L[i] + R[i]) - z); dst[i] += z * G[i]; }
                 zs[j] = z;
             } else {
-                for (uint32_t i = 0; i < n; i++) dst[i] += 0.5f * (L[i] + R[i]) * G[i];
+                uint32_t i = 0;
+#ifdef __SSE2__
+                const __m128 half = _mm_set1_ps(0.5f);
+                for (; i + 4 <= n; i += 4) {
+                    __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
+                    _mm_storeu_ps(dst + i, _mm_add_ps(_mm_loadu_ps(dst + i), _mm_mul_ps(m, _mm_loadu_ps(G + i))));
+                }
+#endif
+                for (; i < n; i++) dst[i] += 0.5f * (L[i] + R[i]) * G[i];
             }
         }
         /* direct path */
         if (la < 1.0f) {
             for (uint32_t i = 0; i < n; i++) { z0 += la * (L[i] - z0); z1 += la * (R[i] - z1); L[i] = z0; R[i] = z1; }
         }
-        gain_run(G, gl, dl, v->gain[0], ramp, i0, n, &gl);
         if (mono) {
             float *dst = mono + i0;
-            for (uint32_t i = 0; i < n; i++) dst[i] = 0.5f * (L[i] + R[i]) * G[i];
-            gain_run(G2, gr, dr, v->gain[1], ramp, i0, n, &gr);
-        } else {
-            gain_run(G2, gr, dr, v->gain[1], ramp, i0, n, &gr);
-            float *dst = out + (size_t)i0 * ostride;
-            if (ostride == 2) {
-                for (uint32_t i = 0; i < n; i++) { dst[2 * i] += L[i] * G[i]; dst[2 * i + 1] += R[i] * G2[i]; }
+            if (gl == v->gain[0] || i0 >= ramp) {
+                gl = v->gain[0];
+                uint32_t i = 0;
+#ifdef __SSE2__
+                const __m128 half = _mm_set1_ps(0.5f), vgl = _mm_set1_ps(gl);
+                for (; i + 4 <= n; i += 4) {
+                    __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
+                    _mm_storeu_ps(dst + i, _mm_mul_ps(m, vgl));
+                }
+#endif
+                for (; i < n; i++) dst[i] = 0.5f * (L[i] + R[i]) * gl;
             } else {
-                for (uint32_t i = 0; i < n; i++) { dst[i * ostride] += L[i] * G[i]; dst[i * ostride + 1] += R[i] * G2[i]; }
+                gain_run(G, gl, dl, v->gain[0], ramp, i0, n, &gl);
+                uint32_t i = 0;
+#ifdef __SSE2__
+                const __m128 half = _mm_set1_ps(0.5f);
+                for (; i + 4 <= n; i += 4) {
+                    __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
+                    _mm_storeu_ps(dst + i, _mm_mul_ps(m, _mm_loadu_ps(G + i)));
+                }
+#endif
+                for (; i < n; i++) dst[i] = 0.5f * (L[i] + R[i]) * G[i];
+            }
+            if (gr == v->gain[1] || i0 >= ramp) gr = v->gain[1];
+            else gain_run(G2, gr, dr, v->gain[1], ramp, i0, n, &gr);
+        } else {
+            float *dst = out + (size_t)i0 * ostride;
+            if ((gl == v->gain[0] && gr == v->gain[1]) || i0 >= ramp) {
+                gl = v->gain[0];
+                gr = v->gain[1];
+                if (ostride == 2) {
+                    uint32_t i = 0;
+#ifdef __SSE2__
+                    const __m128 vgl = _mm_set1_ps(gl), vgr = _mm_set1_ps(gr);
+                    for (; i + 4 <= n; i += 4) {
+                        __m128 lv = _mm_mul_ps(_mm_loadu_ps(L + i), vgl);
+                        __m128 rv = _mm_mul_ps(_mm_loadu_ps(R + i), vgr);
+                        __m128 lo = _mm_unpacklo_ps(lv, rv), hi = _mm_unpackhi_ps(lv, rv);
+                        _mm_storeu_ps(dst + 2 * i, _mm_add_ps(_mm_loadu_ps(dst + 2 * i), lo));
+                        _mm_storeu_ps(dst + 2 * i + 4, _mm_add_ps(_mm_loadu_ps(dst + 2 * i + 4), hi));
+                    }
+#endif
+                    for (; i < n; i++) { dst[2 * i] += L[i] * gl; dst[2 * i + 1] += R[i] * gr; }
+                } else {
+                    for (uint32_t i = 0; i < n; i++) { dst[i * ostride] += L[i] * gl; dst[i * ostride + 1] += R[i] * gr; }
+                }
+            } else {
+                gain_run(G, gl, dl, v->gain[0], ramp, i0, n, &gl);
+                gain_run(G2, gr, dr, v->gain[1], ramp, i0, n, &gr);
+                if (ostride == 2) {
+                    uint32_t i = 0;
+#ifdef __SSE2__
+                    for (; i + 4 <= n; i += 4) {
+                        __m128 lv = _mm_mul_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(G + i));
+                        __m128 rv = _mm_mul_ps(_mm_loadu_ps(R + i), _mm_loadu_ps(G2 + i));
+                        __m128 lo = _mm_unpacklo_ps(lv, rv), hi = _mm_unpackhi_ps(lv, rv);
+                        _mm_storeu_ps(dst + 2 * i, _mm_add_ps(_mm_loadu_ps(dst + 2 * i), lo));
+                        _mm_storeu_ps(dst + 2 * i + 4, _mm_add_ps(_mm_loadu_ps(dst + 2 * i + 4), hi));
+                    }
+#endif
+                    for (; i < n; i++) { dst[2 * i] += L[i] * G[i]; dst[2 * i + 1] += R[i] * G2[i]; }
+                } else {
+                    for (uint32_t i = 0; i < n; i++) { dst[i * ostride] += L[i] * G[i]; dst[i * ostride + 1] += R[i] * G2[i]; }
+                }
             }
         }
         i0 += n;
@@ -898,13 +986,64 @@ static inline void read_sinc_n(const rl_voice *v, const sinc_tab *t, uint64_t po
     const float *a = t->w + (size_t)(f32 >> 24) * T, *b = a + T;
     const float u = (float)(f32 & 0xFFFFFF) * (1.0f / 16777216.0f);
     float w[SINC_MAXT];
-    for (int k = 0; k < T; k++) w[k] = a[k] + u * (b[k] - a[k]);
+    int kw = 0;
+#ifdef __SSE2__
+    const __m128 vu = _mm_set1_ps(u);
+    for (; kw + 4 <= T; kw += 4) {
+        __m128 wa = _mm_loadu_ps(a + kw), wb = _mm_loadu_ps(b + kw);
+        _mm_storeu_ps(w + kw, _mm_add_ps(wa, _mm_mul_ps(vu, _mm_sub_ps(wb, wa))));
+    }
+#endif
+    for (; kw < T; kw++) w[kw] = a[kw] + u * (b[kw] - a[kw]);
     const int64_t base = (int64_t)(pos >> 32) - t->half + 1;
     for (int c = 0; c < v->channels; c++) x[c] = 0.0f;
     if (v->sfmt == RL_S16 && base >= 0 && base + T <= (int64_t)nframes) {
         /* inside the buffer: straight through the frames, scaled once at the end */
         const int nc = v->channels;
         const int16_t *q = (const int16_t *)(const void *)(v->data + (size_t)base * v->block);
+#ifdef __SSE2__
+        const __m128 sc = _mm_set1_ps(1.0f / 32768.0f);
+        if (nc == 4) {
+            __m128 acc = _mm_setzero_ps();
+            for (int k = 0; k < T; k++, q += 4) {
+                __m128i s = _mm_loadl_epi64((const __m128i *)q);
+                __m128 fv = _mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(s, s), 16));
+                acc = _mm_add_ps(acc, _mm_mul_ps(_mm_set1_ps(w[k]), fv));
+            }
+            _mm_storeu_ps(x, _mm_mul_ps(acc, sc));
+            return;
+        }
+        if (nc == 6) {
+            __m128 acc0 = _mm_setzero_ps();
+            float a4 = 0.0f, a5 = 0.0f;
+            for (int k = 0; k < T; k++, q += 6) {
+                const float wk = w[k];
+                __m128i s = _mm_loadl_epi64((const __m128i *)q);
+                __m128 fv = _mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(s, s), 16));
+                acc0 = _mm_add_ps(acc0, _mm_mul_ps(_mm_set1_ps(wk), fv));
+                a4 += wk * (float)q[4];
+                a5 += wk * (float)q[5];
+            }
+            _mm_storeu_ps(x, _mm_mul_ps(acc0, sc));
+            x[4] = a4 * (1.0f / 32768.0f);
+            x[5] = a5 * (1.0f / 32768.0f);
+            return;
+        }
+        if (nc == 8) {
+            __m128 acc0 = _mm_setzero_ps(), acc1 = _mm_setzero_ps();
+            for (int k = 0; k < T; k++, q += 8) {
+                const __m128 wv = _mm_set1_ps(w[k]);
+                __m128i s = _mm_loadu_si128((const __m128i *)q);
+                __m128 f0 = _mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpacklo_epi16(s, s), 16));
+                __m128 f1 = _mm_cvtepi32_ps(_mm_srai_epi32(_mm_unpackhi_epi16(s, s), 16));
+                acc0 = _mm_add_ps(acc0, _mm_mul_ps(wv, f0));
+                acc1 = _mm_add_ps(acc1, _mm_mul_ps(wv, f1));
+            }
+            _mm_storeu_ps(x, _mm_mul_ps(acc0, sc));
+            _mm_storeu_ps(x + 4, _mm_mul_ps(acc1, sc));
+            return;
+        }
+#endif
 #define SINC_N(NC) for (int k = 0; k < T; k++, q += NC) for (int c = 0; c < NC; c++) x[c] += w[k] * (float)q[c]
         switch (nc) {                                  /* constant channel counts unroll */
         case 4: SINC_N(4); break;
@@ -1158,7 +1297,17 @@ int rl_voice_mix_n(rl_voice *v, float *out, uint32_t nout, float *const *sends, 
             memset(mono, 0, n * sizeof(float));
             if (!hrtf) memset(pair, 0, n * 2 * sizeof(float));
         } else if (!hrtf) {
-            for (uint32_t i = 0; i < n; i++) mono[i] = 0.5f * (pair[2 * i] + pair[2 * i + 1]);
+            uint32_t j = 0;
+#ifdef __SSE2__
+            const __m128 half = _mm_set1_ps(0.5f);
+            for (; j + 4 <= n; j += 4) {
+                __m128 p0 = _mm_loadu_ps(pair + 2 * j), p1 = _mm_loadu_ps(pair + 2 * j + 4);
+                __m128 pl = _mm_shuffle_ps(p0, p1, _MM_SHUFFLE(2, 0, 2, 0));
+                __m128 pr = _mm_shuffle_ps(p0, p1, _MM_SHUFFLE(3, 1, 3, 1));
+                _mm_storeu_ps(mono + j, _mm_mul_ps(half, _mm_add_ps(pl, pr)));
+            }
+#endif
+            for (; j < n; j++) mono[j] = 0.5f * (pair[2 * j] + pair[2 * j + 1]);
         }
         uint32_t i = 0;
         for (; i < n && left; i++, left--) {                /* the ramp */
@@ -1167,6 +1316,39 @@ int rl_voice_mix_n(rl_voice *v, float *out, uint32_t nout, float *const *sends, 
             const float l = pair[2 * i], r = pair[2 * i + 1], m = mono[i];
             for (uint32_t c = 0; c < no; c++) o[c] += l * w[0][c] + r * w[1][c] + m * w[2][c];
         }
+#ifdef __SSE2__
+        if (i < n && no == 4) {
+            const __m128 w0 = _mm_loadu_ps(w[0]), w1 = _mm_loadu_ps(w[1]), w2 = _mm_loadu_ps(w[2]);
+            for (; i < n; i++) {
+                float *o = out + (size_t)(done + i) * nout;
+                __m128 lv = _mm_set1_ps(pair[2 * i]), rv = _mm_set1_ps(pair[2 * i + 1]), mv = _mm_set1_ps(mono[i]);
+                __m128 s = _mm_add_ps(_mm_add_ps(_mm_mul_ps(lv, w0), _mm_mul_ps(rv, w1)), _mm_mul_ps(mv, w2));
+                _mm_storeu_ps(o, _mm_add_ps(_mm_loadu_ps(o), s));
+            }
+        } else if (i < n && no == 6) {
+            const __m128 w0 = _mm_loadu_ps(w[0]), w1 = _mm_loadu_ps(w[1]), w2 = _mm_loadu_ps(w[2]);
+            for (; i < n; i++) {
+                float *o = out + (size_t)(done + i) * nout;
+                const float l = pair[2 * i], r = pair[2 * i + 1], m = mono[i];
+                __m128 s = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_set1_ps(l), w0), _mm_mul_ps(_mm_set1_ps(r), w1)),
+                                      _mm_mul_ps(_mm_set1_ps(m), w2));
+                _mm_storeu_ps(o, _mm_add_ps(_mm_loadu_ps(o), s));
+                o[4] += l * w[0][4] + r * w[1][4] + m * w[2][4];
+                o[5] += l * w[0][5] + r * w[1][5] + m * w[2][5];
+            }
+        } else if (i < n && no == 8) {
+            const __m128 w0a = _mm_loadu_ps(w[0]), w1a = _mm_loadu_ps(w[1]), w2a = _mm_loadu_ps(w[2]);
+            const __m128 w0b = _mm_loadu_ps(w[0] + 4), w1b = _mm_loadu_ps(w[1] + 4), w2b = _mm_loadu_ps(w[2] + 4);
+            for (; i < n; i++) {
+                float *o = out + (size_t)(done + i) * nout;
+                __m128 lv = _mm_set1_ps(pair[2 * i]), rv = _mm_set1_ps(pair[2 * i + 1]), mv = _mm_set1_ps(mono[i]);
+                __m128 sa = _mm_add_ps(_mm_add_ps(_mm_mul_ps(lv, w0a), _mm_mul_ps(rv, w1a)), _mm_mul_ps(mv, w2a));
+                __m128 sb = _mm_add_ps(_mm_add_ps(_mm_mul_ps(lv, w0b), _mm_mul_ps(rv, w1b)), _mm_mul_ps(mv, w2b));
+                _mm_storeu_ps(o, _mm_add_ps(_mm_loadu_ps(o), sa));
+                _mm_storeu_ps(o + 4, _mm_add_ps(_mm_loadu_ps(o + 4), sb));
+            }
+        }
+#endif
         for (; i < n; i++) {                               /* the weights held */
             float *o = out + (size_t)(done + i) * nout;
             const float l = pair[2 * i], r = pair[2 * i + 1], m = mono[i];

@@ -326,12 +326,28 @@ static void mix(rl_device *dev, UINT32 frames)
             }
             continue;
         }
-        if (fxg[k] != 1.0f) for (UINT32 i = 0; i < frames; i++) bus[k][i] *= fxg[k];   /* slot volume */
+        if (fxg[k] != 1.0f) {
+            UINT32 i = 0;
+#ifdef __SSE2__
+            const __m128 fg = _mm_set1_ps(fxg[k]);
+            for (; i + 4 <= frames; i += 4)
+                _mm_storeu_ps(bus[k] + i, _mm_mul_ps(_mm_loadu_ps(bus[k] + i), fg));
+#endif
+            for (; i < frames; i++) bus[k][i] *= fxg[k];   /* slot volume */
+        }
         rl_reverb_process_n(fxr[k], bus[k], dev->mixbuf, &dev->layout, frames);
     }
 
-    if (master != 1.0f)
-        for (UINT32 i = 0; i < frames * nch; i++) dev->mixbuf[i] *= master;
+    if (master != 1.0f) {
+        const UINT32 tot = frames * nch;
+        UINT32 i = 0;
+#ifdef __SSE2__
+        const __m128 mv = _mm_set1_ps(master);
+        for (; i + 4 <= tot; i += 4)
+            _mm_storeu_ps(dev->mixbuf + i, _mm_mul_ps(_mm_loadu_ps(dev->mixbuf + i), mv));
+#endif
+        for (; i < tot; i++) dev->mixbuf[i] *= master;
+    }
 
     /* ALchemy's limiter, the last thing before the samples are converted (and clipped) for the device: a mix that
      * goes above full scale is turned down for as long as it does, with 3 ms of warning, where it was cut off flat
@@ -361,9 +377,20 @@ static void mix(rl_device *dev, UINT32 frames)
     /* what the limiter doesn't see (rl_buffer_set_unlimited): added to what it let through, and the sum cut off at
      * 16 bits' full scale here, as XP's kmixer cut it.  (Not left to write_out: ALchemy's 32-bit conversion wraps a
      * sample of exactly 1.0, which the limiter kept rare.)  The limiter holds the rest 3 ms back; these aren't. */
-    if (post) for (UINT32 i = 0; i < frames * nch; i++) {
-        float v = dev->mixbuf[i] + dev->postbuf[i] * master;
-        dev->mixbuf[i] = v > 32767.0f / 32768.0f ? 32767.0f / 32768.0f : v < -1.0f ? -1.0f : v;
+    if (post) {
+        const UINT32 tot = frames * nch;
+        UINT32 i = 0;
+#ifdef __SSE2__
+        const __m128 mv = _mm_set1_ps(master), lo = _mm_set1_ps(-1.0f), hi = _mm_set1_ps(32767.0f / 32768.0f);
+        for (; i + 4 <= tot; i += 4) {
+            __m128 v = _mm_add_ps(_mm_loadu_ps(dev->mixbuf + i), _mm_mul_ps(_mm_loadu_ps(dev->postbuf + i), mv));
+            _mm_storeu_ps(dev->mixbuf + i, _mm_min_ps(_mm_max_ps(v, lo), hi));
+        }
+#endif
+        for (; i < tot; i++) {
+            float v = dev->mixbuf[i] + dev->postbuf[i] * master;
+            dev->mixbuf[i] = v > 32767.0f / 32768.0f ? 32767.0f / 32768.0f : v < -1.0f ? -1.0f : v;
+        }
     }
 }
 
@@ -390,7 +417,17 @@ static void write_out(const rl_device *dev, wasapi_out *w, BYTE *dst, UINT32 fra
         /* the usual case: the device has the layout's speakers; one conversion loop per format */
         const UINT32 tot = frames * ch;
         switch (w->fmt) {
-        case OUT_F32: for (UINT32 i = 0; i < tot; i++) ((float *)dst)[i] = clampf(src[i]); return;
+        case OUT_F32: {
+            float *d = (float *)dst;
+            UINT32 i = 0;
+#ifdef __SSE2__
+            const __m128 lo = _mm_set1_ps(-1.0f), hi = _mm_set1_ps(1.0f);
+            for (; i + 4 <= tot; i += 4)
+                _mm_storeu_ps(d + i, _mm_min_ps(_mm_max_ps(_mm_loadu_ps(src + i), lo), hi));
+#endif
+            for (; i < tot; i++) d[i] = clampf(src[i]);
+            return;
+        }
         case OUT_S16: rl_out_s16((INT16 *)dst, src, tot, dither_of(w)); return;
         case OUT_S32: rl_out_s32((INT32 *)dst, src, tot, g_cfg.fixes); return;
         }

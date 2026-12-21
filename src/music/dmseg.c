@@ -15,8 +15,8 @@
 
 typedef riff_rd rd;    /* a chunk's data */
 
-static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
-static uint16_t u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+#define u32 riff_u32
+#define u16 riff_u16
 
 /* next chunk of r: id, data (and list type for RIFF/LIST in *type, data after it) */
 static int next_chunk(rd *r, uint32_t *id, rd *data, uint32_t *type)

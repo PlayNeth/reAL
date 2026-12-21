@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 
 #define RIFF_FCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
 
@@ -25,6 +26,14 @@ enum {
 };
 
 static inline uint32_t riff_u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+static inline uint16_t riff_u16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+static inline void riff_guid(uint32_t *d1, uint16_t *d2, uint16_t *d3, uint8_t d4[8], const uint8_t *p)
+{
+    *d1 = riff_u32(p);
+    *d2 = riff_u16(p + 4);
+    *d3 = riff_u16(p + 6);
+    memcpy(d4, p + 8, 8);
+}
 
 /* the chunk at r->p, and r moved past it (and its pad byte); 0 at the end, or for a chunk too short to have a header.
  * The sums are made on sizes, not pointers: a pointer plus a size from the file wraps in a 32-bit process. */

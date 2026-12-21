@@ -42,12 +42,55 @@ int32_t rl_out_s32_one(float x, int fixed)
     return (int32_t)nearest(v);
 }
 
+#ifdef __SSE2__
+static inline __m128i nearest2_pd(__m128d v)
+{
+    const __m128d d = _mm_add_pd(v, _mm_set1_pd(0.5));
+    const __m128i i = _mm_cvttpd_epi32(d);
+    const __m128d gt = _mm_cmpgt_pd(_mm_cvtepi32_pd(i), d);
+    const __m128i corr = _mm_shuffle_epi32(_mm_castpd_si128(gt), _MM_SHUFFLE(2, 0, 2, 0));
+    return _mm_add_epi32(i, corr);
+}
+#endif
+
 void rl_out_s16(int16_t *dst, const float *src, uint32_t n, uint32_t *dither)
 {
-    for (uint32_t i = 0; i < n; i++) dst[i] = rl_out_s16_one(src[i], dither);
+    uint32_t i = 0;
+#ifdef __SSE2__
+    if (!dither) {
+        const __m128 sc = _mm_set1_ps(32768.0f), lo = _mm_set1_ps(-32768.0f), hi = _mm_set1_ps(32767.5f);
+        const __m128i zero = _mm_setzero_si128();
+        for (; i + 4 <= n; i += 4) {
+            const __m128 v = _mm_mul_ps(_mm_loadu_ps(src + i), sc);
+            if (_mm_movemask_ps(_mm_and_ps(_mm_cmpge_ps(v, lo), _mm_cmplt_ps(v, hi))) == 0xF) {
+                const __m128i i0 = nearest2_pd(_mm_cvtps_pd(v));
+                const __m128i i1 = nearest2_pd(_mm_cvtps_pd(_mm_movehl_ps(v, v)));
+                const __m128i p = _mm_packs_epi32(_mm_unpacklo_epi64(i0, i1), zero);
+                _mm_storel_epi64((__m128i *)(dst + i), p);
+            } else {
+                for (uint32_t k = 0; k < 4; k++) dst[i + k] = rl_out_s16_one(src[i + k], NULL);
+            }
+        }
+    }
+#endif
+    for (; i < n; i++) dst[i] = rl_out_s16_one(src[i], dither);
 }
 
 void rl_out_s32(int32_t *dst, const float *src, uint32_t n, int fixed)
 {
-    for (uint32_t i = 0; i < n; i++) dst[i] = rl_out_s32_one(src[i], fixed);
+    uint32_t i = 0;
+#ifdef __SSE2__
+    const __m128 sc = _mm_set1_ps(2147483648.0f), lo = _mm_set1_ps(-2147483648.0f), hi = _mm_set1_ps(2147483648.0f);
+    for (; i + 4 <= n; i += 4) {
+        const __m128 v = _mm_mul_ps(_mm_loadu_ps(src + i), sc);
+        if (_mm_movemask_ps(_mm_and_ps(_mm_cmpge_ps(v, lo), _mm_cmplt_ps(v, hi))) == 0xF) {
+            const __m128i i0 = nearest2_pd(_mm_cvtps_pd(v));
+            const __m128i i1 = nearest2_pd(_mm_cvtps_pd(_mm_movehl_ps(v, v)));
+            _mm_storeu_si128((__m128i *)(dst + i), _mm_unpacklo_epi64(i0, i1));
+        } else {
+            for (uint32_t k = 0; k < 4; k++) dst[i + k] = rl_out_s32_one(src[i + k], fixed);
+        }
+    }
+#endif
+    for (; i < n; i++) dst[i] = rl_out_s32_one(src[i], fixed);
 }
