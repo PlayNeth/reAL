@@ -1581,6 +1581,7 @@ mistakes of reAL's own, so none behind `fixes`:
 - **Segment trigger tracks** (`dmcompattern.c`): the segment is asked for as IDirectMusicSegment, as Microsoft's
   (`77323566`).  As IDirectMusicSegment8 it raised the version of a DirectX 6 game's own segment.  The same where a
   segment or performance is given by another of its interfaces (`unsafe_segment`, `perf_from_unknown`).
+  `tests/comcmp.sh vertest.exe` matches Microsoft's (12 lines); 2.5.1 differs in 3.
 - **midiOutSetVolume with one side lower, `midireverb=on`** (`msynth.c`, `dmhost.c`): the reverb came out of both
   sides, and what still rang kept its old volume.  The send is at full volume now, and the sides' volumes are set on
   the reverb's output.
