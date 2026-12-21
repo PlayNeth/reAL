@@ -356,7 +356,7 @@ static HRESULT WINAPI seg_initplay(IDirectMusicSegment8 *i, IDirectMusicSegmentS
         return E_POINTER;
     if (sgm(i)->ver) return E_NOTIMPL;
     /* (dmime asks for its own performance's private interface) */
-    IDirectMusicPerformance8 *q = rm_ours((IUnknown *)p, &IID_IDirectMusicPerformance8, &pf_vtbl);
+    IDirectMusicPerformance8 *q = rm_ours((IUnknown *)p, &IID_IDirectMusicPerformance, &pf_vtbl);
     rm_perf *pf = q ? prf(q) : NULL;
     if (!pf) return E_FAIL;
     rm_state *st = calloc(1, sizeof(*st));

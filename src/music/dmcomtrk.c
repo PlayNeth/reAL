@@ -28,7 +28,7 @@ static IDirectMusicTrack8 *track_object(dm_track *t)
 }
 static rm_track *unsafe_track(IUnknown *u)
 {
-    IDirectMusicTrack8 *t = rm_ours(u, &IID_IDirectMusicTrack8, &trk_vtbl);
+    IDirectMusicTrack8 *t = rm_ours(u, &IID_IDirectMusicTrack, &trk_vtbl);     /* (two kinds have no 8) */
     return t ? trk(t) : NULL;
 }
 static HRESULT WINAPI trk_qi(IDirectMusicTrack8 *i, REFIID riid, void **out)

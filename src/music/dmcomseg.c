@@ -4,7 +4,7 @@ static IDirectMusicSegment8Vtbl seg_vtbl;
 static rm_segment *sgm(IDirectMusicSegment8 *i) { return impl_from(i, rm_segment, IDirectMusicSegment8_iface); }
 static rm_segment *unsafe_segment(IUnknown *u)
 {
-    IDirectMusicSegment8 *s = rm_ours(u, &IID_IDirectMusicSegment8, &seg_vtbl);
+    IDirectMusicSegment8 *s = rm_ours(u, &IID_IDirectMusicSegment, &seg_vtbl);   /* (not 8: that raises its version) */
     return s ? sgm(s) : NULL;
 }
 

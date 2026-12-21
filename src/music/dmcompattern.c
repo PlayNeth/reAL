@@ -96,11 +96,12 @@ static dm_wave *loader_getwave(void *ctx, const dm_guid *g, const char *file, co
 }
 
 /* a segment trigger track's reference (77323220: the loader's GetObject of a segment); the engine segment with a
- * reference */
+ * reference.  As IDirectMusicSegment (77323566): asking for 2 or 8 would raise the version of a segment the game holds
+ * too */
 static dm_segment *loader_getseg(void *ctx, const dm_guid *g, const char *file, const char *name)
 {
     IDirectMusicSegment8 *o = NULL;
-    if (FAILED(ldr_get(ctx, &CLSID_DirectMusicSegment, &IID_IDirectMusicSegment8, g, file, name, (void **)&o)) || !o) {
+    if (FAILED(ldr_get(ctx, &CLSID_DirectMusicSegment, &IID_IDirectMusicSegment, g, file, name, (void **)&o)) || !o) {
         LOG_INFO("music: segment trigger track: segment %s not found", file ? file : name ? name : "(by guid)");
         return NULL;
     }

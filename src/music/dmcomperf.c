@@ -8,7 +8,7 @@ static rm_perf *perf_from_unknown(IUnknown *u)
     if (*(void *const *)u == &pf_vtbl) return prf((IDirectMusicPerformance8 *)u);
     rm_path *a = unsafe_path(u);                /* (an audiopath stands for its performance) */
     if (a) return a->perf;
-    IDirectMusicPerformance8 *p = rm_ours(u, &IID_IDirectMusicPerformance8, &pf_vtbl);
+    IDirectMusicPerformance8 *p = rm_ours(u, &IID_IDirectMusicPerformance, &pf_vtbl);   /* (not 8: that raises its version) */
     return p ? prf(p) : NULL;
 }
 
