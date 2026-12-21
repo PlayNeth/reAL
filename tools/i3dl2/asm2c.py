@@ -7,10 +7,20 @@ the integer registers and flags are variables, and the x87 register stack is hel
 x86 is the x87's own format, so with the control word at 53-bit precision (as Windows runs MSVC code) every
 operation rounds exactly as the original's.  Loads from the DLL's constant data (`ds:addr`) become literals.
 Calls to other translated functions are direct C calls through the emulated stack.  Only the instruction forms the
-kernels use are handled; anything else stops the translation."""
+kernels use are handled; anything else stops the translation.
+
+--sse2 <out2.c> <func>...: those functions once more, as plain C on SSE2 doubles, for speed.  A double is what the
+x87 keeps at 53-bit precision, so every operation rounds the same; what the machine above works out as it runs (the
+place on the x87 stack, the flags a jump reads, the stack frame) is worked out here, and registers, frame and x87
+stack are locals.  <out.c> then has these functions under I3DL2_REFERENCE only (tests/test_i3dl2.c compares them)."""
 import re, struct, subprocess, sys
 
 dll, out = sys.argv[1], sys.argv[2]
+fast_out, fast = None, []
+if '--sse2' in sys.argv:
+    k = sys.argv.index('--sse2')
+    fast_out, fast = sys.argv[k + 1], [int(f, 16) for f in sys.argv[k + 2:]]
+    del sys.argv[k:]
 funcs = [int(f, 16) for f in sys.argv[3:] if not f.startswith('@')]
 # @va:len - DLL data the code reads through computed addresses (vtables, tables), copied into the arena
 data = [tuple(int(x, 16) for x in a[1:].split(':')) for a in sys.argv[3:] if a.startswith('@')]
@@ -308,6 +318,107 @@ def translate(fa):
         code.append('    ' + ' '.join(L) + '   /* %x %s %s */' % (a, mn, op))
     return code
 
+# ---------------------------------------------------------------- --sse2
+FIST16 = 0x6ca59e90         # float -> int16 with saturation: the argument on the stack, the result in eax
+def successors(a):
+    b, mn, op = ins[a]
+    nxt = addrs[addrs.index(a) + 1]
+    if mn == 'ret': return []
+    if mn == 'jmp': return [int(op, 16)]
+    if mn.startswith('j'): return [nxt, int(op, 16)]
+    return [nxt]
+def sse2(fa):
+    def bad(a, why): raise SystemExit('--sse2: %s at %x %s %s' % (why, a, ins[a][1], ins[a][2]))
+    # each instruction's machine code as the translation above has it
+    text = {}
+    for l in translate(fa):
+        m = re.match(r'    (.*?)   /\* ([0-9a-f]+) ', l)
+        if m: text[int(m.group(2), 16)] = m.group(1)
+    # the depth of the x87 stack, esp from its value at entry, and the last instruction that set the flags, at each
+    state, todo = {}, [(fa, (0, 0, None))]
+    code, slots, targets = {}, set(), set()
+    while todo:
+        a, st_ = todo.pop()
+        if a in state:
+            if state[a][:2] != st_[:2]: bad(a, 'two stack states')
+            if state[a][2] == st_[2] or state[a][2] == 'mixed': continue
+            st_ = (st_[0], st_[1], 'mixed')     # (an error only where a jump reads it)
+        state[a] = st_
+        depth, esp, setter = st_
+        b, mn, op = ins[a]
+        t = text.get(a, '')
+        if mn == 'push':
+            esp -= 4; slots.add(esp)
+            v = re.match(r'PUSH\((.*)\);$', t).group(1)
+            t = '%s = %s;' % (slot(esp, 'u'), v)
+        elif mn == 'pop':
+            t = 'c->%s = %s;' % (op, slot(esp, 'u')); slots.add(esp); esp += 4
+        elif mn == 'ret':
+            if depth or esp: bad(a, 'x87 stack or esp not as at entry')
+            t = 'return;'
+        elif mn == 'call':
+            f = int(op, 16)
+            if f == FIST16: t = 'c->eax = (uint32_t)s2_fist16(%s);' % slot(esp, 'f'); esp += 4
+            else: t = 's_%x(m, c->ecx);' % f; called.add(f)
+        elif mn in ('sub', 'add', 'lea') and op.startswith('esp,'):
+            if mn == 'lea': 
+                if op != 'esp,[esp+0x0]': bad(a, 'esp')
+            else: esp += (-1 if mn == 'sub' else 1) * int(op.split(',')[1], 16)
+            t = ''
+        elif 'esp' in op:
+            def sl(m):
+                off_ = esp + int(m.group(2) or '0', 16)
+                if off_ & 3: bad(a, 'unaligned slot')
+                slots.add(off_)
+                return slot(off_, {'MF': 'f', 'M32': 'u'}[m.group(1)])
+            t = re.sub(r'(MF|M32)\(\(uint32_t\)\(c->esp(?:\+(0x[0-9a-f]+)u)?\)\)', sl, t)
+            if 'esp' in t: bad(a, 'esp')
+        if mn.startswith('j') and mn != 'jmp':
+            if setter in (None, 'mixed'): bad(a, 'flags of more than one instruction')
+            sm = ins[setter][1]
+            signed = {'cmp': '(int32_t)fa %s (int32_t)fb', 'sub': '(int32_t)fa %s (int32_t)fb', 'test': '(int32_t)fr %s 0',
+                      'and': '(int32_t)fr %s 0'}.get(sm)
+            byte = 'BYTE' in ins[setter][2] or any(x in R8 for x in ins[setter][2].split(','))
+            if mn in ('je', 'jne'): cond = 'fr %s 0' % ('==' if mn == 'je' else '!=')
+            elif byte: bad(a, 'sign of a byte')
+            elif mn in ('js', 'jns'): cond = '(int32_t)fr %s 0' % ('<' if mn == 'js' else '>=')
+            elif signed: cond = signed % {'jl': '<', 'jge': '>=', 'jg': '>', 'jle': '<='}[mn]
+            else: bad(a, 'jump after ' + sm)
+            t = 'if (%s) goto L_%x;' % (cond, int(op, 16)); targets.add(int(op, 16))
+        elif mn == 'jmp': t = 'goto L_%x;' % int(op, 16); targets.add(int(op, 16))
+        # the x87 stack: s0 is its bottom
+        o = ''
+        while t:
+            m = re.search(r'FPUSH\(|FPOP\(\);|ST\((\d)\)', t)
+            if not m: o += t; break
+            o += t[:m.start()]; rest = t[m.end():]
+            if m.group(0) == 'FPUSH(':
+                k = rest.index(');'); v = rest[:k]
+                v = re.sub(r'ST\((\d)\)', lambda q: 's%d' % (depth - 1 - int(q.group(1))), v)
+                o += 's%d = %s;' % (depth, v); depth += 1; rest = rest[k + 2:]
+            elif m.group(0) == 'FPOP();': depth -= 1
+            else:
+                k = depth - 1 - int(m.group(1))
+                if k < 0: bad(a, 'x87 stack')
+                o += 's%d' % k
+            if not 0 <= depth <= 8: bad(a, 'x87 stack')
+            t = rest
+        o = o.replace('long double', 'double').replace('x87_fist', 's2_fist').replace('c->res', 'fr')
+        o = re.sub(r'c->(e[a-ds][xip])', r'\1', o)
+        if 'c->' in o: bad(a, 'left over: ' + o)
+        code[a] = re.sub(r'\b(s\d) = \1;', '', o).strip()       # (fstp st(0): only a pop)
+        if mn in ('add', 'sub', 'cmp', 'and', 'xor', 'or', 'test', 'inc', 'dec', 'neg', 'shl', 'shr', 'sar') and not op.startswith('esp,'): setter = a
+        elif mn in ('imul', 'mul', 'div', 'call') or (mn in ('add', 'sub') and op.startswith('esp,')): setter = None
+        for n in successors(a): todo.append((n, (depth, esp, setter)))
+    L = []
+    al = sorted(code)
+    for i, a in enumerate(al):
+        if a in targets: L.append('L_%x:;' % a)
+        if code[a] and not (ins[a][1] == 'jmp' and i + 1 < len(al) and al[i + 1] == int(ins[a][2], 16)): L.append('    ' + code[a])
+        elif ins[a][1] != 'jmp' and i + 1 < len(al) and al[i + 1] not in successors(a) and successors(a): L.append('    goto L_%x;' % successors(a)[0])
+    return L, slots
+def slot(o, f): return 'F%s%d.%s' % ('a' if o > 0 else 'l', abs(o), f)
+
 called = set()
 bodies = [(f, translate(f)) for f in funcs]
 missing = called - set(funcs) - set(STUBS)
@@ -317,10 +428,14 @@ if missing: raise SystemExit('calls to untranslated functions: ' + ' '.join('%x'
 o = open(out, 'w')
 o.write('/* Generated by tools/i3dl2/asm2c.py from Windows XP SP3 dsdmo.dll (5.3.2600.5512): the I3DL2 reverb\'s process\n'
         ' * reverb, instruction for instruction (see i3dl2_machine.h).  Do not edit. */\n')
-for f in funcs: o.write('static void f_%x(i3m *c);\n' % f)
+ref = [f for f in funcs if f in fast or (fast and f == FIST16)]        # (the kernels, and what only they call)
+if ref: o.write('#ifdef I3DL2_REFERENCE\n' + ''.join('static void f_%x(i3m *c);\n' % f for f in ref) + '#endif\n')
+for f in funcs:
+    if f not in ref: o.write('static void f_%x(i3m *c);\n' % f)
 for f, n in STUBS.items(): o.write('static void f_%x(i3m *c);   /* %s (i3dl2.c) */\n' % (f, n))
 o.write('static void i3_call(i3m *c, uint32_t f)\n{\n    switch (f) {\n')
-for f in list(funcs) + list(STUBS): o.write('    case 0x%xu: f_%x(c); break;\n' % (f, f))
+if ref: o.write('#ifdef I3DL2_REFERENCE\n' + ''.join('    case 0x%xu: f_%x(c); break;\n' % (f, f) for f in ref) + '#endif\n')
+for f in [f for f in funcs if f not in ref] + list(STUBS): o.write('    case 0x%xu: f_%x(c); break;\n' % (f, f))
 o.write('    default: abort();\n    }\n}\n')
 o.write('static const struct { uint32_t va, len; const uint8_t *d; } i3_data[] = {\n')
 for va, n in data:
@@ -328,7 +443,25 @@ for va, n in data:
     o.write('    { 0x%xu, %d, (const uint8_t[]){ %s } },\n' % (va, n, ','.join(str(x) for x in b)))
 o.write('};\n')
 for f, body in bodies:
+    if f in ref: o.write('\n#ifdef I3DL2_REFERENCE')
     o.write('\nstatic void f_%x(i3m *c)\n{\n' % f)
     o.write('\n'.join(body))
     o.write('\n}\n')
+    if f in ref: o.write('#endif\n')
 o.close()
+if fast_out:
+    o = open(fast_out, 'w')
+    o.write('/* Generated by tools/i3dl2/asm2c.py --sse2 from Windows XP SP3 dsdmo.dll (5.3.2600.5512): the I3DL2 reverb\'s\n'
+            ' * process kernels on SSE2 doubles, the same samples as i3dl2.inc\'s (see i3dl2_sse2.h).  Do not edit. */\n')
+    for f in fast:
+        body, slots = sse2(f)
+        args = [x for x in sorted(slots) if x > 0]
+        o.write('\nstatic void s_%x(uint8_t *const m, uint32_t ecx%s)\n{\n' % (f, ''.join(', uint32_t a%d' % x for x in (4, 8, 12)) if args else ''))
+        o.write('    uint32_t eax = 0, edx = 0, ebx = 0, ebp = 0, esi = 0, edi = 0, fa = 0, fb = 0, fr = 0;\n')
+        o.write('    double s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;\n')
+        for x in sorted(slots): o.write('    s2_slot F%s%d = { %s };\n' % ('a' if x > 0 else 'l', abs(x), 'a%d' % x if x > 0 else '0'))
+        o.write('    (void)eax; (void)edx; (void)ebx; (void)ebp; (void)esi; (void)edi; (void)fa; (void)fb; (void)fr;\n')
+        o.write('    (void)s0; (void)s1; (void)s2; (void)s3; (void)s4; (void)s5; (void)s6; (void)s7;\n')
+        o.write('\n'.join(body))
+        o.write('\n}\n')
+    o.close()

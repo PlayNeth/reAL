@@ -19,6 +19,7 @@ typedef struct i3dl2 i3dl2;
 #define I3DL2_FIX_SETQUALITY 8  /* a change from an even quality to an odd one through SetParam (index 12) goes on as
                                  * SetQuality does (its GetAllParameters and SetAllParameters after the SetParam): the
                                  * original runs the odd quality on coefficients worked out for the even one, into NaN */
+#define I3DL2_REF_KERNELS 0x100 /* tests, built with -DI3DL2_REFERENCE: the kernels as i3dl2.inc has them */
 i3dl2 *i3dl2_new(uint32_t fixes);
 /* the fixes that can change at any time (I3DL2_FIX_RING, I3DL2_FIX_HFROOT, I3DL2_FIX_SETQUALITY) */
 void i3dl2_set_fixes(i3dl2 *r, uint32_t fixes);

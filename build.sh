@@ -75,7 +75,7 @@ OBJS="$OBJS $o"
 o=build/obj/outconv.o
 $CC $CFLAGS_EXACT -ffp-contract=off -Isrc -c -o "$o" src/outconv.c
 OBJS="$OBJS $o"
-# XP's I3DL2 reverb, translated (x87 arithmetic in long double)
+# XP's I3DL2 reverb, translated (its set-up x87 arithmetic in long double, its process kernels SSE2 doubles)
 o=build/obj/i3dl2.o
 $CC $CFLAGS_EXACT -ffp-contract=off -Isrc -c -o "$o" src/i3dl2.c
 OBJS="$OBJS $o"
@@ -314,7 +314,8 @@ if command -v cc >/dev/null 2>&1; then
     cc -O1 -std=gnu11 -fwrapv -Wall -o build/test_sf2 tests/test_sf2.c src/music/sf2dls.c src/music/dmdls.c src/music/msynth.c -lm
     cc -O2 -std=gnu11 -fwrapv -Wall -ffp-contract=off -o build/test_wavesrev tests/test_wavesrev.c src/music/wavesrev.c -lm
     # dsdmo's effects against dsdmo.dll itself: tools/dsfx/cmp.sh
-    cc -O1 -std=gnu11 -fwrapv -Wall -ffp-contract=off -Isrc -o build/test_dsfx tests/test_dsfx.c src/dsfx.c src/i3dl2.c src/music/wavesrev.c -lm
+    cc -O1 -std=gnu11 -fwrapv -Wall -ffp-contract=off -DI3DL2_REFERENCE -Isrc -o build/test_dsfx tests/test_dsfx.c src/dsfx.c src/i3dl2.c src/music/wavesrev.c -lm
+    cc -O2 -std=gnu11 -fwrapv -Wall -ffp-contract=off -DI3DL2_REFERENCE -Isrc -o build/test_i3dl2 tests/test_i3dl2.c -lm
     ./build/test_dsfx --self
     cc -O2 -std=gnu11 -fwrapv -Wall -o build/test_msynth tests/test_msynth.c src/music/msynth.c -lm
     ./build/test_msynth --self

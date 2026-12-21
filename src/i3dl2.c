@@ -59,6 +59,7 @@ static long double hf_sqrt(i3m *c, long double v)
 }
 
 #include "i3dl2.inc"
+#include "i3dl2_sse2.h"
 
 /* ------------------------------------------------------------------ the arena's heap */
 static int arena_grow(i3dl2 *r, uint32_t need)
@@ -181,7 +182,22 @@ static uint32_t call(i3dl2 *r, uint32_t fn, uint32_t ecx, int n, const uint32_t 
 static void kernel(i3dl2 *r, uint32_t frames, uint32_t at)
 {
     i3m *c = &r->m;
-    CALL(r, M32(A_OBJ + O_KERNEL), A_OBJ + M32(A_OBJ + O_KTHIS), frames, at, at);
+#ifdef I3DL2_REFERENCE
+    if (r->fixes & I3DL2_REF_KERNELS) {
+        CALL(r, M32(A_OBJ + O_KERNEL), A_OBJ + M32(A_OBJ + O_KTHIS), frames, at, at);
+        return;
+    }
+#endif
+    uint8_t *m = (uint8_t *)((uintptr_t)c->mem - I3_BASE);
+    const uint32_t obj = A_OBJ + M32(A_OBJ + O_KTHIS);
+    switch (M32(A_OBJ + O_KERNEL)) {
+    case 0x6ca5c280u: s_6ca5c280(m, obj, frames, at, at); break;    /* mono: 8-bit, 16-bit, float */
+    case 0x6ca5e030u: s_6ca5e030(m, obj, frames, at, at); break;
+    case 0x6ca60d10u: s_6ca60d10(m, obj, frames, at, at); break;
+    case 0x6ca61c10u: s_6ca61c10(m, obj, frames, at, at); break;    /* stereo */
+    case 0x6ca63aa0u: s_6ca63aa0(m, obj, frames, at, at); break;
+    case 0x6ca5fdd0u: s_6ca5fdd0(m, obj, frames, at, at); break;
+    }
 }
 
 /* ------------------------------------------------------------------ the API */
@@ -214,7 +230,7 @@ i3dl2 *i3dl2_new(uint32_t fixes)
 
 void i3dl2_set_fixes(i3dl2 *r, uint32_t fixes)
 {
-    const uint32_t live = I3DL2_FIX_RING | I3DL2_FIX_HFROOT | I3DL2_FIX_SETQUALITY;
+    const uint32_t live = I3DL2_FIX_RING | I3DL2_FIX_HFROOT | I3DL2_FIX_SETQUALITY | I3DL2_REF_KERNELS;
     r->fixes = (r->fixes & ~live) | (fixes & live);
 }
 
@@ -382,11 +398,14 @@ void i3dl2_process(i3dl2 *r, void *data, uint32_t frames)
     memcpy(I3P(r->scratch), data, n);
     uint32_t blk = M32(A_OBJ + O_WFX + 4) * 3 / 1000;
     if (blk < 16) blk = 16;
-    unsigned short cw = x87_enter();
+    unsigned short cw = x87_enter();            /* (only the reference's kernels use the x87) */
+    const unsigned csr = _mm_getcsr();
+    _mm_setcsr(0x1f80);                         /* (round to nearest, denormals kept, as the x87) */
     uint32_t done = 0, at = r->scratch;
     if (frames > blk)
         for (; done < frames - blk; done += blk, at += blk * r->block) kernel(r, blk, at);
     kernel(r, frames - done, at);
+    _mm_setcsr(csr);
     x87_leave(cw);
     memcpy(data, I3P(r->scratch), n);
 }
