@@ -311,7 +311,8 @@ src/        the DLL (C11, Win32 COM by hand)
   hrtf_sofa.c, sofa/                    SOFA files (libmysofa's reader, BSD licence)
   waveout.c, wavecore.c                 waveOut through reAL (with winmm/, the winmm.dll proxy)
   fx.c, dsfx.c, i3dl2.c                 DirectSound effects (SetFX)
-  a3d.c, echo.c        Aureal A3D 2.0 over reAL's own buffers (`a3d=true`), and the echoes of its reflections
+  a3d.c, a3dwalk.c, echo.c              Aureal A3D 2.0 over reAL's own buffers (`a3d=true`), and the echoes of its
+                                        reflections
   refused.c            the log of refused calls
   music/               reDM: engine (dm*.c), synth (msynth.c), DLS / SoundFont, COM layer (dmcom*.c)
 config/     reALcfg, the configurator (one C file, plain Win32)
