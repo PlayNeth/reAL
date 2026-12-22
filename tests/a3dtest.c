@@ -1,7 +1,8 @@
 /* A3D 2.0, the same calls to reAL's (src/a3d.c) or to an a3dapi.dll of Aureal's (not in this repository), one line
  * each: run both, compare.
  *
- *   a3dtest.exe [a3dapi.dll] > out.txt         without a name, through COM and the dsound.dll next to it (a3d=on)
+ *   a3dtest.exe [a3dapi.dll] [nocoop] > out.txt    without a name, through COM and the dsound.dll next to it (a3d=on);
+ *                                              nocoop leaves SetCooperativeLevel out after Init
  *   a3dtest.exe play [seconds]                 a sound around the listener, as Unreal's Galaxy sets its own up
  *
  * What is not a return value or a getter is read through GetAudibility, a quarter of each ear's gain and half the
@@ -136,6 +137,18 @@ static void dw(void *o, int m, const char *name)
 
 static void *g_root, *g_lst, *g_geom;
 static HWND g_w;
+static BOOL g_nocoop;
+/* the window, on a thread of its own that answers its messages, as a game's does (Aureal's 3.02 did not come back
+ * from SetCooperativeLevel on Windows 11 with one that did not) */
+static DWORD WINAPI window(void *ready)
+{
+    MSG m;
+    g_w = CreateWindowA("STATIC", "a3dtest", WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    if (!g_w) printf("no window (%lu)\n", GetLastError());
+    SetEvent(ready);
+    while (GetMessageA(&m, NULL, 0, 0) > 0) DispatchMessageA(&m);
+    return 0;
+}
 static WAVEFORMATEX g_f = { WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0 };
 
 static HRESULT open_a3d(const char *dll, REFIID iid, void **out)
@@ -188,7 +201,7 @@ static void compare(void)
     T(g_root, ROOT_Init, P(NULL), D(0xc2), D(0));
     T(g_root, ROOT_SetCooperativeLevel, P(NULL), D(1));
     T(g_root, ROOT_SetCooperativeLevel, P(g_w), D(7));
-    T(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
+    if (!g_nocoop) T(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
     DW(g_root, ROOT_GetCooperativeLevel);
     T(g_root, ROOT_GetOutputMode, P(NULL), P(&b), P(&c));
     DW(g_root, ROOT_GetCoordinateSystem);
@@ -406,7 +419,7 @@ static void orient(const char *dll, DWORD hand)
     printf("-- orientation, %s-handed\n", hand ? "left" : "right");
     if (FAILED(open_a3d(dll, &I_A3d4, &r)) || !r) { printf("not made\n"); return; }
     CALL(r, ROOT_Init, P(NULL), D(0xc2), D(0));
-    CALL(r, ROOT_SetCooperativeLevel, P(g_w), D(1));
+    if (!g_nocoop) CALL(r, ROOT_SetCooperativeLevel, P(g_w), D(1));
     CALL(r, ROOT_SetCoordinateSystem, D(hand));
     CALL(r, 0, P(&I_Listener), P(&l));
     CALL(r, ROOT_NewSource, D(0), P(&s));
@@ -430,13 +443,16 @@ static void orient(const char *dll, DWORD hand)
 int main(int argc, char **argv)
 {
     const BOOL sing = argc > 1 && !strcmp(argv[1], "play");
-    const char *dll = argc > 1 && !sing ? argv[1] : NULL;
+    g_nocoop = argc > 1 && !strcmp(argv[argc - 1], "nocoop");
+    const char *dll = argc > 1 + g_nocoop && !sing ? argv[1] : NULL;
     CoInitialize(NULL);
     s_main = GetCurrentThreadId();
     AddVectoredExceptionHandler(1, fault);
-    CloseHandle(CreateThread(NULL, 0, watchdog, (void *)(ULONG_PTR)120000, 0, NULL));
+    CloseHandle(CreateThread(NULL, 0, watchdog, (void *)(ULONG_PTR)60000, 0, NULL));
     if (!dll) LoadLibraryA("dsound.dll");
-    g_w = CreateWindowA("STATIC", "a3dtest", WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    HANDLE ready = CreateEventA(NULL, TRUE, FALSE, NULL);
+    CloseHandle(CreateThread(NULL, 0, window, ready, 0, NULL));
+    if (WaitForSingleObject(ready, 30000)) printf("the window took too long\n");
     HRESULT hr = open_a3d(dll, &I_A3d4, &g_root);
     printf("made %08lx\n", hr);
     if (FAILED(hr) || !g_root) return 1;
