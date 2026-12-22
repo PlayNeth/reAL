@@ -26,6 +26,7 @@
 -- a polygon only to block
 -- a door in it, open by 0.75
   0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0077, damping 0.6325
+-- one not to reflect and one that is, in a block
 -- a room
   0: tag 102, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
   1: tag 103, 7.81 away at 36.9 50.2, 8.25 ms late, gain 0.0640, damping 0.5071
@@ -118,6 +119,7 @@ done
 -- a polygon only to block
 -- a door in it, open by 0.75
   0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0307, damping 0.6325
+-- one not to reflect and one that is, in a block
 -- a room
   0: tag 102, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
   1: tag 103, 7.81 away at 36.9 50.2, 8.25 ms late, gain 0.0640, damping 0.5071

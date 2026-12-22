@@ -1485,7 +1485,10 @@ static HRESULT WINAPI geom_Vertex3f(void *p_, float x, float y, float z)
     xform(TOP(r), v, 1.0f, r->v[r->nv]);
     if (++r->nv < r->per) SE(S_OK);
     r->nv = 0;
-    if (g_cfg.fixes) r->pflags = 0;             /* (Aureal's: once off, off for the rest of the block) */
+    /* Aureal's: once off, off for the rest of the block.  For reflections with the fixes too: Nerf Arena Blast gives a
+     * wall as one block, its small triangles first, not to reflect, then the two largest, which are to.  There only walls
+     * of one or two triangles ever did, and its sounds were set by ear with that: with all of them it is too much */
+    if (g_cfg.fixes) r->pflags &= EL_NO_REFLECT;
     if (!(r->rmode & F_OCCLUDE)) r->pflags |= EL_NO_OCCLUDE;
     if (!(r->rmode & F_REFLECT)) r->pflags |= EL_NO_REFLECT;
     a3d_el *e = el_add(r->recording ? &r->rec : &r->geo, r->begin);

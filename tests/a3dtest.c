@@ -666,6 +666,13 @@ static void reflect(void)
     CALL(g_geom, GEOM_BindMaterial, P(half));   /* (bound still at the next Clear) */
     CALL(g_geom, GEOM_SetRenderMode, D(0x40)); panel(0, 0, 10, 2, 5, 4); CALL(g_geom, GEOM_SetRenderMode, D(0x42)); mirrors(s, "a polygon only to block", 0);
     panel(0, 0, 10, 2, 5, 4); CALL(g_geom, GEOM_SetOpeningFactorf, F(0.75f)); panel(0, 0, 10, 2, 3, 0x80000004u); CALL(g_geom, GEOM_SetOpeningFactorf, F(0)); mirrors(s, "a door in it, open by 0.75", 0);
+    CALL(g_geom, GEOM_Begin, D(4));             /* (as Nerf Arena Blast gives a wall: small parts not to reflect, then large ones) */
+    CALL(g_geom, GEOM_SetRenderMode, D(0x40));
+    for (int k = 0; k < 8; k++) {
+        if (k == 4) CALL(g_geom, GEOM_SetRenderMode, D(0x42));
+        CALL(g_geom, GEOM_Vertex3f, F((k < 4 ? 20 : 0) + ((k + 1) & 2 ? 5 : -5)), F(k & 2 ? 5 : -5), F(10));
+    }
+    CALL(g_geom, GEOM_End); mirrors(s, "one not to reflect and one that is, in a block", 0);
     room(100, FALSE); mirrors(s, "a room", 0);
     room(0, FALSE); mirrors(s, "without tags", 0);
     CALL(s, SRC_Play, D(1));
