@@ -1,10 +1,9 @@
 # Testing reAL
 
-<!-- suite -->
-
 How to run each test and what it needs. What the tests found is in [HISTORY.md](HISTORY.md), the current state in
 [STATUS.md](STATUS.md).
 
+- [Everything at once](#everything-at-once)
 - [What the tests need](#what-the-tests-need)
 - [Native unit tests](#native-unit-tests)
 - [DirectMusic against Microsoft's](#directmusic-against-microsofts)
@@ -17,6 +16,26 @@ How to run each test and what it needs. What the tests found is in [HISTORY.md](
 - [Benchmarks](#benchmarks)
 - [Known reference races](#known-reference-races)
 
+## Everything at once
+
+`tests/suite.sh` runs all that one Linux machine can on a copy of `build/` and ends with `suite: all passed`, or says what
+failed and where its output is. It takes about an hour, or a quarter of one with `quick`, which leaves out the comparisons
+with Microsoft's DLLs. Its parts can be run by themselves:
+
+| Script | What it runs | Against |
+|---|---|---|
+| `tests/san.sh` | the platform independent parts, under AddressSanitizer and UBSan | ALchemy's captures (`REAL_GT`), Microsoft's rules |
+| `tests/a3d.sh` | A3D | Aureal's answers (`tests/a3dtest_*.txt`) |
+| `tests/dsreg.sh` | DirectSound, DirectMusic, waveOut, MIDI and threads, under Wine | what a good run prints (`tests/expected/dsreg.txt`) |
+| `tests/regress.sh` | every line of `comcmp.sh` below | Microsoft's DLLs (`tests/expected/regress.txt`: what has to match, and why the others don't) |
+
+`dsreg.sh` and `regress.sh` take words of a line to run only the lines that have them: `tests/regress.sh dx7test`. When a
+line of `regress.txt` marked DIFF starts to match, mark it MATCH. A new test goes into one of the two lists.
+
+`tests/mkprefix.sh <folder with Microsoft's DLLs>` makes the two Wine prefixes they need; its top says which DLLs.
+What has to be run on Windows: `wotest`, `voltest`, `vertest`, `test_i3dl2` and `a3dtest`, and `tools/alchemy-kit` for
+ALchemy itself.
+
 ## What the tests need
 
 - `comcmp.sh` uses `/tmp/real/sp/com` (`COMCMP_DIR`), the Microsoft prefix `/tmp/real/sp/msprefix` and
@@ -24,7 +43,9 @@ How to run each test and what it needs. What the tests found is in [HISTORY.md](
 - The Microsoft DLLs (XP dm*, dswave, dsdmo; Windows 7 dsound), the Ghidra project and the reference
   captures lived outside this repository and are not part of the zip. Keep your own copies of the Microsoft
   DLLs you supplied.
-- Setup used on 2026-10-12: Zig 0.17, Wine 9.22 in WoW64 mode (the cloud container has no 32-bit libraries), a
+- Setup used since 2026-12: Wine 9.0 (Ubuntu's, with 32-bit libraries), PulseAudio with a null sink, the prefixes as
+  `tests/mkprefix.sh` makes them. `fxtest` then needs XP's dsdmo and the probe DMO as well (see below).
+- Before that (2026-10-12): Zig 0.17, Wine 9.22 in WoW64 mode (the cloud container has no 32-bit libraries), a
   null ALSA device (`pcm.!default { type null }` in `~/.asoundrc`, `Audio=alsa` in each prefix). The Microsoft
   prefix has the XP dm* DLLs and Windows 7 dsound in `syswow64`, and Windows 11's dsdmo (`re/dm/dsdmo.dll`,
   10.0.26100.5074, not XP's), patched by `tools/dsdmo/patch_dsdmo.py` to import `msvcrx.dll` (a proxy supplying
@@ -32,8 +53,9 @@ How to run each test and what it needs. What the tests found is in [HISTORY.md](
   to XP's dsdmo copied as `syswow64/dsdmoxp.dll` (`re/dmxp/dsdmo.dll`, 5.3.2600.5512).
 - With the null ALSA device, reAL's clock (which follows its output buffer) runs about 2.5 times too fast, so
   timing tests such as notiftest don't compare in that setup. The COM tests and dmgt are unaffected.
-- `comcmp.sh` takes the test program and `dsound.dll` from `~/reAL/build`, runs reAL with `REDM_NOFIXES=1`, and leaves
-  `ms.txt`, `real.txt` and `diff.txt` in `COMCMP_DIR`.  `COMCMP_TIMEOUT` is its limit for one run (900 s).
+- `comcmp.sh` takes the test program and `dsound.dll` from `build/` (`BUILD`), runs reAL with `REDM_NOFIXES=1` and
+  `REDM_TIME`, the time its rand() starts from, and leaves `ms.txt`, `real.txt` and `diff.txt` in `COMCMP_DIR`. Its top
+  lists every variable.
 
 ## Native unit tests
 
@@ -67,7 +89,7 @@ These run through `comcmp.sh` too:
 
 | Program | What it compares |
 |---|---|
-| `segtest.exe`, `playtest.exe`, `clocktest.exe`, `edgetest.exe`, `rmidtest.exe` | the [2.2.0 audit](HISTORY.md#the-segment-object-220-audit): the segment object, playing and stopping, clock time, unusual orders, RMID files |
+| `segtest.exe`, `playtest.exe`, `clocktest.exe`, `edgetest.exe`, `rmidtest.exe` | the [2.2.0 audit](HISTORY.md#the-segment-object-220-audit): the segment object, playing and stopping, clock time, unusual orders, RMID files (`rmidtest`: a prefix without gm.dls) |
 | `waveloop.exe` | [repeats and clock-time segments](HISTORY.md#loops-repeats-and-clock-time-segments-found-with-mutated-files-162-to-220) |
 | `porttest.exe` | [port objects](HISTORY.md#port-objects), the sink, downloads and instruments |
 | `trktest.exe` | [lyrics, triggers](HISTORY.md#lyrics-and-segment-trigger-tracks), parameter control, containers, the loader, [tracks on their own](HISTORY.md#track-objects-on-their-own) |

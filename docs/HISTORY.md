@@ -113,6 +113,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
     - [Resolved since 2.4.0](#resolved-since-240)
   - [Fixes for 2.5.0 and 2.5.1 (for 3.0.0)](#fixes-for-250-and-251-for-300)
   - [The I3DL2 reverb on SSE2, and shared code (3.0.0)](#the-i3dl2-reverb-on-sse2-and-shared-code-300)
+  - [The suite in the repository (after 3.0.0)](#the-suite-in-the-repository-after-300)
   - [Clicks in Condemned and F.E.A.R. (panned reverb)](#clicks-in-condemned-and-fear-panned-reverb)
   - [Ground truth rebuilt (tools/re)](#ground-truth-rebuilt-toolsre)
 - [What was agreed to remain](#what-was-agreed-to-remain)
@@ -579,7 +580,7 @@ code wasn't read; ALchemy itself, case by case (alprobe) and over 383 + 383 fuzz
 
 ## Aureal A3D 2.0
 
-**Aureal A3D 2.0** (`src/a3d.c`, `src/echo.c`; `a3d=true`, off by default): the COM object games ask for, its sources
+**Aureal A3D 2.0** (`src/a3d.c` its calls, `src/a3dwalk.c` what is worked out once a frame, `src/echo.c`; `a3d=true`, off by default): the COM object games ask for, its sources
 played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) use it.
 - What it is made from: the answers of Aureal's a3dapi.dll 3.02 on Windows 11 without its card (`tests/a3dtest_aureal.txt`
   and `a3dtest_aureal_lists.txt`, measured), which makes no source there; the rules for sources, occlusion and
@@ -2090,6 +2091,18 @@ With fixes off, 2.4.0 against fresh captures:
 The tests now run with the fixes off (test_fx, test_eax, test_eax4 ran with them on before, and leaned on captures
 that avoided the fixed cases); the fixes' own checks stay with them on.  With the fixes on, 2.4.0 gives what 2.3.1
 gave on all of it except those two port errors.
+
+### The suite in the repository (after 3.0.0)
+
+`tests/suite.sh` and what it runs (docs/TESTING.md). The scripts had been kept outside the repository, lost once and
+rebuilt from notes, and what the rebuilt ones had missed came out when they were gone through line by line:
+- the composer's tests (`comptest`) and `trktest trigger` differed from Microsoft's from run to run: reAL's rand() starts
+  from the time, and the tests give only Microsoft's DLLs a fixed one. With `REDM_TIME` the same, all of them match
+  (comptest's seven modes and its templates, 27,246 lines);
+- of reAL's own tests, `notiftest`, `streamtest`, `lockorder` and `multiperf` had been started without the files they
+  need, `wotest` without reAL's winmm.dll, and the DirectMusic ones without `redm=1`, so on Wine's own. As they should be
+  run, all pass; `dsreg.sh` now looks in the log for what they ran on. (Wine 9.0's dmime crashes in `multiperf`: its
+  Segment::Clone gives out a broken object.)
 
 ## What was agreed to remain
 
