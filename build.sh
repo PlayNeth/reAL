@@ -5,9 +5,13 @@
 #                                         # as 2.2.0 and before were built
 #   CC=... ./build.sh                     # any other MinGW-w64 compiler
 #   UBSAN=1 ./build.sh                    # instrument DLLs with UndefinedBehaviorSanitizer (llvm-mingw)
+#   JOBS=1 ./build.sh                     # one compiler at a time (as many as there are processors otherwise)
+#   ./build.sh clean                      # everything again: a build makes only what has changed since the last one,
+#                                         # so the compiler's warnings for the rest are not shown again
 set -e
 cd "$(dirname "$0")"
-mkdir -p build
+[ "$1" = clean ] && rm -rf build
+mkdir -p build/obj build/steps build/tracer build/dmtrace build/dmgt
 
 # (llvm-mingw from $LLVM_MINGW goes in PATH, so its path may hold spaces: $CC is used unquoted)
 if [ -n "$LLVM_MINGW" ]; then
@@ -26,12 +30,23 @@ if [ -z "$CC" ]; then
     fi
 fi
 
-SRCS="src/dllmain.c src/midihook.c src/waveout.c src/wavecore.c src/config.c src/log.c src/refused.c src/dsound.c src/buffer.c src/fx.c src/device.c src/mixcore.c src/echo.c src/spatial.c src/reverb.c src/virt.c src/alrv.c src/hrtf.c src/hrtf_builtin.c"
+SRCS="src/dllmain.c src/midihook.c src/waveout.c src/wavecore.c src/log.c src/refused.c src/dsound.c src/buffer.c src/fx.c src/device.c src/mixcore.c src/echo.c src/spatial.c src/reverb.c src/virt.c src/alrv.c src/hrtf.c src/hrtf_builtin.c"
 # ported parameter code that reproduces ALchemy's float rounding, and A3D's, which is given a game's floats as they are
 # (NaN too): no -ffast-math
-EXACT_SRCS="src/speakers.c src/cmss3.c src/alrv_params.c src/eax.c src/eax4fx.c src/eax4dsp.c src/a3d.c"
+EXACT_SRCS="src/speakers.c src/cmss3.c src/alrv_params.c src/eax.c src/eax4fx.c src/eax4dsp.c src/a3d.c src/sofa/inflate.c src/hrtf_sofa.c"
 # reDM: the performance engine (dmperf.c includes dmtrack.c and dmstate.c), DLS, synth, reverb, COM layer
 MUSIC_SRCS="src/music/dmtheory.c src/music/dmstyload.c src/music/dmcomp.c src/music/dmcompose.c src/music/dmport.c src/music/dmapcfg.c src/music/dmperf.c src/music/dmseg.c src/music/dmwave.c src/music/dmsmf.c src/music/dmdls.c src/music/sf2dls.c src/music/msynth.c src/music/wavesrev.c src/music/dmhost.c src/music/dmcom.c src/music/dmgraph.c src/music/dmldr.c src/music/dmavs.c src/music/dmscript.c"
+# bit for bit what the original gives, so no fused multiply-adds either: dsdmo.dll's effects, ALchemy's output limiter,
+# the conversion to the device's integer formats (rounded as ALchemy rounds), and XP's I3DL2 reverb, translated (its
+# set-up x87 arithmetic in long double, its process kernels SSE2 doubles)
+BIT_SRCS="src/dsfx.c src/limiter.c src/outconv.c src/i3dl2.c"
+# SOFA files (hrtf=path.sofa): libmysofa's reader as it is (third-party: its own warnings off)
+SOFA_SRCS="src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhead.c src/sofa/hdf/gcol.c src/sofa/hdf/superblock.c src/sofa/hrtf/reader.c src/sofa/hrtf/tools.c"
+# the test programs: tests/<name>.c
+PROGRAMS="dstest surround hrtfprobe eaxtest streamtest wotest a3dtest voltest wocomp dmplay waveloop segtest playtest
+    rmidtest edgetest clocktest notiftest aptest dopptest comtest tooltest fxtest cfgtest porttest dx6test primtest dsfuzz
+    alprobe applyprobe levelprobe vertest dx7test theorytest styletest stylecom cmapcom comptest trktest scrtest ldfuzz
+    lockstress lockorder multiperf miditest dsreload alblock unloadtest mc2sim"
 CFLAGS_BASE="-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -msse2 -mfpmath=sse"
 UBSAN_FLAGS=""
 if [ "${UBSAN:-0}" = "1" ]; then
@@ -53,57 +68,86 @@ elif [ "${UBSAN:-0}" = "1" ]; then
 else
     LDFLAGS="-Wl,--kill-at -static -s"
 fi
-# the commit built, in the log's first line (so a report's log says which build it came from)
+# the commit built, in the log's first line (so a report's log says which build it came from):
+# only config.c has it, or each commit would build everything again
 REAL_BUILD=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 git diff --quiet HEAD 2>/dev/null || REAL_BUILD="$REAL_BUILD+"
-CFLAGS="$CFLAGS -DREAL_BUILD=\"$REAL_BUILD\""
-mkdir -p build/obj
-OBJS=""
-for f in $EXACT_SRCS; do
-    o=build/obj/$(basename "$f" .c).o
-    $CC $CFLAGS_EXACT -c -o "$o" "$f"
-    OBJS="$OBJS $o"
-done
-# dsdmo.dll's effects, bit for bit: no fused multiply-adds either
-o=build/obj/dsfx.o
-$CC $CFLAGS_EXACT -ffp-contract=off -Isrc -c -o "$o" src/dsfx.c
-OBJS="$OBJS $o"
-# ALchemy's output limiter, bit for bit likewise
-o=build/obj/limiter.o
-$CC $CFLAGS_EXACT -ffp-contract=off -Isrc -c -o "$o" src/limiter.c
-OBJS="$OBJS $o"
-# the conversion to the device's integer formats, rounded as ALchemy rounds
-o=build/obj/outconv.o
-$CC $CFLAGS_EXACT -ffp-contract=off -Isrc -c -o "$o" src/outconv.c
-OBJS="$OBJS $o"
-# XP's I3DL2 reverb, translated (its set-up x87 arithmetic in long double, its process kernels SSE2 doubles)
-o=build/obj/i3dl2.o
-$CC $CFLAGS_EXACT -ffp-contract=off -Isrc -c -o "$o" src/i3dl2.c
-OBJS="$OBJS $o"
-# SOFA files (hrtf=path.sofa): libmysofa's reader as it is (third-party: its own warnings off), and reAL's inflate
-for f in src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhead.c src/sofa/hdf/gcol.c \
-         src/sofa/hdf/superblock.c src/sofa/hrtf/reader.c src/sofa/hrtf/tools.c; do
-    o=build/obj/sofa_$(basename "$f" .c).o
-    $CC -O2 -std=gnu11 -w -fwrapv -msse2 -mfpmath=sse -c -o "$o" "$f"
-    OBJS="$OBJS $o"
-done
-for f in src/sofa/inflate.c src/hrtf_sofa.c; do
-    o=build/obj/$(basename "$f" .c).o
-    $CC $CFLAGS_EXACT -c -o "$o" "$f"
-    OBJS="$OBJS $o"
-done
-for f in $MUSIC_SRCS; do
-    o=build/obj/music_$(basename "$f" .c).o
-    $CC $CFLAGS_EXACT -ffp-contract=off -DDM_FPU_NATIVE -Isrc -c -o "$o" "$f"
-    OBJS="$OBJS $o"
-done
+CONF="-DREAL_BUILD='\"$REAL_BUILD\"'"
+
+# --- what makes a build step -------------------------------------------------------------------------------------
+# A step is a command that makes one file.  It is left out when that file is there, was made by the very same command
+# and is newer than all it was made from; the others wait in $QUEUE for `flush`, which runs them, $JOBS at a time.
+JOBS=${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
+QUEUE=build/steps/queue
+: > $QUEUE
+cat > build/steps/run.sh <<'EOS'
+# (a step's command, kept beside it as <step>.cmd only once it has worked)
+if sh -e "$1.new"; then mv "$1.new" "$1.cmd"; else exit 255; fi
+EOS
+# <file made> <command>: what it is made from is in $DEPS, and in the list the compiler left at the last build
+step() {
+    st=build/steps/$(echo "$1" | tr '/ ' '__')
+    if [ -f "$1" ] && [ -f "$st.cmd" ] && [ "$(cat "$st.cmd")" = "$2" ]; then
+        old=
+        # shellcheck disable=SC2046
+        for dep in $DEPS $([ -f "$st.d" ] && sed -e 's/^[^ ]*: *//' -e 's/\\$//' "$st.d"); do
+            # (as old as the file counts as newer: a clock of whole seconds)
+            [ -e "$dep" ] && [ "$1" -nt "$dep" ] || { old=1; break; }
+        done
+        [ -n "$old" ] || return 0
+    fi
+    rm -f "$1" "$st.cmd"
+    echo "$2" > "$st.new"
+    echo "$st" >> $QUEUE
+}
+flush() {
+    # (once each: native tests share objects)
+    sort -u $QUEUE > $QUEUE.once; : > $QUEUE
+    [ -s $QUEUE.once ] || return 0
+    xargs -n 1 -P "$JOBS" sh build/steps/run.sh < $QUEUE.once || { echo "build.sh: failed" >&2; exit 1; }
+}
+# <where> <compiler> <flags> <sources>: an object for each, their names in $O
+objects() {
+    dir=$1 cc=$2 fl=$3; shift 3; O=
+    mkdir -p "$dir"
+    for f; do
+        o=$dir/$(echo "${f%.*}" | sed 's|^src/||; s|/|_|g').o
+        DEPS=$f
+        step "$o" "$cc $fl -MMD -MF build/steps/$(echo "$o" | tr / _).d -c -o $o $f"
+        O="$O $o"
+    done
+}
+# <file made> <command with @ for the objects> <objects and other files it is made from>
+link() { out=$1 cmd=$2; shift 2; DEPS=$*; step "$out" "$(echo "$cmd" | sed "s|@|$*|")"; }
+
+# --- the DLLs and the configurator -------------------------------------------------------------------------------
+OBJ=build/obj
+# shellcheck disable=SC2086
+{
+objects $OBJ "$CC" "$CFLAGS" $SRCS;                                 OBJS=$O
+objects $OBJ "$CC" "$CFLAGS $CONF" src/config.c;                    OBJS="$OBJS $O"
+objects $OBJ "$CC" "$CFLAGS_EXACT" $EXACT_SRCS;                     OBJS="$OBJS $O"
+objects $OBJ "$CC" "$CFLAGS_EXACT -ffp-contract=off -Isrc" $BIT_SRCS; OBJS="$OBJS $O"
+objects $OBJ "$CC" "-O2 -std=gnu11 -w -fwrapv -msse2 -mfpmath=sse" $SOFA_SRCS; OBJS="$OBJS $O"
+objects $OBJ "$CC" "$CFLAGS_EXACT -ffp-contract=off -DDM_FPU_NATIVE -Isrc" $MUSIC_SRCS; OBJS="$OBJS $O"
+objects $OBJ "$CC" "-O2 -std=gnu11 -Wall -Wextra $UBSAN_FLAGS" winmm/proxy.c winmm/stubs.S; WINMM_OBJS=$O
+# API tracers: dstrace sits in front of another dsound.dll (e.g. ALchemy's); dmtrace is a COM server for DirectMusic
+# (dmtrace/gen.py regenerates dmtrace_gen.c from the MinGW headers)
+objects $OBJ "$CC" "$CFLAGS" tracer/trace.c;                        DSTRACE_OBJS=$O
+objects $OBJ "$CC" "-O2 -std=gnu11 -Wall -Wno-unused-parameter" dmtrace/dmtrace.c dmtrace/dmtrace_gen.c; DMTRACE_OBJS=$O
+objects $OBJ "$CC" "-O2 -std=gnu11 -Wall -Wextra $UBSAN_FLAGS -municode" config/reALcfg.c; CFG_OBJS=$O
+# what the mixer's stages cost (wine build/bench_mix.exe [seconds] [reAL_hrtf.bin | builtin])
+objects $OBJ "$CC" "$CFLAGS" tests/bench_mix.c;                     BENCH_OBJS=$O
+for f in mixcore reverb alrv hrtf hrtf_builtin virt speakers cmss3 alrv_params; do BENCH_OBJS="$BENCH_OBJS $OBJ/$f.o"; done
+}
+
 # the version, as the DLLs and the configurator carry it in a version resource (reALcfg shows which reAL a game has)
 VER=$(sed -n 's/^#define[ \t]*REAL_VERSION[ \t]*"\(.*\)"/\1/p' src/real.h)
 [ -n "$VER" ] || { echo "build.sh: no REAL_VERSION in src/real.h" >&2; exit 1; }
 # (its numbers alone, four of them: "2.0.0-rc1" is 2,0,0,0 there)
 VERNUM=$(echo "$VER" | sed 's/[^0-9.].*//' | awk -F. '{ printf "%d,%d,%d,%d", $1, $2, $3, $4 }')
 version_rc() {      # file name, description, type (1: a program; 2: a DLL), a line to go before
-    cat > "build/obj/$1.rc" <<EOF
+    cat > "build/obj/$1.rc.new" <<EOF
 $4
 1 VERSIONINFO
 FILEVERSION $VERNUM
@@ -128,6 +172,8 @@ BEGIN
   END
 END
 EOF
+    # (left as it is where nothing changed, so that it is not built again)
+    if cmp -s "build/obj/$1.rc.new" "build/obj/$1.rc"; then rm "build/obj/$1.rc.new"; else mv "build/obj/$1.rc.new" "build/obj/$1.rc"; fi
 }
 version_rc dsound.dll "reAL: DirectSound, EAX and DirectMusic" 2
 version_rc winmm.dll "reAL: waveOut and MIDI through reAL" 2
@@ -144,197 +190,146 @@ res() {
         *) echo "build.sh: set WINDRES to the resource compiler that goes with $CC" >&2; return 1 ;;
         esac
     fi
-    $WINDRES --include-dir build/obj -i "build/obj/$1.rc" -o "build/obj/$1.res.o" && echo "build/obj/$1.res.o"
+    DEPS="build/obj/$1.rc config/reALcfg.ico config/reALcfg.manifest"
+    step "build/obj/$1.res.o" "$WINDRES --include-dir build/obj -i build/obj/$1.rc -o build/obj/$1.res.o"
+    echo "build/obj/$1.res.o"
 }
-# (each on a line of its own: a failure inside a command's arguments would not stop the build)
 RES_DSOUND=$(res dsound.dll)
 RES_WINMM=$(res winmm.dll)
 RES_CFG=$(res reALcfg.exe)
+flush
 
-# shellcheck disable=SC2086
-$CC $CFLAGS -shared -o build/dsound.dll $SRCS $OBJS $RES_DSOUND src/dsound.def $LDFLAGS -lole32 -luuid -lwinmm -ladvapi32 -ldxguid -lmsacm32 -loleaut32
-rm -f build/dsound.lib build/dsound.pdb build/dllmain.lib
-echo "built build/dsound.dll"
-
-# winmm.dll: reAL's proxy for games that play waveOut (and MIDI) without DirectSound (winmm/gen.py makes its tables)
-# shellcheck disable=SC2086
-$CC -O2 -std=gnu11 -Wall -Wextra $UBSAN_FLAGS -shared -o build/winmm.dll winmm/proxy.c winmm/stubs.S $RES_WINMM winmm/winmm.def $LDFLAGS
-rm -f build/winmm.lib build/winmm.pdb
-echo "built build/winmm.dll"
-
-# the configurator: installs the DLLs beside it into a game's folder, keeps reAL's settings
-# shellcheck disable=SC2086
-$CC -O2 -std=gnu11 -Wall -Wextra $UBSAN_FLAGS -municode -Wl,--subsystem,windows -o build/reALcfg.exe config/reALcfg.c $RES_CFG \
-    $LDFLAGS -lcomctl32 -lcomdlg32 -lshell32 -ladvapi32 -lgdi32 -luxtheme -lversion
-rm -f build/reALcfg.pdb
-echo "built build/reALcfg.exe"
-
-# dstrace: API tracer that sits in front of another dsound.dll (e.g. ALchemy's)
-mkdir -p build/tracer
 # (DirectSound's interface IDs are in libdxguid: zig's libuuid has them too, mingw-w64's doesn't)
-$CC $CFLAGS -shared -o build/tracer/dsound.dll tracer/trace.c tracer/dsound.def $LDFLAGS -lole32 -luuid -ldxguid
-rm -f build/tracer/dsound.lib build/tracer/dsound.pdb build/tracer/trace.lib
-echo "built build/tracer/dsound.dll"
-
-# dmtrace: DirectMusic API tracer (COM server; dmtrace/gen.py regenerates dmtrace_gen.c from the MinGW headers)
-mkdir -p build/dmtrace
-$CC -O2 -std=gnu11 -Wall -Wno-unused-parameter -shared -o build/dmtrace/dmtrace.dll dmtrace/dmtrace.c dmtrace/dmtrace_gen.c \
-    dmtrace/dmtrace.def $LDFLAGS -lole32 -luuid -ladvapi32 -ldxguid -loleaut32
-$CC -O1 -o build/dmtrace/dmtest.exe dmtrace/dmtest.c -lole32 -luuid -ldxguid
+# shellcheck disable=SC2086
+{
+link build/dsound.dll "$CC $CFLAGS -shared -o build/dsound.dll @ $LDFLAGS -lole32 -luuid -lwinmm -ladvapi32 -ldxguid -lmsacm32 -loleaut32" \
+    $OBJS $RES_DSOUND src/dsound.def
+# reAL's proxy for games that play waveOut (and MIDI) without DirectSound (winmm/gen.py makes its tables)
+link build/winmm.dll "$CC $UBSAN_FLAGS -shared -o build/winmm.dll @ $LDFLAGS" $WINMM_OBJS $RES_WINMM winmm/winmm.def
+# the configurator: installs the DLLs beside it into a game's folder, keeps reAL's settings
+link build/reALcfg.exe "$CC $UBSAN_FLAGS -municode -Wl,--subsystem,windows -o build/reALcfg.exe @ $LDFLAGS -lcomctl32 -lcomdlg32 -lshell32 -ladvapi32 -lgdi32 -luxtheme -lversion" \
+    $CFG_OBJS $RES_CFG
+link build/tracer/dsound.dll "$CC $CFLAGS -shared -o build/tracer/dsound.dll @ $LDFLAGS -lole32 -luuid -ldxguid" \
+    $DSTRACE_OBJS tracer/dsound.def
+link build/dmtrace/dmtrace.dll "$CC -shared -o build/dmtrace/dmtrace.dll @ $LDFLAGS -lole32 -luuid -ladvapi32 -ldxguid -loleaut32" \
+    $DMTRACE_OBJS dmtrace/dmtrace.def
+link build/bench_mix.exe "$CC $CFLAGS -o build/bench_mix.exe @" $BENCH_OBJS
+}
 cp dmtrace/test.mid build/dmtrace/
-rm -f build/dmtrace/*.lib build/dmtrace/*.pdb
-echo "built build/dmtrace/dmtrace.dll"
 
-# dmgt: reference renders from Microsoft's DirectMusic (run under Wine, see tools/dmgt/dmgt.c)
-mkdir -p build/dmgt
-$CC -O1 -o build/dmgt/dmgt.exe tools/dmgt/dmgt.c -lole32 -luuid -ldxguid -ldsound
-rm -f build/dmgt/*.lib build/dmgt/*.pdb
+# --- the test programs (what each is for is at its top, and in docs/TESTING.md) ----------------------------------
+LIBS="-ldsound -lole32 -loleaut32 -luuid -ldxguid -lwinmm -ladvapi32 -luser32 -lshlwapi -lm"
+# <file made> <source> [more flags]
+program() { DEPS=$2; step "$1" "$CC -O1 -Wno-format $3 -MMD -MF build/steps/$(echo "$1" | tr / _).d -o $1 $2 $LIBS"; }
+for t in $PROGRAMS; do program build/$t.exe tests/$t.c; done
+program build/dmplay_nods.exe tests/dmplay.c -DNO_DSOUND
+# reference renders from Microsoft's DirectMusic (run under Wine, see tools/dmgt/dmgt.c)
+program build/dmgt/dmgt.exe tools/dmgt/dmgt.c
+program build/dmtrace/dmtest.exe dmtrace/dmtest.c
+# a tool class of its own for tooltest's file tool graph (put it next to tooltest.exe), and fxtest's effect
+for t in testtool fxprobe; do program build/$t.dll tests/$t.c "-shared tests/$t.def"; done
+flush
+rm -f build/*.lib build/*.pdb build/*/*.lib build/*/*.pdb       # (zig's)
+echo "built build/dsound.dll, winmm.dll and reALcfg.exe, the tracers and the test programs"
 
-# runtime smoke test (run it with: cd build && WINEDLLOVERRIDES=dsound=n wine dstest.exe)
-$CC -O1 -o build/dstest.exe tests/dstest.c -lole32 -luuid
-# speaker check (run it while recording the device: tests/surround.c, tools/surround_check.py)
-$CC -O1 -o build/surround.exe tests/surround.c -lole32 -luuid
-rm -f build/dstest.lib build/dstest.pdb
-$CC -O1 -o build/hrtfprobe.exe tests/hrtfprobe.c -lole32 -luuid
-rm -f build/hrtfprobe.lib build/hrtfprobe.pdb
-$CC -O1 -o build/eaxtest.exe tests/eaxtest.c -lole32 -luuid
-rm -f build/eaxtest.lib build/eaxtest.pdb
-$CC -O1 -o build/streamtest.exe tests/streamtest.c -lwinmm -ldsound
-# waveOut through reAL's winmm.dll (put winmm.dll and dsound.dll next to it)
-$CC -O1 -o build/wotest.exe tests/wotest.c -lwinmm
-# A3D (tests/a3d.sh)
-$CC -O1 -Wno-format -o build/a3dtest.exe tests/a3dtest.c -lole32 -luuid -luser32 -lwinmm
-# the primary's status, the MIDI volume's sides, the mixer calls with a waveOut handle
-$CC -O1 -o build/voltest.exe tests/voltest.c -ldsound -lwinmm -lm
-# compressed formats through waveOut (the same; `split` cuts the buffers anywhere)
-$CC -O1 -o build/wocomp.exe tests/wocomp.c -lwinmm
-$CC -O1 -o build/dmplay.exe tests/dmplay.c -ldsound -lole32 -luuid -ldxguid -ladvapi32
-$CC -O1 -DNO_DSOUND -o build/dmplay_nods.exe tests/dmplay.c -lole32 -luuid -ldxguid -ladvapi32
-$CC -O1 -o build/waveloop.exe tests/waveloop.c -ldsound -lole32 -luuid -ldxguid -ladvapi32
-$CC -O1 -Wno-format -o build/segtest.exe tests/segtest.c -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/playtest.exe tests/playtest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/rmidtest.exe tests/rmidtest.c -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/edgetest.exe tests/edgetest.c -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/clocktest.exe tests/clocktest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -o build/notiftest.exe tests/notiftest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -o build/aptest.exe tests/aptest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -o build/dopptest.exe tests/dopptest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -o build/comtest.exe tests/comtest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -o build/tooltest.exe tests/tooltest.c -ldsound -lole32 -luuid -ldxguid -ladvapi32
-# a tool class of its own for tooltest's file tool graph (put it next to tooltest.exe)
-$CC -O1 -shared -o build/testtool.dll tests/testtool.c tests/testtool.def -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/fxtest.exe tests/fxtest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/cfgtest.exe tests/cfgtest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/porttest.exe tests/porttest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/dx6test.exe tests/dx6test.c -ldsound -lole32 -luuid -ldxguid
-# the primary buffer and DSSCL_WRITEPRIMARY against Windows' DirectSound (tests/comcmp.sh primtest.exe)
-$CC -O1 -Wno-format -o build/primtest.exe tests/primtest.c -ldsound -lole32 -luuid -ldxguid
-# what the mixer's stages cost (wine build/bench_mix.exe [seconds] [reAL_hrtf.bin | builtin])
-$CC $CFLAGS -o build/bench_mix.exe tests/bench_mix.c src/mixcore.c src/reverb.c src/alrv.c src/hrtf.c src/hrtf_builtin.c src/virt.c build/obj/speakers.o build/obj/cmss3.o build/obj/alrv_params.o
-# random DirectSound calls, the same on any DLL (tests/fuzzcmp.py compares reAL with Windows' DirectSound)
-$CC -O1 -Wno-format -o build/dsfuzz.exe tests/dsfuzz.c -ldsound -lole32 -luuid -ldxguid
-# DirectSound and EAX case by case, to compare with ALchemy (tools/alchemy-kit)
-$CC -O1 -Wno-format -o build/alprobe.exe tests/alprobe.c -ldsound -lole32 -luuid -ldxguid
-# each dwApply value's effect, measured from the output (WASAPI loopback): tools/alchemy-kit run4.bat
-$CC -O1 -Wno-format -o build/applyprobe.exe tests/applyprobe.c -ldsound -lole32 -luuid -ldxguid
-# each channel's level for 2D and 3D buffers in the usual placements (WASAPI loopback): tools/alchemy-kit run5.bat
-$CC -O1 -Wno-format -o build/levelprobe.exe tests/levelprobe.c -ldsound -lole32 -luuid -ldxguid
-# a DirectX 6 segment stays one when reDM looks it up (tests/comcmp.sh vertest.exe)
-$CC -O1 -Wno-format -o build/vertest.exe tests/vertest.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/dx7test.exe tests/dx7test.c -ldsound -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/theorytest.exe tests/theorytest.c -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/styletest.exe tests/styletest.c -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/stylecom.exe tests/stylecom.c -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/cmapcom.exe tests/cmapcom.c -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/comptest.exe tests/comptest.c -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/trktest.exe tests/trktest.c -lole32 -luuid -ldxguid
-$CC -O1 -Wno-format -o build/scrtest.exe tests/scrtest.c -lole32 -loleaut32 -luuid -ldxguid
-# mutated files through the COM layer (tools/fuzz/wine.sh)
-$CC -O1 -Wno-format -o build/ldfuzz.exe tests/ldfuzz.c -lole32 -loleaut32 -luuid -ldxguid
-# reDM's locks from several threads (tests/lockstress.c) and two of their meetings forced (tests/lockorder.c)
-$CC -O1 -o build/lockstress.exe tests/lockstress.c -ldsound -lole32 -luuid -ldxguid -lshlwapi
-$CC -O1 -o build/lockorder.exe tests/lockorder.c -ldsound -lole32 -luuid -ldxguid
-# several performances at once, and ports, clocks and track states that outlive theirs (tests/multiperf.c)
-$CC -O1 -o build/multiperf.exe tests/multiperf.c -ldsound -lole32 -luuid -ldxguid -lshlwapi
-$CC -O1 -shared -o build/fxprobe.dll tests/fxprobe.c tests/fxprobe.def -lole32 -luuid -ladvapi32
-rm -f build/fxprobe.lib build/fxprobe.pdb
-$CC -O1 -o build/miditest.exe tests/miditest.c -lwinmm -ldsound
-$CC -O1 -o build/dsreload.exe tests/dsreload.c -lole32 -luuid -ldxguid
-$CC -O1 -o build/alblock.exe tests/alblock.c -lole32 -luuid
-# a game freeing and loading dsound.dll per sound setting, an exception after each unload (Need for Speed III)
-$CC -O1 -o build/unloadtest.exe tests/unloadtest.c -ldxguid
-$CC -O1 -o build/mc2sim.exe tests/mc2sim.c -lole32 -luuid -ldxguid -ldsound
-rm -f build/mc2sim.lib build/mc2sim.pdb
+# --- native unit tests for the platform independent core ---------------------------------------------------------
+command -v cc >/dev/null 2>&1 || exit 0
+N1="-O1 -g -std=gnu11 -Wall" N2="-O2 -std=gnu11 -Wall" NW1="-O1 -std=gnu11 -fwrapv -Wall" NW2="-O2 -std=gnu11 -fwrapv -Wall"
+EXACT="-ffp-contract=off" REF="-DI3DL2_REFERENCE -Isrc"
+LINKS= MORE=
+# <name> <flags> <sources>: build/<name> from them (linked below), with objects of its own for each set of flags
+native() {
+    name=$1 fl=$2; shift 2
+    objects "build/native/$(echo "$fl" | cksum | cut -d' ' -f1)" cc "$fl" "$@"
+    LINKS="$LINKS$name $O $MORE
+"
+}
+native test_mixcore "$N1" tests/test_mixcore.c src/mixcore.c src/speakers.c src/cmss3.c src/virt.c src/spatial.c \
+    src/reverb.c src/alrv.c src/alrv_params.c src/eax.c src/eax4fx.c src/hrtf.c
+# inaudible voices skipped against the same voices mixed in full
+native test_idle "$N1" tests/test_idle.c src/mixcore.c src/speakers.c src/cmss3.c src/virt.c src/hrtf.c
+# the built-in HRTF set (hrtf=builtin)
+native test_hrtf "$N1" tests/test_hrtf.c src/hrtf.c src/hrtf_builtin.c
+# A3D's reflections (the HRTF set and the speakers they go to are compiled in)
+native test_echo "$N1" tests/test_echo.c src/echo.c src/hrtf.c src/hrtf_builtin.c src/spatial.c src/speakers.c \
+    src/mixcore.c src/cmss3.c src/virt.c
+# SOFA files as HRTF sets, and the SOFA reader's deflate filter
+# shellcheck disable=SC2086
+objects build/native/sofa cc "-O1 -g -std=gnu11 -w -fwrapv" $SOFA_SRCS; MORE=$O
+native test_sofa "$N1" tests/test_sofa.c src/hrtf.c src/hrtf_sofa.c src/sofa/inflate.c; MORE=
+native test_inflate "$N1" tests/test_inflate.c src/sofa/inflate.c
+# ALchemy's output limiter: the port against the DLL's own output
+native test_limiter "$N1 $EXACT" tests/test_limiter.c src/limiter.c
+# the conversion to the device's integer formats: ALchemy's rounding, and the dither
+native test_outconv "$N1 $EXACT" tests/test_outconv.c src/outconv.c
+# a waveOut stream's timeline (reAL's winmm.dll)
+native test_wavecore "$N1" tests/test_wavecore.c src/wavecore.c
+native test_speakers "$N1" tests/test_speakers.c src/speakers.c
+native test_cmss3 "$N1" tests/test_cmss3.c src/cmss3.c
+native test_virt "$N1" tests/test_virt.c src/virt.c
+native test_doppler "$N1" tests/test_doppler.c src/spatial.c src/speakers.c src/cmss3.c src/virt.c src/mixcore.c src/hrtf.c
+# comparison with ALchemy's own reverb, EAX and effects (ground truth from the emulator, tools/re; optional)
+native test_alrv "$N2" tests/test_alrv.c src/alrv.c src/alrv_params.c
+native test_alrv_params "$N2" tests/test_alrv_params.c src/alrv_params.c
+native test_eax "$N2" tests/test_eax.c src/eax.c src/eax4fx.c src/alrv_params.c
+native test_eax4 "$N2" tests/test_eax4.c src/eax.c src/eax4fx.c src/alrv_params.c
+native test_fx "$N2" tests/test_fx.c src/eax4dsp.c
+# reDM performance engine against dmime captures (tools/dmgt perf, DMGT_VTIME=1)
+native test_perf "$NW1" tests/test_perf.c src/music/dmperf.c src/music/dmseg.c src/music/dmstyload.c src/music/dmcomp.c \
+    src/music/dmcompose.c src/music/dmtheory.c src/music/dmwave.c src/music/dmsmf.c src/music/dmdls.c
+native test_dls "$NW1" tests/test_dls.c src/music/dmdls.c
+native test_sf2 "$NW1" tests/test_sf2.c src/music/sf2dls.c src/music/dmdls.c src/music/msynth.c
+native test_wavesrev "$NW2 $EXACT" tests/test_wavesrev.c src/music/wavesrev.c
+# dsdmo's effects against dsdmo.dll itself: tools/dsfx/cmp.sh
+native test_dsfx "$NW1 $EXACT $REF" tests/test_dsfx.c src/dsfx.c src/i3dl2.c src/music/wavesrev.c
+native test_i3dl2 "$NW2 $EXACT $REF" tests/test_i3dl2.c
+native test_msynth "$NW2" tests/test_msynth.c src/music/msynth.c
+flush
+while read -r name objs; do
+    # shellcheck disable=SC2086
+    [ -z "$name" ] || link "build/$name" "cc -o build/$name @ -lm" $objs
+done <<EOF
+$LINKS
+EOF
+flush
 
-# native unit tests for the platform independent core
-if command -v cc >/dev/null 2>&1; then
-    cc -O1 -g -std=gnu11 -Wall -o build/test_mixcore tests/test_mixcore.c src/mixcore.c src/speakers.c src/cmss3.c src/virt.c src/spatial.c src/reverb.c src/alrv.c src/alrv_params.c src/eax.c src/eax4fx.c src/hrtf.c -lm
-    ./build/test_mixcore
-    # inaudible voices skipped against the same voices mixed in full
-    cc -O1 -g -std=gnu11 -Wall -o build/test_idle tests/test_idle.c src/mixcore.c src/speakers.c src/cmss3.c src/virt.c src/hrtf.c -lm
-    ./build/test_idle
-    # the built-in HRTF set (hrtf=builtin)
-    cc -O1 -g -std=gnu11 -Wall -o build/test_hrtf tests/test_hrtf.c src/hrtf.c src/hrtf_builtin.c -lm
-    ./build/test_hrtf
-    # A3D's reflections (the HRTF set and the speakers they go to are compiled in)
-    cc -O1 -g -std=gnu11 -Wall -o build/test_echo tests/test_echo.c src/echo.c src/hrtf.c src/hrtf_builtin.c src/spatial.c src/speakers.c src/mixcore.c src/cmss3.c src/virt.c -lm
-    ./build/test_echo
-    # SOFA files as HRTF sets: SOFA_TESTS=<libmysofa>/tests ./build.sh loads the SOFA files there
-    mkdir -p build/native
-    for f in src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhead.c src/sofa/hdf/gcol.c \
-             src/sofa/hdf/superblock.c src/sofa/hrtf/reader.c src/sofa/hrtf/tools.c; do
-        cc -O1 -g -std=gnu11 -w -fwrapv -c -o build/native/sofa_$(basename "$f" .c).o "$f"
+# run them, several at a time, and show what they said in this order
+RUNS=0
+run() { RUNS=$((RUNS + 1)); echo "$1" > build/steps/run$RUNS.sh; }
+run "./build/test_mixcore"
+run "./build/test_idle"
+run "./build/test_hrtf"
+run "./build/test_echo"
+# SOFA_TESTS=<libmysofa>/tests loads the SOFA files there (its tester*.sofa hold made-up responses, not a head's)
+[ -z "$SOFA_TESTS" ] || run "./build/test_sofa \$(ls '$SOFA_TESTS'/*.sofa | grep -v /tester) | tail -1"
+run "./build/test_inflate"
+run "./build/test_limiter"
+run "./build/test_outconv"
+run "./build/test_wavecore"
+run "./build/test_speakers tests/gt/speakers_gt.txt"
+run "./build/test_cmss3 tests/gt/cmss3_gt.bin"
+run "./build/test_virt tests/gt/virt_gt.bin"
+run "./build/test_dsfx --self"
+run "./build/test_msynth --self"
+run "./build/test_perf --self"
+GT=${REAL_GT:-../re/gt}
+if [ -f "$GT/params.bin" ]; then
+    run "./build/test_alrv_params '$GT/params.bin'"
+    [ -f "$GT/params_pan.bin" ] && run "./build/test_alrv_params '$GT/params_pan.bin'"
+    [ -f "$GT/eax.bin" ] && run "./build/test_eax '$GT/eax.bin'"
+    [ -f "$GT/eax4.bin" ] && run "./build/test_eax4 '$GT/eax4.bin' '$GT/eax4fx.bin'"
+    for fx in distortion ringmod fshift agc eq autowah echo chorus flanger pshift vmorph; do
+        [ -f "$GT/fx_$fx.bin" ] && run "./build/test_fx $fx '$GT/fx_$fx.bin'"
     done
-    cc -O1 -g -std=gnu11 -Wall -o build/test_sofa tests/test_sofa.c src/hrtf.c src/hrtf_sofa.c src/sofa/inflate.c \
-        build/native/sofa_*.o -lm
-    # (its tester*.sofa hold made-up responses, not a head's)
-    if [ -n "$SOFA_TESTS" ]; then ./build/test_sofa $(ls "$SOFA_TESTS"/*.sofa | grep -v /tester) | tail -1; fi
-    # the SOFA reader's deflate filter
-    cc -O1 -g -std=gnu11 -Wall -o build/test_inflate tests/test_inflate.c src/sofa/inflate.c
-    ./build/test_inflate
-    # ALchemy's output limiter: the port against the DLL's own output
-    cc -O1 -g -std=gnu11 -Wall -ffp-contract=off -o build/test_limiter tests/test_limiter.c src/limiter.c -lm
-    ./build/test_limiter
-    # the conversion to the device's integer formats: ALchemy's rounding, and the dither
-    cc -O1 -g -std=gnu11 -Wall -ffp-contract=off -o build/test_outconv tests/test_outconv.c src/outconv.c -lm
-    ./build/test_outconv
-    # a waveOut stream's timeline (reAL's winmm.dll)
-    cc -O1 -g -std=gnu11 -Wall -o build/test_wavecore tests/test_wavecore.c src/wavecore.c -lm
-    ./build/test_wavecore
-    cc -O1 -g -std=gnu11 -Wall -o build/test_speakers tests/test_speakers.c src/speakers.c -lm
-    ./build/test_speakers tests/gt/speakers_gt.txt
-    cc -O1 -g -std=gnu11 -Wall -o build/test_cmss3 tests/test_cmss3.c src/cmss3.c -lm
-    ./build/test_cmss3 tests/gt/cmss3_gt.bin
-    cc -O1 -g -std=gnu11 -Wall -o build/test_virt tests/test_virt.c src/virt.c -lm
-    ./build/test_virt tests/gt/virt_gt.bin
-    cc -O1 -g -std=gnu11 -Wall -o build/test_doppler tests/test_doppler.c src/spatial.c src/speakers.c src/cmss3.c src/virt.c src/mixcore.c src/hrtf.c -lm
-    # comparison with ALchemy's own reverb (ground truth from the emulator, see docs; optional)
-    cc -O2 -std=gnu11 -Wall -o build/test_alrv tests/test_alrv.c src/alrv.c src/alrv_params.c -lm
-    cc -O2 -std=gnu11 -Wall -o build/test_alrv_params tests/test_alrv_params.c src/alrv_params.c -lm
-    cc -O2 -std=gnu11 -Wall -o build/test_eax tests/test_eax.c src/eax.c src/eax4fx.c src/alrv_params.c -lm
-    cc -O2 -std=gnu11 -Wall -o build/test_eax4 tests/test_eax4.c src/eax.c src/eax4fx.c src/alrv_params.c -lm
-    cc -O2 -std=gnu11 -Wall -o build/test_fx tests/test_fx.c src/eax4dsp.c -lm
-    # reDM performance engine against dmime captures (tools/dmgt perf, DMGT_VTIME=1)
-    cc -O1 -std=gnu11 -fwrapv -Wall -o build/test_perf tests/test_perf.c src/music/dmperf.c src/music/dmseg.c src/music/dmstyload.c src/music/dmcomp.c src/music/dmcompose.c src/music/dmtheory.c src/music/dmwave.c src/music/dmsmf.c src/music/dmdls.c -lm
-    cc -O1 -std=gnu11 -fwrapv -Wall -o build/test_dls tests/test_dls.c src/music/dmdls.c
-    cc -O1 -std=gnu11 -fwrapv -Wall -o build/test_sf2 tests/test_sf2.c src/music/sf2dls.c src/music/dmdls.c src/music/msynth.c -lm
-    cc -O2 -std=gnu11 -fwrapv -Wall -ffp-contract=off -o build/test_wavesrev tests/test_wavesrev.c src/music/wavesrev.c -lm
-    # dsdmo's effects against dsdmo.dll itself: tools/dsfx/cmp.sh
-    cc -O1 -std=gnu11 -fwrapv -Wall -ffp-contract=off -DI3DL2_REFERENCE -Isrc -o build/test_dsfx tests/test_dsfx.c src/dsfx.c src/i3dl2.c src/music/wavesrev.c -lm
-    cc -O2 -std=gnu11 -fwrapv -Wall -ffp-contract=off -DI3DL2_REFERENCE -Isrc -o build/test_i3dl2 tests/test_i3dl2.c -lm
-    ./build/test_dsfx --self
-    cc -O2 -std=gnu11 -fwrapv -Wall -o build/test_msynth tests/test_msynth.c src/music/msynth.c -lm
-    ./build/test_msynth --self
-    ./build/test_perf --self
-    GT=${REAL_GT:-../re/gt}
-    if [ -f "$GT/params.bin" ]; then
-        ./build/test_alrv_params "$GT/params.bin"
-        [ -f "$GT/params_pan.bin" ] && ./build/test_alrv_params "$GT/params_pan.bin"
-        [ -f "$GT/eax.bin" ] && ./build/test_eax "$GT/eax.bin"
-        [ -f "$GT/eax4.bin" ] && ./build/test_eax4 "$GT/eax4.bin" "$GT/eax4fx.bin"
-        for fx in distortion ringmod fshift agc eq autowah echo chorus flanger pshift vmorph; do
-            [ -f "$GT/fx_$fx.bin" ] && ./build/test_fx $fx "$GT/fx_$fx.bin"
-        done
-        ./build/test_alrv -p "$GT" env00 env01 env02 env07 env12 env19 env22 env25 pan_mix pan_mix2 pan_r30 pan_l60 | tail -1
-    fi
+    run "./build/test_alrv -p '$GT' env00 env01 env02 env07 env12 env19 env22 env25 pan_mix pan_mix2 pan_r30 pan_l60 | tail -1"
 fi
+bad=0 i=0
+while [ $i -lt $RUNS ]; do i=$((i + 1)); echo $i; done | xargs -n 1 -P "$JOBS" \
+    sh -c 'sh build/steps/run$0.sh > build/steps/run$0.txt 2>&1; echo $? > build/steps/run$0.rc'
+i=0
+while [ $i -lt $RUNS ]; do
+    i=$((i + 1))
+    cat build/steps/run$i.txt
+    [ "$(cat build/steps/run$i.rc)" = 0 ] || { echo "FAILED: $(cat build/steps/run$i.sh)"; bad=1; }
+done
+exit $bad
