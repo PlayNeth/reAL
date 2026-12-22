@@ -10,7 +10,7 @@ ARCH=""
 [ "${M32:-0}" = "1" ] && ARCH="-m32"
 SAN="$ARCH -O1 -g -fno-omit-frame-pointer -std=gnu11 -Wall -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=all"
 SAN_WRAP="$SAN -fwrapv"
-OUT="build/san"
+OUT="${SAN_OUT:-build/san}"
 rm -rf "$OUT"
 mkdir -p "$OUT/obj" "$OUT/tmp"
 
@@ -69,6 +69,7 @@ $HOST_CC $SAN_WRAP -o "$OUT/test_sofa" tests/test_sofa.c src/hrtf.c src/hrtf_sof
     "$OUT/obj"/sofa_*.o -lm
 if [ -n "${SOFA_TESTS:-}" ]; then
     "$OUT/test_sofa" $(ls "$SOFA_TESTS"/*.sofa | grep -v /tester) | tail -1
+else SOFA_SAID=" (no SOFA files read: no SOFA_TESTS)"
 fi
 
 # 3. DirectMusic / DLS / SF2 / synth / Waves reverb / DSFX (with synthetic generated inputs)
@@ -171,4 +172,4 @@ if [ -f "$GT/params.bin" ]; then
 else GT_SAID=" (but not against ALchemy's captures: no REAL_GT)"
 fi
 
-echo "reAL native ASan + UBSan suite: all passed$GT_SAID"
+echo "reAL native ASan + UBSan suite: all passed$GT_SAID$SOFA_SAID"

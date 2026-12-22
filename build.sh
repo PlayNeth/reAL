@@ -79,6 +79,13 @@ CONF="-DREAL_BUILD='\"$REAL_BUILD\"'"
 # and is newer than all it was made from; the others wait in $QUEUE for `flush`, which runs them, $JOBS at a time.
 JOBS=${JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}
 QUEUE=build/steps/queue
+MORE=
+# (another compiler, or another version of it, makes everything again)
+for t in "$CC" "${WINDRES:-}" "${CC%clang}windres" cc; do
+    # shellcheck disable=SC2086
+    if command -v "${t%% *}" >/dev/null 2>&1; then command -v "${t%% *}"; $t --version 2>&1 | head -4; fi
+done > build/steps/tools.new
+if cmp -s build/steps/tools.new build/steps/tools; then rm build/steps/tools.new; else mv build/steps/tools.new build/steps/tools; fi
 : > $QUEUE
 cat > build/steps/run.sh <<'EOS'
 # (a step's command, kept beside it as <step>.cmd only once it has worked)
@@ -86,7 +93,10 @@ if sh -e "$1.new"; then mv "$1.new" "$1.cmd"; else exit 255; fi
 EOS
 # <file made> <command>: what it is made from is in $DEPS, and in the list the compiler left at the last build
 step() {
+    DEPS="$DEPS build/steps/tools"
     st=build/steps/$(echo "$1" | tr '/ ' '__')
+    # (a compiler's step without its list: the headers are not known)
+    case "$2" in *" -MF "*) [ -f "$st.d" ] || rm -f "$st.cmd" ;; esac
     if [ -f "$1" ] && [ -f "$st.cmd" ] && [ "$(cat "$st.cmd")" = "$2" ]; then
         old=
         # shellcheck disable=SC2046
@@ -117,8 +127,8 @@ objects() {
         O="$O $o"
     done
 }
-# <file made> <command with @ for the objects> <objects and other files it is made from>
-link() { out=$1 cmd=$2; shift 2; DEPS=$*; step "$out" "$(echo "$cmd" | sed "s|@|$*|")"; }
+# <file made> <command with @OBJECTS@> <those>; $MORE: what else it is made from
+link() { out=$1 cmd=$2; shift 2; DEPS="$* $MORE"; step "$out" "$(echo "$cmd" | sed "s|@OBJECTS@|$*|")"; }
 
 # --- the DLLs and the configurator -------------------------------------------------------------------------------
 OBJ=build/obj
@@ -202,32 +212,34 @@ flush
 # (DirectSound's interface IDs are in libdxguid: zig's libuuid has them too, mingw-w64's doesn't)
 # shellcheck disable=SC2086
 {
-link build/dsound.dll "$CC $CFLAGS -shared -o build/dsound.dll @ $LDFLAGS -lole32 -luuid -lwinmm -ladvapi32 -ldxguid -lmsacm32 -loleaut32" \
+link build/dsound.dll "$CC $CFLAGS -shared -o build/dsound.dll @OBJECTS@ $LDFLAGS -lole32 -luuid -lwinmm -ladvapi32 -ldxguid -lmsacm32 -loleaut32" \
     $OBJS $RES_DSOUND src/dsound.def
 # reAL's proxy for games that play waveOut (and MIDI) without DirectSound (winmm/gen.py makes its tables)
-link build/winmm.dll "$CC $UBSAN_FLAGS -shared -o build/winmm.dll @ $LDFLAGS" $WINMM_OBJS $RES_WINMM winmm/winmm.def
+link build/winmm.dll "$CC $UBSAN_FLAGS -shared -o build/winmm.dll @OBJECTS@ $LDFLAGS" $WINMM_OBJS $RES_WINMM winmm/winmm.def
 # the configurator: installs the DLLs beside it into a game's folder, keeps reAL's settings
-link build/reALcfg.exe "$CC $UBSAN_FLAGS -municode -Wl,--subsystem,windows -o build/reALcfg.exe @ $LDFLAGS -lcomctl32 -lcomdlg32 -lshell32 -ladvapi32 -lgdi32 -luxtheme -lversion" \
+MORE="config/reALcfg.ico config/reALcfg.manifest"         # (zig takes them in here)
+link build/reALcfg.exe "$CC $UBSAN_FLAGS -municode -Wl,--subsystem,windows -o build/reALcfg.exe @OBJECTS@ $LDFLAGS -lcomctl32 -lcomdlg32 -lshell32 -ladvapi32 -lgdi32 -luxtheme -lversion" \
     $CFG_OBJS $RES_CFG
-link build/tracer/dsound.dll "$CC $CFLAGS -shared -o build/tracer/dsound.dll @ $LDFLAGS -lole32 -luuid -ldxguid" \
+MORE=
+link build/tracer/dsound.dll "$CC $CFLAGS -shared -o build/tracer/dsound.dll @OBJECTS@ $LDFLAGS -lole32 -luuid -ldxguid" \
     $DSTRACE_OBJS tracer/dsound.def
-link build/dmtrace/dmtrace.dll "$CC -shared -o build/dmtrace/dmtrace.dll @ $LDFLAGS -lole32 -luuid -ladvapi32 -ldxguid -loleaut32" \
+link build/dmtrace/dmtrace.dll "$CC -shared -o build/dmtrace/dmtrace.dll @OBJECTS@ $LDFLAGS -lole32 -luuid -ladvapi32 -ldxguid -loleaut32" \
     $DMTRACE_OBJS dmtrace/dmtrace.def
-link build/bench_mix.exe "$CC $CFLAGS -o build/bench_mix.exe @" $BENCH_OBJS
+link build/bench_mix.exe "$CC $CFLAGS -o build/bench_mix.exe @OBJECTS@" $BENCH_OBJS
 }
 cp dmtrace/test.mid build/dmtrace/
 
 # --- the test programs (what each is for is at its top, and in docs/TESTING.md) ----------------------------------
 LIBS="-ldsound -lole32 -loleaut32 -luuid -ldxguid -lwinmm -ladvapi32 -luser32 -lshlwapi -lm"
-# <file made> <source> [more flags]
-program() { DEPS=$2; step "$1" "$CC -O1 -Wno-format $3 -MMD -MF build/steps/$(echo "$1" | tr / _).d -o $1 $2 $LIBS"; }
+# <file made> <source> [more flags] [what else it is made from]
+program() { DEPS="$2 $4"; step "$1" "$CC -O1 -Wno-format $3 -MMD -MF build/steps/$(echo "$1" | tr / _).d -o $1 $2 $LIBS"; }
 for t in $PROGRAMS; do program build/$t.exe tests/$t.c; done
 program build/dmplay_nods.exe tests/dmplay.c -DNO_DSOUND
 # reference renders from Microsoft's DirectMusic (run under Wine, see tools/dmgt/dmgt.c)
 program build/dmgt/dmgt.exe tools/dmgt/dmgt.c
 program build/dmtrace/dmtest.exe dmtrace/dmtest.c
 # a tool class of its own for tooltest's file tool graph (put it next to tooltest.exe), and fxtest's effect
-for t in testtool fxprobe; do program build/$t.dll tests/$t.c "-shared tests/$t.def"; done
+for t in testtool fxprobe; do program build/$t.dll tests/$t.c "-shared tests/$t.def" tests/$t.def; done
 flush
 rm -f build/*.lib build/*.pdb build/*/*.lib build/*/*.pdb       # (zig's)
 echo "built build/dsound.dll, winmm.dll and reALcfg.exe, the tracers and the test programs"
@@ -287,7 +299,7 @@ native test_msynth "$NW2" tests/test_msynth.c src/music/msynth.c
 flush
 while read -r name objs; do
     # shellcheck disable=SC2086
-    [ -z "$name" ] || link "build/$name" "cc -o build/$name @ -lm" $objs
+    [ -z "$name" ] || link "build/$name" "cc -o build/$name @OBJECTS@ -lm" $objs
 done <<EOF
 $LINKS
 EOF

@@ -1,6 +1,6 @@
 #!/bin/bash
-# suite.sh [quick]: everything that can be run on this machine to see that a build is good, on a copy of it (so that
-# building can go on meanwhile).
+# suite.sh [quick]: everything that can be run on this machine to see that a build is good, on a copy of it, so that
+# building can go on meanwhile (once san.sh is through: that one compiles the sources as they are).
 #
 #   tests/san.sh      the platform independent parts, under the sanitizers           about 6 minutes
 #   tests/a3d.sh      A3D under Wine                                                 4
@@ -12,14 +12,16 @@
 #   REAL_GT the ALchemy captures of tools/re, for san.sh; without them it says so
 #   MS_PREFIX, REAL_PREFIX  the Wine prefixes (tests/mkprefix.sh)
 #
-# What is missing (Wine, a prefix) is said and counts as a failure: nothing is passed over in silence.  Starts a display
+# What is missing (Wine, a prefix) is said and counts as a failure: what a part left out is in its line.  Starts a display
 # and a silent sound output where there is none.
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
 B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
-OUT=${OUT:-/tmp/real/sp/suite}
 export REAL_PREFIX=${REAL_PREFIX:-/tmp/real/sp/realprefix} MS_PREFIX=${MS_PREFIX:-/tmp/real/sp/msprefix}
-rm -rf "$OUT"; mkdir -p "$OUT/build"
-cp "$B"/*.dll "$B"/*.exe "$OUT/build/" || exit 2
+O=$(cd "${OUT:-/tmp/real/sp/suite}" 2>/dev/null && pwd)
+case "$B/" in "${O:-/nowhere}"/*) echo "BUILD is inside OUT, which is emptied first"; exit 2 ;; esac
+OUT=$(fresh "${OUT:-/tmp/real/sp/suite}") || exit 2
+mkdir "$OUT/build" && cp "$B"/*.dll "$B"/*.exe "$OUT/build/" || exit 2
 export BUILD=$OUT/build
 echo "dsound.dll $(sha256sum "$BUILD/dsound.dll" | cut -c1-16), winmm.dll $(sha256sum "$BUILD/winmm.dll" | cut -c1-16)"
 xv=
@@ -42,7 +44,7 @@ run() {     # <name> <command>
     if "$@" > "$OUT/$name.txt" 2>&1; then echo "ok    $name ($((SECONDS - t)) s): $(tail -1 "$OUT/$name.txt")"
     else echo "FAIL  $name: $(tail -1 "$OUT/$name.txt")   ($OUT/$name.txt)"; bad=1; fi
 }
-run san sh "$here/san.sh"
+run san env SAN_OUT="$OUT/san" sh "$here/san.sh"
 if command -v wine >/dev/null && [ -d "$REAL_PREFIX/drive_c" ]; then
     run a3d env WINEPREFIX="$REAL_PREFIX" sh "$here/a3d.sh"
     run dsreg env OUT="$OUT/dsreg" bash "$here/dsreg.sh"

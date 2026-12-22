@@ -20,7 +20,7 @@
 here=$(cd "$(dirname "$0")" && pwd)
 B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
 [ -n "$WINEPREFIX" ] || { echo "WINEPREFIX is not set"; exit 2; }
-T=$(mktemp -d); bad=0
+T=$(mktemp -d); bad=0; said=
 export WINEDEBUG=-all WINEDLLOVERRIDES="dsound,winmm=n,b"
 run() { (cd "$T/$1" && shift && timeout 120 wine a3dtest.exe "$@" </dev/null 2>/dev/null | tr -d '\r' | sed 's/-0\.0000/0.0000/g'); }
 put() { mkdir -p "$T/$1"; cp "$B/a3dtest.exe" "$B/dsound.dll" "$T/$1/"; [ "$3" = no ] || cp "$B/winmm.dll" "$T/$1/"; printf "$2" > "$T/$1/reAL.ini"; }
@@ -63,7 +63,7 @@ if command -v parec >/dev/null && command -v python3 >/dev/null; then
         python3 "$here/a3d_echo.py" "$T/rec" $v || touch "$T/unheard"
     done
     [ ! -e "$T/unheard" ]; say heard $?
-else echo "      a3d heard: not run (no parec)"; fi
+else echo "      a3d heard: not run (no parec)"; said=" (but \"heard\" not run: no parec)"; fi
 put off 'log=0\n[other.exe]\na3d=true\n'
 run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'
@@ -82,5 +82,5 @@ cp -a "$WINEPREFIX" "$T/pfx" && (
     grep -q 'open: A3D no' "$T/g" && grep -qx ok "$T/g")
 say late $?
 rm -rf "$T"
-[ $bad = 0 ] && echo "a3d: all passed" || echo "a3d: FAILED"
+[ $bad = 0 ] && echo "a3d: all passed$said" || echo "a3d: FAILED"
 exit $bad

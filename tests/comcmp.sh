@@ -21,8 +21,14 @@ export WINEDEBUG=-all REDM_TIME=${REDM_TIME:-1234567} REDM_NOFIXES=${NOFIXES-1}
 [ -n "$REDM_NOFIXES" ] || unset REDM_NOFIXES
 mv dsound.dll real_dsound.dll
 WINEPREFIX=${MS_PREFIX:-/tmp/real/sp/msprefix} WINEDLLOVERRIDES="dsound=n;dmusic,dmime,dmloader,dmsynth,dmband,dswave,dmstyle,dmcompos,dmscript,dsdmo=n" \
-    timeout "${COMCMP_TIMEOUT:-900}" wine "$exe" "$@" 2>/dev/null | tr -d '\r' > ms.txt
+    timeout "${COMCMP_TIMEOUT:-900}" wine "$exe" "$@" > raw.txt 2>/dev/null; msrc=$?
+tr -d '\r' < raw.txt > ms.txt
 mv real_dsound.dll dsound.dll
 WINEPREFIX=${REAL_PREFIX:-/tmp/real/sp/realprefix} WINEDLLOVERRIDES="dsound=n,b" \
-    timeout "${COMCMP_TIMEOUT:-900}" wine "$exe" "$@" 2>/dev/null | tr -d '\r' > real.txt
-if diff ms.txt real.txt > diff.txt; then echo "MATCH ($(wc -l < ms.txt) lines)"; else echo "DIFF"; head -"${SHOW:-40}" diff.txt; fi
+    timeout "${COMCMP_TIMEOUT:-900}" wine "$exe" "$@" > raw.txt 2>/dev/null; realrc=$?
+tr -d '\r' < raw.txt > real.txt; rm raw.txt
+same=1; diff ms.txt real.txt > diff.txt || same=
+# (two sides that both said nothing, or were both stopped, are no match)
+if [ ! -s ms.txt ] || [ ! -s real.txt ]; then echo "DIFF (nothing printed; exit codes $msrc and $realrc)"
+elif [ -n "$same" ] && { [ $msrc = 124 ] || [ $realrc = 124 ]; }; then echo "DIFF (timed out; exit codes $msrc and $realrc)"
+elif [ -n "$same" ]; then echo "MATCH ($(wc -l < ms.txt) lines)"; else echo "DIFF"; head -"${SHOW:-40}" diff.txt; fi

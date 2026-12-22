@@ -10,19 +10,21 @@
 # A test fails if it ends with an error, does not print its text, or never had reAL loaded (or its DirectMusic, for
 # "music"): under Wine it would then pass or fail on Wine's own DLLs.
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
 B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
-O=${OUT:-/tmp/real/sp/dsreg}; W=$(mktemp -d)
-rm -rf "$O"; mkdir -p "$O"
+O=$(fresh "${OUT:-/tmp/real/sp/dsreg}") || exit 2
+W=$(mktemp -d)
 cp "$B"/*.exe "$B/dsound.dll" "$W/"
 python3 "$here/../tools/sty/cases.py" "$W" >/dev/null && python3 "$here/../tools/mkdls.py" "$W/test.dls" || exit 2
 export WINEDEBUG=-all WINEPREFIX="${REAL_PREFIX:-/tmp/real/sp/realprefix}" WINEDLLOVERRIDES="dsound,winmm=n,b"
 cd "$W" || exit 2
 trim() { local s=$1; s=${s#"${s%%[![:space:]]*}"}; echo "${s%"${s##*[![:space:]]}"}"; }
-n=0; bad=0
+n=0; ran=0; bad=0
 while IFS='|' read -r set line text; do
     case "$set" in ''|\#*) continue ;; esac
     n=$((n + 1)); set=$(trim "$set"); line=$(trim "$line"); text=$(trim "$text")
     [ -n "$1" ] && case "$line" in *"$1"*) ;; *) continue ;; esac
+    ran=$((ran + 1))
     { echo '[default]'; echo 'gmdls=test.dls'
       case $set in music*) echo log=2 ;; *) echo log=1 ;; esac        # (2: names the COM objects it makes)
       for s in ${set//,/ }; do case $s in music) echo redm=1 ;; *=*) echo "$s" ;; esac; done; } > reAL.ini
@@ -36,7 +38,8 @@ while IFS='|' read -r set line text; do
     elif [ ! -s reAL.log ]; then why="reAL was not loaded"
     elif [[ ,$set, = *,music,* ]] && ! grep -q "CoCreateInstance(.*): reAL" reAL.log; then why="reAL's DirectMusic was not used"; fi
     if [ -z "$why" ]; then echo "ok    $line"; else echo "FAIL  $line: $why; see $O/$n.txt"; bad=1; fi
-done < "$here/expected/dsreg.txt"
+done < "$here/expected/dsreg.txt" || bad=1
+[ $ran -gt 0 ] || { echo "no such test"; bad=1; }
 cd /; rm -rf "$W"
 [ $bad = 0 ] && echo "dsreg: all passed" || echo "dsreg: FAILED"
 exit $bad

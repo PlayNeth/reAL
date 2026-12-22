@@ -16,17 +16,18 @@ for f in dsound dmusic dmime dmloader dmsynth dmband dswave dmstyle dmcompos dms
     [ -f "$D/$f.dll" ] || { echo "$f.dll is not in $D"; exit 1; }
 done
 for p in "$MS" "$RE"; do
-    [ -d "$p/drive_c" ] && { echo "$p: there already"; continue; }
+    [ -e "$p/.made" ] && { echo "$p: there already"; continue; }
+    [ -d "$p/drive_c" ] && { echo "$p: there, but not finished (or not made by this script): remove it first"; exit 1; }
     mkdir -p "$p"
     WINEPREFIX=$p WINEDLLOVERRIDES="mscoree,mshtml=" wineboot -i || exit 1
     WINEPREFIX=$p wineserver -w
-    [ "$p" = "$MS" ] || { echo "$p: made"; continue; }
+    [ "$p" = "$MS" ] || { : > "$p/.made"; echo "$p: made"; continue; }
     sys=$p/drive_c/windows/syswow64; [ -d "$sys" ] || sys=$p/drive_c/windows/system32
     for f in dsound dmusic dmime dmloader dmsynth dmband dswave dmstyle dmcompos dmscript dsdmo msvcrx; do
-        [ -f "$D/$f.dll" ] && { rm -f "$sys/$f.dll"; cp "$D/$f.dll" "$sys/"; }
+        [ ! -f "$D/$f.dll" ] || { rm -f "$sys/$f.dll"; cp "$D/$f.dll" "$sys/"; } || exit 1
     done
     # (their classes are where Wine has its own; AudioVBScript is dmscript's alone)
-    WINEPREFIX=$p WINEDLLOVERRIDES="dmscript=n" wine "$sys/regsvr32.exe" /s 'C:\windows\'"$(basename "$sys")"'\dmscript.dll'
+    WINEPREFIX=$p WINEDLLOVERRIDES="dmscript=n" wine "$sys/regsvr32.exe" /s 'C:\windows\'"$(basename "$sys")"'\dmscript.dll' || { echo "dmscript.dll would not register"; exit 1; }
     WINEPREFIX=$p wineserver -w
-    echo "$p: made"
+    : > "$p/.made"; echo "$p: made"
 done

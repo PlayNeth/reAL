@@ -4,17 +4,18 @@
 # that have them ("dx7test").
 #
 #   BUILD   a build to test (build/): copy it first, if you go on building
-#   OUT     each line's outputs, in a folder by its number (/tmp/real/sp/regress)
+#   OUT     each line's outputs, in a folder by its number (/tmp/real/sp/regress); emptied first
 #
 # Takes about 45 minutes.  Prints MATCH or DIFF for each; a line that matched before and does not now is run twice
 # more, as some depend on how the threads meet.  Ends with 1 if any then still does not match.
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
 unset DISPLAY           # (or a crash of Microsoft's side waits at a dialogue for its time-out)
-export BUILD=${BUILD:-$here/../build} COMCMP_DIR=${COMCMP_DIR:-/tmp/real/sp/com}
-OUT=${OUT:-/tmp/real/sp/regress}
-STY=/tmp/real/sty; P='Z:\tmp\real\sty'
+export BUILD=${BUILD:-$here/../build}
 [ -d "${MS_PREFIX:-/tmp/real/sp/msprefix}/drive_c" ] || { echo "no Microsoft prefix: see tests/mkprefix.sh"; exit 2; }
-rm -rf "$OUT" "$STY" "$COMCMP_DIR"; mkdir -p "$OUT" "$STY" "$COMCMP_DIR"
+OUT=$(fresh "${OUT:-/tmp/real/sp/regress}") || exit 2
+export COMCMP_DIR=$OUT/run; STY=$OUT/sty; P="Z:${STY//\//\\}"
+mkdir "$STY" "$COMCMP_DIR"
 python3 "$here/../tools/sty/cases.py" "$STY" >/dev/null || exit 2
 cp "$STY"/* "$COMCMP_DIR/"
 n=0; same=0; ran=0; worse=0; better=0
@@ -35,6 +36,6 @@ while IFS='|' read -r was line why; do
     elif [ "$was" = MATCH ]; then worse=$((worse + 1)); note="   <-- MATCH before; see $OUT/$n"; fi
     [ "$try" -gt 1 ] && note="$note   (try $try)"
     echo "$r | $line$note"
-done < "$here/expected/regress.txt"
+done < "$here/expected/regress.txt" || exit 2
 echo "regress: $same of $ran match; $worse that matched before do not, $better that did not before do"
-[ $worse = 0 ]
+[ $worse = 0 ] && [ $ran -gt 0 ]
