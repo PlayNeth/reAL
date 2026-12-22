@@ -131,6 +131,61 @@ int main(int argc, char **argv)
     CHECK(fabsf(out[8 * 4420 + l71.idx[10]] - g[10]) < 1e-4f && out[8 * 4420 + l71.idx[9]] == 0, "7.1 sides");
     rl_echo_free(e);
 
+    /* 5.1, behind to the right: the rear pair, panned; and nearer than half a metre, split evenly */
+    rl_layout l51;
+    rl_layout_init(&l51, RL_LAYOUT_51);
+    rl_echo_out_init(&o, NULL, &l51, 48000);
+    for (int near_ = 0; near_ < 2; near_++) {
+        e = rl_echo_new();
+        memset(t, 0, sizeof(t));
+        put(&t[0], 150, 0.001f, 1, 0); if (near_) t[0].dist = 0.1f;
+        rl_echo_set(e, t);
+        play(e, &o, in, out, 480, 480);
+        rl_speaker_gains3d(RL_LAYOUT_51, 6, 150, 0, t[0].dist, g);
+        const float a = (0.5f + 1) * 0.78539816f, pl = cosf(a) * 1.41421356f;
+        const float *q51 = out + 6 * 58;
+        CHECK(fabsf(q51[l51.idx[4]] - g[4] * pl) < 1e-4f && fabsf(q51[l51.idx[5]] - g[5]) < 1e-4f && fabsf(q51[0] - g[0] * pl) < 1e-4f, "5.1: %g %g, not %g %g",
+              q51[l51.idx[4]], q51[l51.idx[5]], g[4] * pl, g[5]);
+        rl_echo_free(e);
+    }
+    /* the damping is for 48 kHz: at 96 the same cut-off */
+    rl_echo_out_init(&o, NULL, &st, 96000);
+    e = rl_echo_new();
+    memset(t, 0, sizeof(t));
+    put(&t[0], 90, 0, 1, 0.81f);
+    rl_echo_set(e, t);
+    play(e, &o, in, out, 480, 480);
+    CHECK(fabsf(out[2 * 11 + 1] / out[2 * 10 + 1] - 0.9f) < 1e-4f, "damping at 96 kHz: %g", out[2 * 11 + 1] / out[2 * 10 + 1]);
+    /* and it goes on over a change, but not into another echo */
+    for (int other = 0; other < 2; other++) {
+        for (int i = 0; i < N; i++) in[i] = 1;
+        rl_echo_set(e, t); play(e, &o, in, out, 9600, 480);
+        const float was = t[0].gain;
+        if (other) put(&t[0], 90, 0, 1, 0.81f);
+        t[0].gain = was * 0.99999f;
+        rl_echo_set(e, t); play(e, &o, in, out, 2, 2); play(e, &o, in, out, 1900, 480);
+        float low = 9;
+        for (int i = 0; i < 1900; i++) if (out[2 * i + 1] < low) low = out[2 * i + 1];
+        const float full = out[2 * 1899 + 1];
+        CHECK(other ? low < 0.9995f * full : low > 0.9999f * full, "changed %d: %g of %g", other, low, full);
+    }
+    rl_echo_free(e);
+
+    /* the ring's place wrapping round */
+    rl_echo_out_init(&o, NULL, &st, 48000);
+    for (int i = 0; i < N; i++) in[i] = (float)(int32_t)rnd() / 2147483648.0f;
+    put(&t[0], 90, 0.05f, 1, 0.3f);
+    for (int k = 0; k < 2; k++) {
+        e = rl_echo_new();
+        if (k) e->w = 0xffffff00u;
+        rl_echo_set(e, t);
+        CHECK(rl_echo_ringing(e), "about to sound");
+        play(e, &o, in, k ? out : ref, 9600, 480);
+        rl_echo_free(e);
+    }
+    CHECK(!memcmp(out, ref, 9600 * 8), "wrapped");
+    e = rl_echo_new(); rl_echo_set(e, t); e->left = 1; CHECK(!rl_echo_ringing(e), "let go before any mix"); rl_echo_free(e);
+
     /* every direction's bus is the nearest */
     int bad = 0;
     for (int i = 0; i < 20000; i++) {
@@ -164,6 +219,27 @@ int main(int argc, char **argv)
     }
     CHECK(worst < 1e-5f, "hrtf off by %g", worst);
     rl_echo_free(e);
+
+    /* the last source let go in the middle of its sound: the HRTF gives what it has, and keeps nothing for the next */
+    for (int i = 0; i < N; i++) in[i] = sinf(i * 6.2831853f * 3000 / 48000);
+    e = rl_echo_new(); rl_echo_set(e, t);
+    play(e, &o, in, out, 9600, 480);
+    rl_echo_to none[RL_ECHOES];
+    memset(none, 0, sizeof(none));
+    rl_echo_set(e, none);
+    e->left = 1;
+    int p = 0;
+    for (; rl_echo_ringing(e) && p < 100; p++) {
+        rl_echo_begin(&o, 480); rl_echo_feed(e, &o, NULL); rl_echo_run(e, &o); memset(out, 0, 3840); rl_echo_end(&o, out);
+    }
+    CHECK(p == 2, "let go: %d periods", p);
+    rl_echo_free(e);
+    CHECK(o.tail > 0, "no tail");
+    for (p = 0; o.tail && p < 100; p++) { rl_echo_begin(&o, 480); rl_echo_end(&o, out); }
+    memset(out, 0, 3840); rl_echo_begin(&o, 480); rl_echo_end(&o, out);
+    top = 0;
+    for (int i = 0; i < 960; i++) if (fabsf(out[i]) > top) top = fabsf(out[i]);
+    CHECK(top == 0 && p == 3, "the HRTF kept %g after %d periods", top, p);
 
     if (argc > 1 && !strcmp(argv[1], "bench")) {
         for (int h = 0; h < 2; h++) {

@@ -10,6 +10,8 @@
   0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
 -- bloat 0.5
   0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
+-- bloat 0
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
 -- a wall between
 -- a wall beside
   0: tag 0, 19.42 away at 281.9 0.0, 42.34 ms late, gain 0.0515, damping 0.5057
@@ -86,7 +88,7 @@
 -- a dull root, a dull source
   0: tag 0, 16.28 away at 280.6 0.0, 33.12 ms late, gain 0.0307, damping 0.8906
 made 00000000
-status 9, 8, 0
+status 1, 0, 0
 released 0
 done
 == fixes=false
@@ -101,6 +103,7 @@ done
   0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
 -- bloat 0.5
   0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
+-- bloat 0
 -- a wall between
 -- a wall beside
   0: tag 0, 19.42 away at 281.9 0.0, 42.34 ms late, gain 0.0515, damping 0.5057
@@ -174,8 +177,8 @@ done
 -- off for the source
 -- off
 -- a dull root, a dull source
-  6: tag 0, 16.28 away at 280.6 0.0, 33.12 ms late, gain 0.0307, damping 0.7679
+  0: tag 0, 16.28 away at 280.6 0.0, 33.12 ms late, gain 0.0307, damping 0.7679
 made 00000000
-status 9, 8, 0
+status 1, 0, 0
 released 0
 done

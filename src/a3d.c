@@ -49,7 +49,7 @@ enum { E_CREATEBUF = 10, E_NODATA = 15, E_STOP = 18, E_NEEDFMT = 19, E_NOTSOURCE
 enum { E_MEMORY = 1, E_BOXLATE = 67, E_LISTCLOSED = 72, E_LISTNOTBEGUN = 73 };
 enum { F_REFLECT = 2, F_DIRECT = 8, F_OCCLUDE = 0x40 };                 /* features */
 enum { RM_MONO = 1, RM_REFLECT = 4, RM_OCCLUDE = 8, RM_NATIVE = 0x20 }; /* a source's render mode */
-enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_REFLECTION = 8, ST_WAITING = 0x1000 };
+enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_WAITING = 0x1000 };         /* (8, reflections still sounding, is IA3d5's) */
 enum { P_IDLE, P_PENDING, P_PLAYING };
 
 typedef struct a3d_root a3d_root;
@@ -110,7 +110,6 @@ struct a3d_list {
     a3d_els els;
     UINT32 at;                  /* where in the root's recording it began */
     BOOL recording, begun, ended, failed, called;
-    UINT32 seen;                /* the last walk for reflections that came by (fixes=false) */
 };
 #define DEPTH 32
 struct a3d_root {
@@ -138,7 +137,6 @@ struct a3d_root {
     float v[4][3];              /* the polygon being given */
     const float *open_at;
     DWORD pflags, tag;
-    UINT32 walks;
     a3d_els geo, rec;           /* what is there, and what is being recorded into lists */
     int recording;
     a3d_list *lists;
@@ -350,7 +348,9 @@ static float clamp01(float x) { return x > 0.0f ? x < 1.0f ? x : 1.0f : 0.0f; } 
  * Aureal's sorts them only roughly, into ten bins over the range of the last time, and past 16 takes them as given; it
  * tells them apart by the game's Tag alone, so that of polygons with no Tag only one is heard; an open door sends back
  * as much as a closed one; a sound that starts has none until the next walk, up to a fifteenth of a second; and they
- * stay clear where the root's Eq makes all else dull (under water).  With the fixes none of that is so. */
+ * stay clear where the root's Eq makes all else dull (under water).  With the fixes none of that is so.
+ * (Its cards were also told to mute one that is new until the next walk.  What they did then is not known: here it fades
+ * in at once, either way.) */
 typedef struct { DWORD tag; UINT32 at; float p[3], d, gain, hf, heard; } a3d_image;
 #define BINS 10
 typedef struct {
@@ -396,14 +396,13 @@ static void mirror(a3d_mirror *w, const a3d_els *g, int what)
 {
     const a3d_root *r = w->r;
     const a3d_source *s = w->s;
-    /* (PolygonBloatFactor: only whether a polygon counts is asked of an image nearer to it, or farther) */
-    const float far_ = r->bloat == 0.0f ? 1e38f : r->bloat <= 1.0f ? 2.0f / r->bloat : 1.0f / r->bloat + 1.0f;
+    /* (PolygonBloatFactor: only whether a polygon counts is asked of an image nearer to it, or farther.
+     * 0: as far as can be.  Aureal's is too far for a float, and few walls count then) */
+    const float far_ = r->bloat == 0.0f ? (g_cfg.fixes ? 1e6f : 1e38f) : r->bloat <= 1.0f ? 2.0f / r->bloat : 1.0f / r->bloat + 1.0f;
     for (UINT32 i = 0; i < g->n; i++) {
         const a3d_el *e = &g->e[i];
         if (e->kind == EL_LIST) {
-            if (!(what & W_LISTS) || (!g_cfg.fixes && e->list->seen == r->walks)) continue;
-            e->list->seen = r->walks;
-            mirror(w, &e->list->els, W_OWN);
+            if (what & W_LISTS) mirror(w, &e->list->els, W_OWN);
             continue;
         }
         if (!(what & W_OWN)) continue;
@@ -443,7 +442,6 @@ static void reflect(a3d_root *r, a3d_source *s, const a3d_ears *l, const float *
     memset(w.n, 0, sizeof(w.n));
     w.r = r; w.s = s; w.l = l->pos; w.src = src; w.at = 0;
     for (int k = 0; k < 2; k++) w.tint[k] = s->occ[k] * 0.65f + 0.35f;  /* (less behind a wall, though not by that wall) */
-    r->walks++;
     if (g_cfg.fixes) {
         memcpy(w.mat, r->first, sizeof(w.mat));
         mirror(&w, &r->geo, W_OWN | W_LISTS);
@@ -491,7 +489,7 @@ static void reflect(a3d_root *r, a3d_source *s, const a3d_ears *l, const float *
     for (int j = 0; j < RL_ECHOES; j++) {
         rl_echo_to *t = &s->echo[j];
         const a3d_image *m = in[j];
-        if (!m) { t->on = 0; s->wall[j].tag = 0; s->wall[j].at = 0; continue; }
+        if (!m) { t->on = 0; if (n || g_cfg.fixes) { s->wall[j].tag = 0; s->wall[j].at = 0; } continue; }
         if (new[j] || !t->on) t->id = ++s->echo_id;
         s->wall[j].tag = m->tag; s->wall[j].at = m->at;
         const float x = dot(m->p, l->right), y = dot(m->p, l->up), z = dot(m->p, l->front);
@@ -903,12 +901,6 @@ static HRESULT WINAPI src_GetStatus(void *p_, LPDWORD st)
         DWORD d = 0;
         IDirectSoundBuffer_GetStatus(s->buf, &d);
         if (d & DSBSTATUS_PLAYING) *st = ST_PLAYING | (d & DSBSTATUS_LOOPING ? ST_LOOPING : 0);
-        rl_buffer *b = rl_buffer_from_iface(s->buf);
-        if (b) {                                                /* (they may outlast the sound) */
-            rl_device *dev = rl_buffer_lock(b);
-            if (b->echo && rl_echo_ringing(b->echo)) *st |= ST_REFLECTION;
-            LeaveCriticalSection(&dev->lock);
-        }
     }
     SE(S_OK);
 }

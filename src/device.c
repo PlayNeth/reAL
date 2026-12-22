@@ -335,7 +335,7 @@ static void mix(rl_device *dev, UINT32 frames)
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     BOOL post = FALSE;                  /* something went into postbuf */
-    const BOOL echo = dev->echoes && echo_begin(dev, frames);
+    const BOOL echo = (dev->echoes || dev->echo_out.tail) && echo_begin(dev, frames);
     rl_buffer *b = dev->playing;
     while (b) {
         rl_buffer *next = b->next_playing;
@@ -346,7 +346,8 @@ static void mix(rl_device *dev, UINT32 frames)
             if (!post) { memset(dev->postbuf, 0, frames * nch * sizeof(float)); post = TRUE; }
             to = dev->postbuf;
         }
-        if (echo && b->echo && b->voice.playing) {
+        /* (one nobody can hear, and with no echo now, is not played for later ones' sake) */
+        if (echo && b->echo && b->voice.playing && (b->echo->busy || b->voice.gain[0] != 0.0f || b->voice.gain[1] != 0.0f)) {
             memset(dev->echo_in, 0, frames * sizeof(float));
             b->voice.tap = dev->echo_in;
         }

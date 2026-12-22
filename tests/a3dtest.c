@@ -629,7 +629,7 @@ static int s_mark;
 static void mirrors(void *s, const char *what, int wait)
 {
     CALL(s, SRC_Play, D(1));
-    for (int k = 0; k < 3 + wait / 40; k++) { CALL(g_root, ROOT_Flush); Sleep(40); }    /* (a walk every 33 ms, every other one for these) */
+    for (int k = 0; k < 6 + wait / 40; k++) { CALL(g_root, ROOT_Flush); Sleep(40); }    /* (a walk every 33 ms, every other one for these: two at least) */
     CALL(g_root, ROOT_Compat, D(4711), D(++s_mark));
     printf("%d %s\n", s_mark, what);
     fflush(stdout);
@@ -651,7 +651,8 @@ static void reflect(void)
     /* (the line to the image meets z = 10 at x 1.88; with bloat 4 it is looked for at 2.61, with 0.5 at 1.07) */
     panel(3, 0, 10, 2, 0.5f, 4); mirrors(s, "past its edge", 0);
     CALL(g_geom, GEOM_SetPolygonBloatFactor, F(4)); panel(3, 0, 10, 2, 0.5f, 4); mirrors(s, "bloat 4", 0);
-    CALL(g_geom, GEOM_SetPolygonBloatFactor, F(0.5f)); panel(0, 0, 10, 2, 1.5f, 4); mirrors(s, "bloat 0.5", 0); CALL(g_geom, GEOM_SetPolygonBloatFactor, F(1));
+    CALL(g_geom, GEOM_SetPolygonBloatFactor, F(0.5f)); panel(0, 0, 10, 2, 1.5f, 4); mirrors(s, "bloat 0.5", 0);
+    CALL(g_geom, GEOM_SetPolygonBloatFactor, F(0)); panel(0, 0, 10, 2, 5, 4); mirrors(s, "bloat 0", 0); CALL(g_geom, GEOM_SetPolygonBloatFactor, F(1));
     panel(0, 0, 3, 2, 5, 4); mirrors(s, "a wall between", 0);
     panel(0, 0, 3, 2, 0.5f, 4); panel(-8, 0, 0, 0, 20, 4); mirrors(s, "a wall beside", 0);
     panel(1.5f, 0, 2, 2, 1, 4); panel(-8, 0, 0, 0, 20, 4); mirrors(s, "one in the way, one beside", 1200);
@@ -687,7 +688,7 @@ static void reflect(void)
     CALL(g_root, ROOT_SetEq, F(1));
     CALL(s, 2);
 
-    /* a tenth of a second, and its echo half a second later: the status until that is over */
+    /* a tenth of a second, and its echo half a second later: the status says nothing of that */
     DWORD st = 0;
     s = NULL;
     CALL(g_root, ROOT_NewSource, D(0), P(&s));
@@ -702,7 +703,7 @@ static void reflect(void)
     Sleep(800); CALL(g_root, ROOT_Flush); CALL(s, SRC_GetStatus, P(&st)); printf(", %lx\n", st);
     CALL(s, 2); CALL(half, 2); if (l) CALL(l, 2);
 }
-/* one sample, every second, near a wall on the right: its echo 100 ms after it */
+/* one sample, and a wall on the right: its echo 300 ms after it (tests/a3d_echo.py) */
 static void echo(void)
 {
     if (!walls_on(1)) return;
@@ -714,9 +715,17 @@ static void echo(void)
     CALL(s, SRC_Lock, D(0), D(0), P(&p), P(&n), P(NULL), P(NULL), D(2));
     if (p) { memset(p, 0, n); ((short *)p)[20] = 30000; CALL(s, SRC_Unlock, P(p), D(n), P(NULL), D(0)); }
     CALL(s, SRC_SetDistanceModelScale, F(0));
-    at(s, 0, 0, 1); panel(17.518f, 0, 0, 0, 40, 4);     /* sqrt(35.036^2 + 1) - 1 = 34.05 = 0.1 s */
-    for (int k = 0; k < 4; k++) { CALL(s, SRC_Play, D(0)); for (int j = 0; j < 50; j++) { CALL(g_root, ROOT_Flush); Sleep(20); } }
-    CALL(s, 2);
+    CALL(g_root, ROOT_SetMaxReflectionDelayTime, F(2));
+    at(s, 0, 0, 1); panel(51.573f, 0, 0, 0, 200, 4);    /* sqrt(103.146^2 + 1) - 1 = 102.15 = 0.3 s */
+    for (int k = 0; k < 5; k++) {
+        CALL(s, SRC_Play, D(0));
+        for (int j = 0; j < 100; j++) {
+            CALL(g_root, ROOT_Flush); Sleep(20);
+            if (k == 2 && j == 2) { CALL(s, SRC_Stop); CALL(s, SRC_Rewind); }     /* (it is 0.1 s long: this one before its end) */
+            if (k == 3 && j == 9) CALL(s, SRC_Play, D(0));
+            if (k == 4 && j == 9) { CALL(s, 2); s = NULL; }
+        }
+    }
 }
 static void play(int secs)
 {
@@ -825,7 +834,7 @@ static DWORD WINAPI releaser(void *x)
 static void stress(int rounds)
 {
     HANDLE t[2] = { CreateThread(NULL, 0, releaser, NULL, 0, NULL), CreateThread(NULL, 0, releaser, NULL, 0, NULL) };
-    int made = 0, behind = 0, back = 0;
+    int made = 0, behind = 0;
     for (int k = 0; k < rounds; k++) {
         void *r = NULL, *s, *g = NULL, *l[4] = { NULL, NULL, NULL, NULL };
         if (FAILED(open_a3d(NULL, &I_A3d4, &r)) || !r) { printf("not made\n"); ExitProcess(1); }
@@ -856,9 +865,6 @@ static void stress(int rounds)
             if (rounds < 100 && j % 8 == 7) Sleep(34);          /* (without the fixes a walk only every 33 ms) */
             if (j < 36) call_raw(r, ROOT_Flush, 0, NULL);
             float o = 0;
-            DWORD st = 0;
-            call_raw(s, SRC_GetStatus, 1, (arg[]){ P(&st) });
-            back += (st & 8) != 0;
             call_raw(s, SRC_GetOcclusionFactor, 1, (arg[]){ P(&o) });
             behind += o > 0;
             void *old = InterlockedExchangePointer((void *volatile *)&s_give[j], s);
@@ -872,7 +878,7 @@ static void stress(int rounds)
     Sleep(200);
     s_stop = 1;
     WaitForMultipleObjects(2, t, TRUE, 5000);
-    printf("stress: %d roots, %d sources, %d behind a wall, %d sent back\n%s\n", rounds, made, behind, back, behind > rounds && back > rounds ? "ok" : "no walls in the way");
+    printf("stress: %d roots, %d sources, %d behind a wall\n%s\n", rounds, made, behind, behind > rounds ? "ok" : "no walls in the way");
     fflush(stdout);
     ExitProcess(0);
 }

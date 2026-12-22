@@ -11,6 +11,7 @@
 #   walls     lists of polygons and what gets through walls, with the fixes and without (tests/a3dtest_walls.txt)
 #             (the lists' answers as that DLL's too: tests/a3dtest_aureal_lists.txt)
 #   mirrors   what walls send back, with the fixes and without, from reAL's log (tests/a3dtest_mirrors.txt)
+#   heard     (with PulseAudio) the echoes of a click as recorded: at their times, after a Stop, a Play and a Release
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
 #   late      DirectSound found by name through COM, as on Windows, and no winmm.dll: A3D not offered at all
@@ -40,15 +41,25 @@ for v in true false; do
     put mir$v "a3d=true\nlog=3\nfixes=$v\n"
     run mir$v reflect > "$T/m"
     echo "== fixes=$v"
-    # the reflections the last walk before each mark left, under what a3dtest.exe called it
-    tr -d '\r' < "$T/mir$v/reAL.log" | awk '
+    # the reflections the last walk before each mark left, under what a3dtest.exe called it (without the fixes there may
+    # have been only one walk since the sound started: all are new then, or none)
+    tr -d '\r' < "$T/mir$v/reAL.log" | awk -v f=$v '
         NR == FNR { if ($1 + 0) { k = $1; sub(/^[0-9]+ /, ""); name[k] = $0 } else rest = rest $0 "\n"; next }
         /A3D: [0-9]+ reflections$/ { n = 0 }
-        /A3D: reflection / { sub(/.*A3D: reflection /, ""); sub(/ new:/, ":"); b[n++] = $0 }
+        /A3D: reflection / { sub(/.*A3D: reflection /, ""); if (f == "false") sub(/ new:/, ":"); b[n++] = $0 }
         /Compat\(4711, / { sub(/.*4711, /, ""); sub(/\).*/, ""); print "-- " name[$0]; for (i = 0; i < n; i++) print "  " b[i]; n = 0 }
         END { printf "%s", rest }' "$T/m" -
 done > "$T/w"
 diff "$T/w" "$here/a3dtest_mirrors.txt"; say mirrors $?
+if command -v parec >/dev/null && command -v python3 >/dev/null; then
+    for v in true false; do
+        put heard "a3d=true\nfixes=$v\n"
+        parec -d "$(pactl get-default-sink).monitor" --format=float32le --rate=48000 --channels=2 --latency-msec=50 > "$T/rec" & rec=$!
+        sleep 2; run heard echo > /dev/null; sleep 1; kill $rec
+        python3 "$here/a3d_echo.py" "$T/rec" $v || touch "$T/unheard"
+    done
+    [ ! -e "$T/unheard" ]; say heard $?
+else echo "      a3d heard: not run (no parec)"; fi
 put off 'log=0\n[other.exe]\na3d=true\n'
 run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'

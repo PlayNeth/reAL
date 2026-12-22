@@ -44,7 +44,7 @@ void rl_echo_out_free(rl_echo_out *o)
 {
     free(o->bus); free(o->hv);
     o->bus = NULL; o->hv = NULL; o->set = NULL;
-    o->n = o->cap = 0;
+    o->n = o->cap = o->tail = 0;
 }
 int rl_echo_out_init(rl_echo_out *o, const rl_hrtf_set *set, const rl_layout *lay, uint32_t rate)
 {
@@ -85,8 +85,10 @@ int rl_echo_begin(rl_echo_out *o, uint32_t frames)
 }
 void rl_echo_end(rl_echo_out *o, float *mix)
 {
+    o->tail = o->tail > o->frames ? o->tail - o->frames : 0;
     for (uint32_t k = 0; k < o->n; k++) {
         const float *b = o->used[k] ? o->bus + (size_t)k * o->cap : NULL;
+        if (o->set && b) o->tail = RL_HRTF_HIST;
         if (o->set) rl_hrtf_render(&o->hv[k], o->set, b, mix, o->frames);       /* (nothing at once when long silent) */
         else if (b) for (uint32_t i = 0; i < o->frames; i++) mix[i * o->lay.n + k] += b[i];
     }

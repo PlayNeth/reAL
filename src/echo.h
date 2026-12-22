@@ -44,6 +44,7 @@ typedef struct rl_echo {
  * from there; else one for each speaker */
 typedef struct rl_echo_out {
     uint32_t gen, rate, n, frames, cap;
+    uint32_t tail;                  /* frames the HRTF still has to give: periods to go on with, echoes or not */
     rl_layout lay;
     float   *bus;
     uint8_t  used[RL_ECHO_DIRS];

@@ -1662,8 +1662,9 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
 - Reflections: each polygon the sound is mirrored in, up to 16 a source, looked for every other 33 ms pass. How a card
   plays one is not known, so that part is reAL's own: delay lines with a one-pole low-pass each, crossfaded over 20 ms
   when anything changes; with an HRTF, into 61 fixed directions that are convolved once for all sources.
-  32 sources of 16 reflections take 8% of a core here, 14% with an HRTF (`build/test_echo bench`).
-- `tests/a3d.sh` under Wine: the answers, walls, reflections (read from the log at `log=3`), Galaxy's order of calls,
+  32 sources of 16 reflections take 8% of a core here, 14% with an HRTF (`build/test_echo bench`), half as much again
+  while all of them change.
+- `tests/a3d.sh` under Wine: the answers, walls, reflections (read from the log at `log=3`, and a click's as recorded), Galaxy's order of calls,
   and sources released on other threads. `tests/test_echo.c`: the echoes against each worked out one by one.
 
 ## Remaining, in the agreed order
