@@ -34,33 +34,55 @@ ROOT_Clear : 00000000
 -- walls
   nothing: gain 1.0000, high 1.0000, factor 0.0000
 LIST_Call : 00000004
-  a list's wall: gain 0.2000, high 0.7500, factor 1.0000
+  a list's wall: gain 0.2000, high 0.6794, factor 1.0000
   in front of it: gain 1.0000, high 1.0000, factor 0.0000
   past its edge: gain 1.0000, high 1.0000, factor 0.0000
   behind the listener: gain 1.0000, high 1.0000, factor 0.0000
-  through the line the two triangles share: gain 0.2000, high 0.7500, factor 1.0000
+  through the line the two triangles share: gain 0.2000, high 0.6794, factor 1.0000
   disabled: gain 1.0000, high 1.0000, factor 0.0000
   off for the source: gain 1.0000, high 1.0000, factor 0.0000
   mono: gain 1.0000, high 1.0000, factor 1.0000
-  relative, wall ahead: gain 0.2000, high 0.7500, factor 1.0000
+  relative, wall ahead: gain 0.2000, high 0.6794, factor 1.0000
   relative, wall to the left: gain 1.0000, high 1.0000, factor 0.0000
-  relative, sound to the left as well: gain 0.2000, high 0.7500, factor 1.0000
+  relative, sound to the left as well: gain 0.2000, high 0.6794, factor 1.0000
   relative, sound to the right: gain 1.0000, high 1.0000, factor 0.0000
   no material since Clear: gain 0.0000, high 0.0100, factor 1.0000
-  glass, then a wall: gain 0.2000, high 0.7500, factor 1.0000
-  a wall, then glass: gain 0.2000, high 0.7500, factor 1.0000
+  glass, then a wall: gain 0.2000, high 0.6794, factor 1.0000
+  a wall, then glass: gain 0.2000, high 0.6794, factor 1.0000
   a polygon only to reflect: gain 1.0000, high 1.0000, factor 0.0000
   moved aside by the matrix: gain 1.0000, high 1.0000, factor 0.0000
-  a door open by 0.00: gain 0.2000, high 0.7500, factor 1.0000
-  a door open by 0.25: gain 0.4000, high 0.8125, factor 0.7500
-  a door open by 0.50: gain 0.6000, high 0.8750, factor 0.5000
-  a door open by 0.75: gain 0.8000, high 0.9375, factor 0.2500
+  a door open by 0.00: gain 0.2000, high 0.6794, factor 1.0000
+  a door open by 0.25: gain 0.4000, high 0.7596, factor 0.7500
+  a door open by 0.50: gain 0.6000, high 0.8397, factor 0.5000
+  a door open by 0.75: gain 0.8000, high 0.9199, factor 0.2500
   a door open by 1.00: gain 1.0000, high 1.0000, factor 0.0000
-  shut without a Clear: gain 0.2000, high 0.7500, factor 1.0000
-  beside the door: gain 0.2000, high 0.7500, factor 1.0000
+  shut without a Clear: gain 0.2000, high 0.6794, factor 1.0000
+  beside the door: gain 0.2000, high 0.6794, factor 1.0000
   two open doors: gain 1.0000, high 1.0000, factor 0.0000
   cleared: gain 1.0000, high 1.0000, factor 0.0000
-  half way at a quarter of a second: yes, there after: 0.9500
+  half way at a quarter of a second: yes, there after: 0.8794
+-- order and time
+  a list of glass: gain 0.6000, high 0.8569, factor 1.0000
+  a list of wall, then that one: gain 0.2000, high 0.6794, factor 1.0000
+  no occlusion, then with it, in one block: gain 0.2000, high 0.6794, factor 1.0000
+  a vertex too many before it: gain 0.2000, high 0.6794, factor 1.0000
+  a quad's second half, along the axes: gain 0.2000, high 0.6794, factor 1.0000
+  started between two walks: factor 1.0000
+  cleared: gain 1.0000, high 1.0000, factor 0.0000
+  playing, a wall: factor 0.0000 at once, 1.0000 40 ms later
+  every fourth: 2 walks in 8
+  after a long frame and five short ones: on the way
+  relative, with a matrix 20 along z: gain 0.2000, high 0.6794, factor 1.0000
+  an opening of NaN: gain 0.2000, high 0.6794, factor 1.0000
+released 0
+-- IA3d3, right-handed
+  a door of 0.00: gain 1.0000, high 1.0000, factor 0.0000
+  a door of 0.50: gain 0.6000, high 0.8397, factor 0.5000
+  a door of 1.00: gain 0.2000, high 0.6794, factor 1.0000
+  relative, wall ahead: gain 0.2000, high 0.6794, factor 1.0000
+  relative, wall to the left: gain 1.0000, high 1.0000, factor 0.0000
+  relative, sound to the left as well: gain 0.2000, high 0.6794, factor 1.0000
+  relative, sound to the right: gain 1.0000, high 1.0000, factor 0.0000
 released 0
 done
 == fixes=false
@@ -99,32 +121,54 @@ ROOT_Clear : 00000000
 -- walls
   nothing: gain 1.0000, high 1.0000, factor 0.0000
 LIST_Call : 00000004
-  a list's wall: gain 0.2000, high 0.7500, factor 1.0000
+  a list's wall: gain 0.2000, high 0.6794, factor 1.0000
   in front of it: gain 1.0000, high 1.0000, factor 0.0000
   past its edge: gain 1.0000, high 1.0000, factor 0.0000
   behind the listener: gain 1.0000, high 1.0000, factor 0.0000
-  through the line the two triangles share: gain 0.2000, high 0.7500, factor 1.0000
+  through the line the two triangles share: gain 0.2000, high 0.6794, factor 1.0000
   disabled: gain 1.0000, high 1.0000, factor 0.0000
   off for the source: gain 1.0000, high 1.0000, factor 0.0000
   mono: gain 1.0000, high 1.0000, factor 1.0000
-  relative, wall ahead: gain 0.2000, high 0.7500, factor 1.0000
+  relative, wall ahead: gain 0.2000, high 0.6794, factor 1.0000
   relative, wall to the left: gain 1.0000, high 1.0000, factor 0.0000
-  relative, sound to the left as well: gain 0.2000, high 0.7500, factor 1.0000
+  relative, sound to the left as well: gain 0.2000, high 0.6794, factor 1.0000
   relative, sound to the right: gain 1.0000, high 1.0000, factor 0.0000
-  no material since Clear: gain 0.2000, high 0.7500, factor 1.0000
-  glass, then a wall: gain 0.6000, high 0.9000, factor 1.0000
-  a wall, then glass: gain 0.2000, high 0.7500, factor 1.0000
+  no material since Clear: gain 0.2000, high 0.6794, factor 1.0000
+  glass, then a wall: gain 0.6000, high 0.8569, factor 1.0000
+  a wall, then glass: gain 0.2000, high 0.6794, factor 1.0000
   a polygon only to reflect: gain 1.0000, high 1.0000, factor 0.0000
   moved aside by the matrix: gain 1.0000, high 1.0000, factor 0.0000
-  a door open by 0.00: gain 0.2000, high 0.7500, factor 1.0000
+  a door open by 0.00: gain 0.2000, high 0.6794, factor 1.0000
   a door open by 0.25: gain 0.2500, high 0.2500, factor 0.2500
   a door open by 0.50: gain 0.5000, high 0.5000, factor 0.5000
   a door open by 0.75: gain 0.7500, high 0.7500, factor 0.7500
   a door open by 1.00: gain 1.0000, high 1.0000, factor 1.0000
-  shut without a Clear: gain 0.2000, high 0.7500, factor 1.0000
-  beside the door: gain 0.2000, high 0.7500, factor 1.0000
+  shut without a Clear: gain 0.2000, high 0.6794, factor 1.0000
+  beside the door: gain 0.2000, high 0.6794, factor 1.0000
   two open doors: gain 1.0000, high 1.0000, factor 1.0000
   cleared: gain 1.0000, high 1.0000, factor 0.0000
-  half way at a quarter of a second: yes, there after: 0.9500
+  half way at a quarter of a second: yes, there after: 0.8794
+-- order and time
+  a list of glass: gain 0.6000, high 0.8569, factor 1.0000
+  a list of wall, then that one: gain 0.6000, high 0.8569, factor 1.0000
+  no occlusion, then with it, in one block: gain 1.0000, high 1.0000, factor 0.0000
+  a vertex too many before it: gain 1.0000, high 1.0000, factor 0.0000
+  a quad's second half, along the axes: gain 1.0000, high 1.0000, factor 0.0000
+  started between two walks: factor 0.0000
+  cleared: gain 1.0000, high 1.0000, factor 0.0000
+  playing, a wall: factor 0.0000 at once, 1.0000 40 ms later
+  every fourth: 2 walks in 8
+  after a long frame and five short ones: there
+  relative, with a matrix 20 along z: gain 1.0000, high 1.0000, factor 0.0000
+  an opening of NaN: gain 0.2000, high 0.6794, factor 1.0000
+released 0
+-- IA3d3, right-handed
+  a door of 0.00: gain 1.0000, high 1.0000, factor 1.0000
+  a door of 0.50: gain 0.5000, high 0.5000, factor 0.5000
+  a door of 1.00: gain 0.0000, high 0.0100, factor 1.0000
+  relative, wall ahead: gain 0.0000, high 0.0100, factor 1.0000
+  relative, wall to the left: gain 1.0000, high 1.0000, factor 0.0000
+  relative, sound to the left as well: gain 0.0000, high 0.0100, factor 1.0000
+  relative, sound to the right: gain 1.0000, high 1.0000, factor 0.0000
 released 0
 done

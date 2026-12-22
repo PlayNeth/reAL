@@ -12,7 +12,7 @@
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
 #   late      DirectSound found by name through COM, as on Windows, and no winmm.dll: A3D not offered at all
-#   stress    sources released on other threads while A3D flushes and closes
+#   stress    sources and lists released on other threads while A3D flushes and closes
 here=$(cd "$(dirname "$0")" && pwd)
 B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
 [ -n "$WINEPREFIX" ] || { echo "WINEPREFIX is not set"; exit 2; }
@@ -38,7 +38,8 @@ run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'
 run gal galaxy > "$T/g"; grep -q 'the sound plays' "$T/g" && grep -qx ok "$T/g"; say galaxy $?
 put st 'a3d=true\n'
-run st stress 300 | grep -qx ok; say stress $?
+put st2 'a3d=true\nfixes=false\n'
+run st stress 300 | grep -qx ok && run st2 stress 60 | grep -qx ok; say stress $?
 cp -a "$WINEPREFIX" "$T/pfx" && (
     export WINEPREFIX="$T/pfx"
     for v in '' 'Wow6432Node\'; do

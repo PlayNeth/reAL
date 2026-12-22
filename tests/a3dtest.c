@@ -22,6 +22,7 @@
 
 DEFINE_GUID(C_A3dApi, 0x92fa2c24, 0x253c, 0x11d2, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
 DEFINE_GUID(I_A3d, 0xd8f1eee1, 0xf634, 0x11cf, 0x87, 0x00, 0x00, 0xa0, 0x24, 0x5d, 0x91, 0x8b);
+DEFINE_GUID(I_A3d3, 0xc398e560, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
 DEFINE_GUID(I_A3d4, 0xe4c40280, 0xccba, 0x11d2, 0x9d, 0xcf, 0x00, 0x50, 0x04, 0x11, 0x58, 0x2f);
 DEFINE_GUID(I_Geom, 0xc398e561, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
 DEFINE_GUID(I_Listener, 0xc398e563, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
@@ -143,6 +144,7 @@ static void dw(void *o, int m, const char *name)
 static void *g_root, *g_lst, *g_geom;
 static HWND g_w;
 static BOOL g_nocoop;
+static const char *g_dll;
 /* the window, on a thread of its own that answers its messages, as a game's does (Aureal's 3.02 did not come back
  * from SetCooperativeLevel on Windows 11 with one that did not) */
 static DWORD WINAPI window(void *ready)
@@ -420,17 +422,24 @@ static void through(void *s, const char *what)
     printf("  %s: gain %.4f, high %.4f, factor %.4f\n", what, 2 * (all - hf), 2 * hf, f);
     fflush(stdout);
 }
+/* g_root's listener and geometry, looking along z (left-handed) or against it */
+static BOOL walls_on(DWORD left)
+{
+    CALL(g_root, ROOT_Init, P(NULL), D(0xc2), D(0));
+    if (!g_nocoop) CALL(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
+    CALL(g_root, ROOT_SetCoordinateSystem, D(left));
+    CALL(g_root, 0, P(&I_Listener), P(&g_lst));
+    CALL(g_root, 0, P(&I_Geom), P(&g_geom));
+    if (!g_geom || !g_lst) { printf("no geometry\n"); return FALSE; }
+    CALL(g_geom, GEOM_Enable, D(0x40));
+    CALL(g_lst, LST_SetOrientation6f, F(0), F(0), F(left ? 1 : -1), F(0), F(1), F(0));
+    return TRUE;
+}
+static void at(void *s, float x, float y, float z) { CALL(s, SRC_SetPosition3f, F(x), F(y), F(z)); }
 static void occlude(void)
 {
     void *l[3] = { NULL, NULL, NULL }, *wall, *glass;
-    CALL(g_root, ROOT_Init, P(NULL), D(0xc2), D(0));
-    if (!g_nocoop) CALL(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
-    CALL(g_root, ROOT_SetCoordinateSystem, D(1));
-    CALL(g_root, 0, P(&I_Listener), P(&g_lst));
-    CALL(g_root, 0, P(&I_Geom), P(&g_geom));
-    if (!g_geom || !g_lst) { printf("no geometry\n"); return; }
-    CALL(g_geom, GEOM_Enable, D(0x40));
-    CALL(g_lst, LST_SetOrientation6f, F(0), F(0), F(1), F(0), F(1), F(0));
+    if (!walls_on(1)) return;
     wall = material(0.2f, 0.75f); glass = material(0.6f, 0.9f);
 
     printf("-- lists\n");
@@ -509,8 +518,85 @@ static void occlude(void)
         if (now > 0.8f) break;
     }
     printf("  half way at a quarter of a second: %s, there after: %.4f\n", fabsf(half - 0.7375f) < 0.08f ? "yes" : "no", 2 * end);
+
+    printf("-- order and time\n");
+    at(s, 0.3f, 0.2f, 10);
+    for (int k = 1; k < 3; k++) {                       /* l[1] glass, l[2] a wall behind it */
+        CALL(g_geom, GEOM_NewList, P(&l[k])); CALL(l[k], LIST_Begin);
+        CALL(g_geom, GEOM_BindMaterial, P(k == 1 ? glass : wall)); square(5 + k, 4, 4);
+        CALL(l[k], LIST_End);
+    }
+    CALL(g_root, ROOT_Clear); CALL(l[1], LIST_Call); through(s, "a list of glass");
+    CALL(g_root, ROOT_Clear); CALL(l[2], LIST_Call); CALL(l[1], LIST_Call); through(s, "a list of wall, then that one");
+    CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(wall));
+    CALL(g_geom, GEOM_Begin, D(4)); CALL(g_geom, GEOM_SetRenderMode, D(2));     /* the first off, the second on */
+    for (int k = 0; k < 8; k++) {
+        CALL(g_geom, GEOM_Vertex3f, F((k + 1) & 2 ? 4 : -4), F(k & 2 ? 4 : -4), F(5));
+        if (k == 3) CALL(g_geom, GEOM_SetRenderMode, D(0x42));
+    }
+    CALL(g_geom, GEOM_End); through(s, "no occlusion, then with it, in one block");
+    CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_Begin, D(4)); CALL(g_geom, GEOM_Vertex3f, F(50), F(50), F(5)); CALL(g_geom, GEOM_End);
+    square(5, 4, 4); at(s, -6, 6, 10); through(s, "a vertex too many before it");
+    CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_Begin, D(4));
+    static const float kite[4][2] = { { 0, 0 }, { 4, 2 }, { 0, 4 }, { -4, 0 } };
+    for (int k = 0; k < 4; k++) CALL(g_geom, GEOM_Vertex3f, F(kite[k][0]), F(kite[k][1]), F(5));
+    CALL(g_geom, GEOM_End); at(s, -2, 2, 10); through(s, "a quad's second half, along the axes");
+    at(s, 0.3f, 0.2f, 10);
+    CALL(g_root, ROOT_Clear); square(5, 4, 4);
+    float fa = -9, fb = -9;
+    CALL(s, SRC_Stop); CALL(g_root, ROOT_Clear); Sleep(40); CALL(g_root, ROOT_Flush); square(5, 4, 4);
+    CALL(s, SRC_Play, D(1)); CALL(g_root, ROOT_Flush); CALL(s, SRC_GetOcclusionFactor, P(&fa));
+    printf("  started between two walks: factor %.4f\n", fa);
+    CALL(g_root, ROOT_Clear); through(s, "cleared"); square(5, 4, 4);
+    CALL(g_root, ROOT_Flush); CALL(s, SRC_GetOcclusionFactor, P(&fa)); Sleep(40); CALL(g_root, ROOT_Flush); CALL(s, SRC_GetOcclusionFactor, P(&fb));
+    printf("  playing, a wall: factor %.4f at once, %.4f 40 ms later\n", fa, fb);
+    CALL(g_geom, GEOM_SetOcclusionUpdateInterval, D(4));
     CALL(g_root, ROOT_Clear);
-    CALL(s, 2); CALL(l[0], 2); CALL(wall, 2); CALL(glass, 2);
+    int walks = 0;
+    for (int k = 0; k < 8; k++) {                       /* the wall there and gone: how often is it looked for? */
+        CALL(s, SRC_GetOcclusionFactor, P(&fa));
+        CALL(g_root, ROOT_Clear); if (fa == 0) square(5, 4, 4);
+        Sleep(40); CALL(g_root, ROOT_Flush); CALL(s, SRC_GetOcclusionFactor, P(&fb));
+        walks += fa != fb;
+    }
+    printf("  every fourth: %d walks in 8\n", walks);
+    CALL(g_geom, GEOM_SetOcclusionUpdateInterval, D(1));
+    CALL(g_root, ROOT_Clear); square(5, 4, 4); Sleep(40); CALL(g_root, ROOT_Flush); Sleep(600); CALL(g_root, ROOT_Flush); CALL(g_root, ROOT_Clear);
+    /* one long frame and then short ones: the way back takes half a second, or as many frames as the first was a part of it */
+    Sleep(250); CALL(g_root, ROOT_Flush); CALL(s, SRC_GetAudibility, P(&fa));
+    for (int k = 0; k < 5; k++) { Sleep(5); CALL(g_root, ROOT_Flush); }
+    CALL(s, SRC_GetAudibility, P(&fb));
+    printf("  after a long frame and five short ones: %s\n", fb > 0.99f ? "there" : fb > fa ? "on the way" : "no further");
+    CALL(g_root, ROOT_Clear); square(5, 4, 4);
+    float mt[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 20, 1 };
+    CALL(g_geom, GEOM_LoadMatrix, P(mt)); CALL(g_geom, GEOM_BindSource, P(s)); CALL(g_geom, GEOM_LoadIdentity);
+    CALL(s, SRC_SetTransformMode, D(1)); at(s, 0.3f, 0.2f, 1); through(s, "relative, with a matrix 20 along z");
+    CALL(g_root, ROOT_Clear);
+    union { DWORD d; float f; } nan = { 0x7fc00000 };
+    CALL(g_geom, GEOM_BindSource, P(s)); CALL(s, SRC_SetTransformMode, D(0)); at(s, 0.3f, 0.2f, 10);
+    CALL(g_geom, GEOM_SetOpeningFactorf, F(nan.f)); square(5, 4, 4); square(5, 1, 0x80000004u); through(s, "an opening of NaN");
+    CALL(g_root, ROOT_Clear);
+    CALL(s, 2); for (int k = 0; k < 3; k++) CALL(l[k], 2);
+    CALL(wall, 2); CALL(glass, 2); CALL(g_geom, 2); CALL(g_lst, 2);
+    printf("released %ld\n", CALL(g_root, 2));
+
+    printf("-- IA3d3, right-handed\n");
+    g_root = g_geom = g_lst = NULL;
+    if (FAILED(open_a3d(g_dll, &I_A3d3, &g_root)) || !g_root || !walls_on(0)) return;
+    s = source(3000, 1); wall = material(0.2f, 0.75f);
+    if (!s) return;
+    CALL(s, SRC_SetDistanceModelScale, F(0)); at(s, 0.3f, 0.2f, -10);
+    CALL(g_geom, GEOM_BindMaterial, P(wall));
+    for (int k = 0; k <= 2; k++) {
+        char t[40];
+        CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_SetOpeningFactorf, F(k / 2.0f)); square(-5, 4, 4); square(-5, 1, 0x80000004u);
+        sprintf(t, "a door of %.2f", k / 2.0f); through(s, t);
+    }
+    CALL(g_root, ROOT_Clear); square(-5, 4, 4); CALL(s, SRC_SetTransformMode, D(1)); through(s, "relative, wall ahead");
+    CALL(g_lst, LST_SetOrientation6f, F(1), F(0), F(0), F(0), F(1), F(0)); through(s, "relative, wall to the left");
+    at(s, -10, 0.2f, -1); through(s, "relative, sound to the left as well");
+    at(s, 10, 0.2f, -1); through(s, "relative, sound to the right");
+    CALL(s, 2); CALL(wall, 2);
 }
 
 static void play(int secs)
@@ -604,7 +690,7 @@ static void galaxy(void)
 }
 
 /* sources released on another thread while this one flushes and closes, as Unreal's timer thread does */
-static void *volatile s_give[64];
+static void *volatile s_give[64];       /* (sources, and from 48 on lists) */
 static volatile LONG s_stop;
 static DWORD WINAPI releaser(void *x)
 {
@@ -612,14 +698,15 @@ static DWORD WINAPI releaser(void *x)
     (void)x;
     while (!s_stop) for (int k = 0; k < 64; k++) {
         void *s = InterlockedExchangePointer((void *volatile *)&s_give[k], NULL);
-        if (s) { call_raw(s, SRC_GetStatus, 1, (arg[]){ P(&st) }); call_raw(s, SRC_Release, 0, NULL); }
+        if (s && k >= 48) call_raw(s, 2, 0, NULL);
+        else if (s) { call_raw(s, SRC_GetStatus, 1, (arg[]){ P(&st) }); call_raw(s, SRC_Release, 0, NULL); }
     }
     return 0;
 }
 static void stress(int rounds)
 {
     HANDLE t[2] = { CreateThread(NULL, 0, releaser, NULL, 0, NULL), CreateThread(NULL, 0, releaser, NULL, 0, NULL) };
-    int made = 0;
+    int made = 0, behind = 0;
     for (int k = 0; k < rounds; k++) {
         void *r = NULL, *s, *g = NULL, *l[4] = { NULL, NULL, NULL, NULL };
         if (FAILED(open_a3d(NULL, &I_A3d4, &r)) || !r) { printf("not made\n"); ExitProcess(1); }
@@ -629,7 +716,10 @@ static void stress(int rounds)
         for (int j = 0; j < 40; j++) {
             if (!(j % 8)) {                     /* walls as well: a list let go while it is called, one never closed */
                 const int n = j / 8 % 4;
-                if (l[n]) call_raw(l[n], 2, 0, NULL);
+                if (l[n]) {
+                    void *old = InterlockedExchangePointer((void *volatile *)&s_give[48 + n], l[n]);
+                    if (old) call_raw(old, 2, 0, NULL);
+                }
                 call_raw(r, ROOT_Clear, 0, NULL);
                 call_raw(g, GEOM_NewList, 1, (arg[]){ P(&l[n]) });
                 call_raw(l[n], LIST_Begin, 0, NULL);
@@ -642,8 +732,13 @@ static void stress(int rounds)
             if (FAILED((HRESULT)call_raw(r, ROOT_NewSource, 2, (arg[]){ D(0), P(&s) }))) continue;
             call_raw(s, SRC_SetWaveFormat, 1, (arg[]){ P(&g_f) });
             call_raw(s, SRC_AllocateWaveData, 1, (arg[]){ D(2000) });
+            call_raw(s, SRC_SetPosition3f, 3, (arg[]){ F(j % 5 - 2), F(j % 7 - 3), F(-10) });
             call_raw(s, SRC_Play, 1, (arg[]){ D(1) });
+            if (rounds < 100 && j % 8 == 7) Sleep(34);          /* (without the fixes a walk only every 33 ms) */
             if (j < 36) call_raw(r, ROOT_Flush, 0, NULL);
+            float o = 0;
+            call_raw(s, SRC_GetOcclusionFactor, 1, (arg[]){ P(&o) });
+            behind += o > 0;
             void *old = InterlockedExchangePointer((void *volatile *)&s_give[j], s);
             if (old) call_raw(old, SRC_Release, 0, NULL);
             made++;
@@ -655,7 +750,7 @@ static void stress(int rounds)
     Sleep(200);
     s_stop = 1;
     WaitForMultipleObjects(2, t, TRUE, 5000);
-    printf("stress: %d roots, %d sources\nok\n", rounds, made);
+    printf("stress: %d roots, %d sources, %d behind a wall\n%s\n", rounds, made, behind, behind > rounds ? "ok" : "no walls in the way");
     fflush(stdout);
     ExitProcess(0);
 }
@@ -668,6 +763,7 @@ int main(int argc, char **argv)
     BOOL walls = FALSE;
     for (int k = 1; k < argc; k++) walls |= !strcmp(argv[k], "occlude");
     const char *dll = argc > 1 + g_nocoop + walls && !sing ? argv[1] : NULL;
+    g_dll = dll;
     CoInitialize(NULL);
     s_main = GetCurrentThreadId();
     AddVectoredExceptionHandler(1, fault);

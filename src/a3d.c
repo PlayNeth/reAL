@@ -15,7 +15,8 @@
  *              1 - scale (d - min) / (17 min + d), as the feedback of a one-pole low-pass
  *   Doppler    (c - vl) / (c - vs) with c = 340.5 m/s over the scales
  *   occlusion  the line from the listener to the sound against the polygons: where one is in the way the gain and the
- *              high frequencies are its material's transmittance, reached over half a second (at once for a start)
+ *              high frequencies are its material's transmittance (the latter through the Eq's polynomial), reached over
+ *              half a second, or at once for a sound that starts
  * What is set between two Flushes waits for the second, a Play too.
  *
  * Polygons stay from one Flush to the next until Clear.  A list records them once, to be called after each Clear (as
@@ -43,7 +44,8 @@ G(IID_A3dMaterial,  0xc398e565, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0x
 
 #define ERR(n) ((HRESULT)(0x80040000u | (n)))
 enum { E_CREATEBUF = 10, E_NODATA = 15, E_STOP = 18, E_NEEDFMT = 19, E_NOTSOURCE = 21, E_OUTSIDE = 26, E_NOBEGIN = 28,
-       E_BADBEGIN = 29, E_MEMORY = 1, E_BOXLATE = 67, E_LISTCLOSED = 72, E_LISTNOTBEGUN = 73, E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75, E_NORMAL = 27 };
+       E_BADBEGIN = 29, E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75, E_NORMAL = 27 };
+enum { E_MEMORY = 1, E_BOXLATE = 67, E_LISTCLOSED = 72, E_LISTNOTBEGUN = 73 };
 enum { F_REFLECT = 2, F_DIRECT = 8, F_OCCLUDE = 0x40 };                 /* features */
 enum { RM_MONO = 1, RM_REFLECT = 4, RM_OCCLUDE = 8, RM_NATIVE = 0x20 }; /* a source's render mode */
 enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_WAITING = 0x1000 };
@@ -61,7 +63,7 @@ typedef struct {
     DWORD kind;
     union {
         struct { float v[4][3], n[3], open; const float *open_at; DWORD flags; } p;    /* (open_at: read at each Flush) */
-        float mat[4];           /* reflectance, transmittance */
+        float mat[4];           /* reflectance, transmittance: gain and high frequencies */
         a3d_list *list;         /* (referenced) */
     };
 } a3d_el;
@@ -92,7 +94,7 @@ struct a3d_source {
     LONG set_vol, set_pan;
     BOOL by_ang;                /* the orientation was given as angles */
 };
-typedef struct a3d_material { const void *vtbl; LONG ref; float refl[2], trans[2]; char name[64]; } a3d_material;
+typedef struct a3d_material { const void *vtbl; LONG ref; float refl[2], trans[2], refl_hf, trans_hf; char name[64]; } a3d_material;
 struct a3d_list {
     const void *vtbl;
     LONG ref;
@@ -131,7 +133,7 @@ struct a3d_root {
     a3d_els geo, rec;           /* what is there, and what is being recorded into lists */
     int recording;
     a3d_list *lists;
-    float bound[4], first[4];   /* the material bound, and as it was at the last Clear */
+    float bound[4], first[4];   /* the material bound outside a list, and as it was at the last Clear */
     float walked[4];            /* the last one a walk came by */
     LONGLONG t_flush, t_trace;  /* microseconds */
     float dt;
@@ -197,7 +199,7 @@ static void els_free(a3d_els *g) { if (g->e) HeapFree(GetProcessHeap(), 0, g->e)
 /* is q, a point of its plane, within the triangle o, a, b?  Seen along the axis that i and j are not */
 static BOOL within(const float *q, const float *o, const float *a, const float *b, int i, int j, BOOL second)
 {
-    const float e = 0.000001f, u0 = q[i] - o[i], v0 = q[j] - o[j], u1 = a[i] - o[i], v1 = a[j] - o[j], u2 = b[i] - o[i], v2 = b[j] - o[j];
+    const float e = g_cfg.fixes ? 0.0001f : 0.000001f, u0 = q[i] - o[i], v0 = q[j] - o[j], u1 = a[i] - o[i], v1 = a[j] - o[j], u2 = b[i] - o[i], v2 = b[j] - o[j];
     const float det = u1 * v2 - u2 * v1;
     if (det == 0.0f) return FALSE;
     const float x = (u0 * v2 - u2 * v0) / det, y = (u1 * v0 - u0 * v1) / det;
@@ -220,9 +222,9 @@ static BOOL hit(const float *l, const float *to, const a3d_el *e)
 }
 
 /* A walk along the geometry.  Aureal's takes the first polygon in the way as given, not the nearest, and stops: with two
- * materials it depends on the order.  A polygon with an open part there gives way to what comes after it, or else its
- * opening's factor is the gain, so that a door just opening lets less through than when closed.  With the fixes, of all
- * that is in the way what lets least through counts, and an opening goes from the material (0) to nothing (1). */
+ * materials it depends on the order.  Behind an open part the walk goes on, and if nothing else is hit the opening's
+ * factor is the gain: a door just opening lets less through than when closed.  With the fixes, of all that is in the way
+ * what lets least through counts, and an opening goes from the material (0) to nothing (1). */
 typedef struct { a3d_root *r; a3d_source *s; const float *l, *to; float mat[4], through[2], factor; } a3d_walk;
 enum { W_OWN = 1, W_LISTS = 2 };
 /* FALSE: no need to go on */
@@ -270,7 +272,10 @@ static void occlude(a3d_root *r, a3d_source *s, const float *l, const float *to)
     if (g_cfg.fixes) {
         memcpy(w.mat, r->first, sizeof(w.mat));
         walk(&w, &r->geo, 0, r->geo.n, NULL, W_OWN | W_LISTS);
-    } else {                    /* (begins with the material the last walk ended at; lists after all the rest) */
+    } else {
+        /* the list that was in the way the last time first, then what is not in a list, then the other lists; with the
+         * material the last walk ended at.  (Not kept: Aureal's stores 2048 to a block, and lists come before the blocks
+         * filled after them; a list of three blocks or more loses those in the middle) */
         a3d_list *was = s->occ_list;
         BOOL on = TRUE;
         memcpy(w.mat, r->walked, sizeof(w.mat));
@@ -295,6 +300,11 @@ static void source_occlude(a3d_root *r, a3d_source *s, const float *l, const flo
         return;
     }
     if (s->play == P_IDLE) return;
+    if (due && s->play == P_PLAYING && !s->looping) {           /* (over: left as it is) */
+        DWORD st = 0;
+        IDirectSoundBuffer_GetStatus(s->buf, &st);
+        if (!(st & DSBSTATUS_PLAYING)) return;
+    }
     const float was[2] = { s->occ_to[0], s->occ_to[1] };
     const BOOL start = s->play == P_PENDING;
     if ((due && ++s->traces % r->occl_every == 0) || (start && g_cfg.fixes)) occlude(r, s, l, to);
@@ -325,7 +335,12 @@ static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL du
     const BOOL rel = s->transform == 1, flat = (s->render & (RM_MONO | RM_NATIVE)) != 0;
     const float zs = r->cs_hand ? 1.0f : -1.0f;                 /* (right-handed: DirectSound's z is the other way) */
     float pos[3], vel[3], front[3];
-    xform(s->mat, s->pos, 1.0f, pos); xform(s->mat, s->vel, 0.0f, vel); xform(s->mat, s->front, 0.0f, front);
+    memcpy(pos, s->pos, 12);
+    const BOOL flip = rel && r->cs_hand && !g_cfg.fixes;        /* (Aureal's: within the source's matrix z is the other way) */
+    if (flip) pos[2] = -pos[2];
+    xform(s->mat, pos, 1.0f, pos);
+    if (flip) pos[2] = -pos[2];
+    xform(s->mat, s->vel, 0.0f, vel); xform(s->mat, s->front, 0.0f, front);
     static const float zero[3];
     const float *lp = rel ? zero : l->pos, *lv = rel ? zero : l->vel;
     float to[3] = { pos[0] - lp[0], pos[1] - lp[1], pos[2] - lp[2] };
@@ -839,7 +854,7 @@ static HRESULT WINAPI mat_SelectPreset(void *p_, DWORD k) { (void)p_; (void)k; r
 static HRESULT WINAPI mat_GetClosestPreset(void *p_, LPDWORD k) { (void)p_; if (!k) return E_POINTER; *k = 0; return S_OK; }
 #define PAIR(NAME, FIELD) \
 static HRESULT WINAPI mat_Set##NAME(void *p_, float g, float h) \
-{ if (!(g >= 0.0f && g <= 1.0f && h >= 0.0f && h <= 1.0f)) return E_INVALIDARG; M(p_)->FIELD[0] = g; M(p_)->FIELD[1] = h; return S_OK; } \
+{ if (!(g >= 0.0f && g <= 1.0f && h >= 0.0f && h <= 1.0f)) return E_INVALIDARG; M(p_)->FIELD[0] = g; M(p_)->FIELD[1] = h; M(p_)->FIELD##_hf = eq_curve(h); return S_OK; } \
 static HRESULT WINAPI mat_Get##NAME(void *p_, float *g, float *h) \
 { if (!g || !h) return E_POINTER; *g = M(p_)->FIELD[0]; *h = M(p_)->FIELD[1]; return S_OK; }
 PAIR(Reflectance, refl)
@@ -856,7 +871,7 @@ static HRESULT mat_new(const a3d_material *from, void **out)
     *out = m;
     if (!m) return E_OUTOFMEMORY;
     if (from) *m = *from;
-    else m->refl[0] = 1.0f;         /* (all of the sound back, none of it through) */
+    else m->refl[0] = m->refl_hf = 1.0f;        /* (all of the sound back, none of it through; the getter's 0 is not so) */
     m->vtbl = &mat_vtbl;
     m->ref = 1;
     return S_OK;
@@ -935,7 +950,7 @@ static HRESULT WINAPI list_Call(void *p_)
     l->called = TRUE;
     SE((HRESULT)l->els.n);
 }
-/* (only ever a saving) */
+/* (a saving: only the material of a list passed over would tell) */
 static HRESULT WINAPI list_EnableBoundingVol(void *p_) { return L(p_)->begun ? ERR(E_BOXLATE) : S_OK; }
 static const void *const list_vtbl[] = {
     (void *)list_QueryInterface, (void *)list_AddRef, (void *)list_Release, (void *)list_Begin, (void *)list_End,
@@ -1292,8 +1307,8 @@ static HRESULT WINAPI geom_BindMaterial(void *p_, void *m)     /* (its values as
     ENTER();
     a3d_el *e = el_add(r->recording ? &r->rec : &r->geo, EL_MATERIAL);
     if (!e) SE(ERR(E_MEMORY));
-    memcpy(e->mat, M(m)->refl, 8);
-    memcpy(e->mat + 2, M(m)->trans, 8);
+    e->mat[0] = M(m)->refl[0]; e->mat[1] = M(m)->refl_hf;
+    e->mat[2] = M(m)->trans[0]; e->mat[3] = M(m)->trans_hf;
     if (!r->recording) memcpy(r->bound, e->mat, sizeof(r->bound));
     SE(S_OK);
 }
