@@ -9,6 +9,7 @@
 #             (tests/a3dtest_aureal.txt), but for what says that there is a card, and a fault of Aureal's
 #   sources   the rest, which that DLL does not do there, as it was when last looked at (tests/a3dtest_real.txt)
 #   walls     lists of polygons and what gets through walls, with the fixes and without (tests/a3dtest_walls.txt)
+#             (the lists' answers as that DLL's too: tests/a3dtest_aureal_lists.txt)
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
 #   late      DirectSound found by name through COM, as on Windows, and no winmm.dll: A3D not offered at all
@@ -32,7 +33,8 @@ for v in true false; do
     put walls "a3d=true\nfixes=$v\n"
     echo "== fixes=$v"; run walls occlude
 done > "$T/w"
-diff "$T/w" "$here/a3dtest_walls.txt"; say walls $?
+sed -n '/== fixes=false/,$p' "$T/w" | sed -n '/^-- lists/,/^-- walls/p' | grep -v '^-- walls' > "$T/l"
+diff "$T/w" "$here/a3dtest_walls.txt" && diff "$T/l" "$here/a3dtest_aureal_lists.txt"; say walls $?
 put off 'log=0\n[other.exe]\na3d=true\n'
 run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'
