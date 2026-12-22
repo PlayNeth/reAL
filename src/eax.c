@@ -842,7 +842,8 @@ int eax3b_get(const eax3_buffer *b, uint32_t id, void *data, uint32_t len, uint3
 
 /* ------------------------------------------------------------------ source conversions */
 
-float eax_cone_auto(const eax_geom *g, int32_t extra_mb)
+/* the cone power average ROOMAUTO uses (fn 0x100434c0), mB */
+static float eax_cone_auto(const eax_geom *g, int32_t extra_mb)
 {
     float t0 = (float)((double)(g->cone_outside_volume + extra_mb) / 1000.0);
     float t1 = (float)pow(10.0, (double)t0);

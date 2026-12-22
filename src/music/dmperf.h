@@ -183,11 +183,10 @@ int dm_segment_setparam(dm_segment *s, int prm, uint32_t group, uint32_t index, 
 rtime_t dm_perf_resolved_time(dm_perf *pf, rtime_t rt, uint32_t flags);   /* GetResolvedTime */
 int dm_perf_getparam(dm_perf *pf, int prm, uint32_t trackid, uint32_t group, uint32_t index, mtime_t mt, mtime_t *next, void *data);
 int dm_perf_setparam(dm_perf *pf, int prm, uint32_t group, uint32_t index, mtime_t mt, void *data);
-/* instrument download for a segment's band tracks (IDirectMusicSegment::Download / Unload) */
+/* instrument download for a segment's band and wave tracks (IDirectMusicSegment::Download) (tests only) */
 int dm_segment_download(dm_perf *pf, dm_segment *seg);
-/* the same through an audiopath (GUID_DownloadToAudioPath / GUID_UnloadFromAudioPath: its PChannels) */
+/* the same through an audiopath (GUID_DownloadToAudioPath: its PChannels) (tests only) */
 int dm_segment_download_ap(dm_perf *pf, dm_segment *seg, dm_audiopath *ap);
-int dm_segment_unload_ap(dm_perf *pf, dm_segment *seg, dm_audiopath *ap);
 
 int dm_perf_m2r(dm_perf *pf, mtime_t mt, rtime_t *rt);
 int dm_perf_r2m(dm_perf *pf, rtime_t rt, mtime_t *mt);
@@ -204,7 +203,8 @@ void dm_perf_set_bumper_length(dm_perf *pf, uint32_t ms);
 uint32_t dm_perf_get_bumper_length(dm_perf *pf);
 void dm_perf_invalidate(dm_perf *pf, mtime_t mt, uint32_t flags);
 int dm_perf_stop_audiopath(dm_perf *pf, dm_audiopath *ap, mtime_t mt, uint32_t flags);
-/* x87 precision of application threads when not built with DM_FPU_NATIVE (1 = 64-bit mantissa, as under Wine) */
+/* x87 precision of application threads when not built with DM_FPU_NATIVE (1 = 64-bit mantissa, as under Wine)
+ * (tests only) */
 void dm_perf_set_app_precision(dm_perf *pf, int extended);
 /* fixes of the original's flaws (off by default, for comparison against it) */
 #define DM_FIX_FIRST_TEMPO 1    /* a primary segment started from silence plays its first piece at its own tempo */
@@ -221,7 +221,7 @@ void dm_perf_set_app_precision(dm_perf *pf, int extended);
 #define DM_FIX_PATH_OFF 64      /* deactivating an audiopath stops every state on it (the original walks the lists
                                  * while stopping moves states between them, and can skip some) */
 void dm_perf_set_fixes(dm_perf *pf, uint32_t fixes);
-/* the transport thread's srand(time(NULL)) (wave track variations and random volume/pitch) */
+/* the transport thread's srand(time(NULL)) (wave track variations and random volume/pitch) (tests only) */
 void dm_perf_set_seed(dm_perf *pf, uint32_t seed);
 /* a band's instruments downloaded to / unloaded from the performance's ports */
 int dm_band_download_to(dm_perf *pf, dm_band *b);
@@ -231,7 +231,7 @@ void dm_perf_set_groove(dm_perf *pf, int8_t g);
 /* SetGlobalParam(GUID_PerfMasterTempo) (7730c4c3): 0.01 to 100, the tempo map rebuilt from the prepared time
  * when a primary segment plays there */
 void dm_perf_set_master_tempo(dm_perf *pf, float f);
-void dm_perf_debug_tmap(dm_perf *pf);          /* debugging: the tempo map to stderr */
+void dm_perf_debug_tmap(dm_perf *pf);          /* debugging: the tempo map to stderr (tests only) */
 /* debugging: every rand() the engine takes (thread: 1 the application's) */
 extern void (*dm_rand_hook)(int app, int value, void *caller);
 

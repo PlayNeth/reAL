@@ -59,7 +59,8 @@ static rm_graph *grp(IPersistStream *i) { return CONTAINING_RECORD(i, rm_graph, 
 static rm_graph *gro(IDirectMusicObject *i) { return CONTAINING_RECORD(i, rm_graph, IDirectMusicObject_iface); }
 static rm_graph *grc(IUnknown *i) { return CONTAINING_RECORD(i, rm_graph, IGraphClone_iface); }
 
-BOOL rm_graph_ours(IDirectMusicGraph *g) { return g && g->lpVtbl == &g_vtbl; }
+/* a graph of ours (not an application's own implementation of IDirectMusicGraph) */
+static BOOL rm_graph_ours(IDirectMusicGraph *g) { return g && g->lpVtbl == &g_vtbl; }
 
 /* 773026e1: a bounded copy; a string that does not fit is cut (0x8007007a) */
 static HRESULT wcopy(WCHAR *d, DWORD n, const WCHAR *s)

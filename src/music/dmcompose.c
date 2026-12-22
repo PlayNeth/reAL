@@ -938,7 +938,7 @@ static dm_track *signpost_compose(dm_segment *seg, dm_track *spt, uint32_t group
 
 /* 77314b64: the composing tracks (DMUS_TRACKCONFIG_COMPOSING), highest priority first, each composed into a new
  * track that replaces the segment's of its class in the group (the signpost track's: a chord track) */
-int dmc_segment_compose(dm_segment *s)
+static int dmc_segment_compose(dm_segment *s)
 {
     int n = 0, hr = DM_OK;
     dm_segtrack *list = malloc((s->ntracks ? s->ntracks : 1) * sizeof(*list));

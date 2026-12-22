@@ -28,15 +28,11 @@ typedef struct {
 #define DMT_S_DOWN_OCTAVE   0x08781214
 #define DMT_E_CANNOT_CONVERT ((int32_t)0x88781207)
 
-/* the subchord for a chord level (the first whose dwLevels has the level, else the first) */
-const dm_subchord *dmt_subchord(const dm_chord_key *c, uint8_t level);
 /* IDirectMusicPerformance::MusicToMIDI / MIDIToMusic, results and HRESULTs as dmime's (the chord is not changed:
  * MIDIToMusic's temporary edit of a subchord is made on a copy) */
 int32_t dmt_music_to_midi(uint16_t mv, const dm_chord_key *c, uint8_t playmode, uint8_t level, uint8_t *midi);
 int32_t dmt_midi_to_music(uint8_t midi, const dm_chord_key *c, uint8_t playmode, uint8_t level, uint16_t *mv);
-/* 7730822e: a music value against one subchord (0x1000 when it falls between chord tones) */
 uint32_t dmt_note_scale(uint8_t root, uint32_t scale);
 int dmt_in_pattern(uint8_t midi, uint8_t root, uint32_t pattern);
-int dmt_music_value(uint32_t mv, uint8_t playmode, const dm_subchord *s, uint8_t key);
 
 #endif

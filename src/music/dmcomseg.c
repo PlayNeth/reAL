@@ -332,8 +332,6 @@ static HRESULT WINAPI seg_getapconfig(IDirectMusicSegment8 *i, IUnknown **c)
     return hr;
 }
 static rm_segment *new_segment(dm_segment *g);
-int dmc_segment_compose(dm_segment *s);
-/* 773150d0: the composing tracks composed (into a clone of the segment when one is asked for) */
 /* Segment.Recompose (dmcompos 77287974 with flags 0, on the application's thread and rand()) */
 HRESULT rm_segment_recompose(IUnknown *u)
 {
@@ -344,6 +342,7 @@ HRESULT rm_segment_recompose(IUnknown *u)
     dm_engine_unlock();
     return r;
 }
+/* 773150d0: the composing tracks composed (into a clone of the segment when one is asked for) */
 static HRESULT WINAPI seg_compose(IDirectMusicSegment8 *i, MUSIC_TIME t, IDirectMusicSegment *a, IDirectMusicSegment *b, IDirectMusicSegment **c)
 {
     if (sgm(i)->zombie) return S_ZOMBIE_SEG;

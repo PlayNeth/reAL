@@ -45,7 +45,7 @@ int i3dl2_get_quality(i3dl2 *r, int32_t *quality);
 void i3dl2_discontinuity(i3dl2 *r);
 /* in place, frames of the format */
 void i3dl2_process(i3dl2 *r, void *data, uint32_t frames);
-/* debugging: the original's object (0x4c8 bytes) as it stands */
+/* debugging: the original's object (0x4c8 bytes) as it stands, a function's frame (tests only) */
 void i3dl2_object(const i3dl2 *r, void *out);
 void i3dl2_frame(i3dl2 *r, uint32_t fn, void *out);
 

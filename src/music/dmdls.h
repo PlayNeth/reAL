@@ -4,7 +4,7 @@
 #define REAL_DMDLS_H
 #include "dmi.h"
 
-dm_collection *dls_load(const void *data, size_t size, int gm);   /* gm: the default GM set (instrument flag) */
+dm_collection *dls_load(const void *data, size_t size, int gm);   /* gm: the default GM set (instrument flag); tests only */
 dm_collection *dls_load_owned(void *data, size_t size, int gm);   /* takes over a malloc'd buffer */
 /* collections are reference counted: dls_load gives the first reference; whoever keeps the pointer (a COM
  * wrapper, a band instrument, a port's download) holds one */

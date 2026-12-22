@@ -34,7 +34,7 @@ void msynth_get_stats(msynth *s, msynth_stats *st);
 /* the millisecond clock the CPU statistic is measured with */
 void msynth_set_clock(msynth *s, uint32_t (*clock_ms)(void));
 
-/* IDirectMusicSynth::Render: interleaved 16-bit stereo (or mono) frames starting at sample position pos */
+/* IDirectMusicSynth::Render: interleaved 16-bit stereo (or mono) frames starting at sample position pos (tests only) */
 void msynth_render(msynth *s, int16_t *buf, uint32_t frames, int64_t pos);
 
 /* DirectX 8 sink interface (IDirectSoundSource::Read): nbuf mono 16-bit buffers, one per bus; busids are the ids
@@ -65,7 +65,7 @@ int msynth_stop_voice(msynth *s, int64_t t, uint32_t voiceid);
                                  * mixers when a long loop rebases pos negative or past 2^31 */
 void msynth_set_fixes(msynth *s, uint32_t fixes);
 
-/* options matching the synth's environment: MMX mixing paths (default on, as on any CPU with MMX) */
+/* options matching the synth's environment: MMX mixing paths (default on, as on any CPU with MMX; tests only) */
 void msynth_set_mmx(msynth *s, int on);
 /* Windows XP's synth (swmidi.sys) instead of DirectMusic's and Vista's (the DLS synth this ports), where they differ
  * (5.1.2600.5512):

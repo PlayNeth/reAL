@@ -5,8 +5,6 @@
 #include <dmusici.h>
 
 HRESULT rm_graph_create(REFIID riid, void **out);
-/* a graph of ours (not an application's own implementation of IDirectMusicGraph) */
-BOOL rm_graph_ours(IDirectMusicGraph *g);
 /* 77303845: a copy for a segment state: the same tools, IDirectMusicTool8 ones cloned (ours only) */
 HRESULT rm_graph_clone(IDirectMusicGraph *g, IDirectMusicGraph **out);
 /* 77302ace: GetObjectInPath's tool stages: the dwIndex'th tool of the class (GUID_All_Objects: any) on the PChannel */

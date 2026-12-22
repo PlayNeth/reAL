@@ -534,7 +534,7 @@ static HRESULT WINAPI au_invoke(IDispatch *i, DISPID id, REFIID r, LCID l, WORD 
 }
 static const IDispatchVtbl au_vtbl = { au_qi, au_addref, au_release, au_typecount, au_typeinfo, au_ids, au_invoke };
 
-IDispatch *rm_auto_new(IUnknown *outer, int kind)
+static IDispatch *rm_auto_new(IUnknown *outer, int kind)
 {
     rm_auto *a = calloc(1, sizeof(*a));
     if (!a) return NULL;

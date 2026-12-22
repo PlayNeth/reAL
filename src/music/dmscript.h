@@ -16,7 +16,6 @@ HRESULT rm_script_source_create(REFIID riid, void **out);
 
 /* an object's IDispatch, delegating its IUnknown to the object (`outer`, not referenced) */
 enum { RM_AUTO_PERFORMANCE, RM_AUTO_SEGMENT, RM_AUTO_SEGMENTSTATE, RM_AUTO_AUDIOPATH, RM_AUTO_CONFIG };
-IDispatch *rm_auto_new(IUnknown *outer, int kind);
 void rm_auto_free(IDispatch *d);
 /* *slot's automation, made on first use (two threads asking at once make one; the other's is freed) */
 IDispatch *rm_auto_once(IDispatch **slot, IUnknown *outer, int kind);

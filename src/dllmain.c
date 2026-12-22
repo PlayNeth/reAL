@@ -294,7 +294,7 @@ static void music_hook_once(int can_load)
 }
 
 /* called at load (ole32 already mapped) and again from DirectSoundCreate, where ole32 can be loaded */
-void rl_music_hook(int can_load)
+static void rl_music_hook(int can_load)
 {
     static SRWLOCK lock = SRWLOCK_INIT;
     if (!g_cfg.enabled || !(g_cfg.music || g_cfg.a3d) || s_music_done) return;

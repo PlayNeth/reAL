@@ -247,7 +247,7 @@ dm_band *dm_band_load(const void *data, size_t size, dm_getcoll_fn getcoll, void
 }
 
 static void band_add(dm_bandtrack *t, dm_band *b);
-void dm_mutes_free(dm_mutenode *n) { while (n) { dm_mutenode *x = n->link; free(n); n = x; } }
+static void dm_mutes_free(dm_mutenode *n) { while (n) { dm_mutenode *x = n->link; free(n); n = x; } }
 
 void dm_band_addref(dm_band *b) { if (b) __sync_add_and_fetch(&b->refs, 1); }
 void dm_band_release(dm_band *b)
@@ -458,7 +458,7 @@ static dm_wavetrack *load_wavetrack(rd r, dm_getwave_fn getwave, void *ctx)
     return t;
 }
 
-void dm_wavetrack_sort(dm_wavetrack *t, int clock)     /* Init 77326edc */
+static void dm_wavetrack_sort(dm_wavetrack *t, int clock)     /* Init 77326edc */
 {
     for (dm_wavepart *p = t->parts; p; p = p->next) if (p->items && p->items->next) p->items = wi_sort(p->items, clock);
 }
@@ -594,7 +594,7 @@ EVSORT(lyric_sort, dm_lyric)
 EVSORT(segtrig_sort, dm_segtrig)
 
 static void lyric_free(dm_lyric *e) { if (e) { free(e->text); free(e); } }
-void dm_lyricstrack_free(dm_lyricstrack *T)
+static void dm_lyricstrack_free(dm_lyricstrack *T)
 {
     if (!T) return;
     for (dm_lyric *e = T->items, *n; e; e = n) { n = e->next; lyric_free(e); }
@@ -631,7 +631,7 @@ static int32_t lyric_load(dm_lyricstrack *T, rd r)
     return DM_OK;
 }
 /* 7732175a: the 'lyrt' list's 'lyrl' list of 'lyre' lists */
-dm_lyricstrack *dm_lyricstrack_load(const uint8_t *p, size_t n, int32_t *hr)
+static dm_lyricstrack *dm_lyricstrack_load(const uint8_t *p, size_t n, int32_t *hr)
 {
     dm_lyricstrack *T = calloc(1, sizeof(*T));
     *hr = DM_E_OUTOFMEMORY;
@@ -674,7 +674,7 @@ static dm_lyricstrack *lyricstrack_clone(const dm_lyricstrack *T, mtime_t start,
 }
 
 static void segtrig_item_free(dm_segtrig *e) { if (e) { if (e->seg) dm_segment_release(e->seg); free(e); } }
-void dm_segtrigtrack_free(dm_segtrigtrack *T)
+static void dm_segtrigtrack_free(dm_segtrigtrack *T)
 {
     if (!T) return;
     for (dm_segtrig *e = T->items, *n; e; e = n) { n = e->next; segtrig_item_free(e); }
@@ -772,7 +772,7 @@ static int32_t segtrig_load_item(dm_segtrigtrack *T, rd r, const dm_loadcb *cb)
     return DM_OK;
 }
 /* 77323691: the 'segt' list: 'sgth' (the track's flags) and the 'lsgl' list of 'lseg' lists */
-dm_segtrigtrack *dm_segtrigtrack_load(const uint8_t *p, size_t n, const dm_loadcb *cb, int32_t *hr)
+static dm_segtrigtrack *dm_segtrigtrack_load(const uint8_t *p, size_t n, const dm_loadcb *cb, int32_t *hr)
 {
     dm_segtrigtrack *T = calloc(1, sizeof(*T));
     *hr = DM_E_OUTOFMEMORY;
@@ -821,7 +821,7 @@ static void scriptev_free(dm_scriptev *e)
     if (e->script && dm_unk_ref) dm_unk_ref(e->script, 0);
     free(e->routine); free(e);
 }
-void dm_scripttrack_free(dm_scripttrack *T)
+static void dm_scripttrack_free(dm_scripttrack *T)
 {
     if (!T) return;
     for (dm_scriptev *e = T->items, *n; e; e = n) { n = e->next; scriptev_free(e); }
@@ -867,7 +867,7 @@ static int32_t scriptev_load(dm_scripttrack *T, rd r, const dm_loadcb *cb)
     return DM_OK;
 }
 /* 0041057a: the 'scrt' list's first 'scrl' list of 'scre' lists */
-dm_scripttrack *dm_scripttrack_load(const uint8_t *p, size_t n, const dm_loadcb *cb, int32_t *hr)
+static dm_scripttrack *dm_scripttrack_load(const uint8_t *p, size_t n, const dm_loadcb *cb, int32_t *hr)
 {
     dm_scripttrack *T = calloc(1, sizeof(*T));
     *hr = DM_E_OUTOFMEMORY;
@@ -917,7 +917,7 @@ static void pcobj_free(dm_pcobj *o)
     for (dm_pcparam *q = o->params, *n; q; q = n) { n = q->next; free(q->c); free(q); }
     free(o);
 }
-void dm_paramtrack_free(dm_paramtrack *T)
+static void dm_paramtrack_free(dm_paramtrack *T)
 {
     if (!T) return;
     for (dm_pcobj *o = T->objs, *n; o; o = n) { n = o->next; pcobj_free(o); }
@@ -987,7 +987,7 @@ static int32_t pcobj_load(dm_paramtrack *T, rd r)
     return DM_OK;
 }
 /* 77322c8f: the 'prmt' list's 'prol' lists */
-dm_paramtrack *dm_paramtrack_load(const uint8_t *p, size_t n, int32_t *hr)
+static dm_paramtrack *dm_paramtrack_load(const uint8_t *p, size_t n, int32_t *hr)
 {
     dm_paramtrack *T = calloc(1, sizeof(*T));
     *hr = DM_E_OUTOFMEMORY;

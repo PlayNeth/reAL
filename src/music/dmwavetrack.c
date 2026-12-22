@@ -564,12 +564,3 @@ int dm_segment_download_ap(dm_perf *pf, dm_segment *seg, dm_audiopath *ap)
     }
     return hr;
 }
-
-int dm_segment_unload_ap(dm_perf *pf, dm_segment *seg, dm_audiopath *ap)
-{
-    for (int i = 0; i < seg->ntracks; i++) {
-        if (seg->tracks[i].t->kind == TRK_BAND) bandtrack_download(pf, seg->tracks[i].t->data, 1);
-        else if (seg->tracks[i].t->kind == TRK_WAVE) wt_download(pf, seg->tracks[i].t->data, ap, 1);
-    }
-    return DM_OK;
-}

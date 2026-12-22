@@ -305,8 +305,8 @@ static uint32_t mv_midi_root(uint32_t mv, uint8_t pm, const dm_subchord *s, uint
     return mv_midi(mv, pm, s, base);
 }
 
-/* 7730822e */
-int dmt_music_value(uint32_t mv, uint8_t pm, const dm_subchord *s, uint8_t key)
+/* 7730822e: a music value against one subchord (0x1000 when it falls between chord tones) */
+static int dmt_music_value(uint32_t mv, uint8_t pm, const dm_subchord *s, uint8_t key)
 {
     uint32_t ebx = mv;
     int32_t edi = 0;
@@ -326,7 +326,8 @@ int dmt_music_value(uint32_t mv, uint8_t pm, const dm_subchord *s, uint8_t key)
     return (int)(int16_t)(uint16_t)eax;
 }
 
-const dm_subchord *dmt_subchord(const dm_chord_key *c, uint8_t level)
+/* the subchord for a chord level (the first whose dwLevels has the level, else the first) */
+static const dm_subchord *dmt_subchord(const dm_chord_key *c, uint8_t level)
 {
     int n = c->nsub < 8 ? c->nsub : 8;     /* (the count may say more than the eight there are) */
     for (int i = 0; i < n; i++) if (c->sub[i].levels & (1u << (level & 31))) return &c->sub[i];

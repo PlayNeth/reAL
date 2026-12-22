@@ -66,8 +66,8 @@ int dsfx_i3dl2_set_preset(dsfx *f, uint32_t preset);
 int dsfx_i3dl2_get_preset(dsfx *f, uint32_t *preset);
 int dsfx_i3dl2_set_quality(dsfx *f, int32_t quality);
 int dsfx_i3dl2_get_quality(dsfx *f, int32_t *quality);
-void dsfx_i3dl2_object(dsfx *f, void *out);             /* debugging: XP's object, 0x4c8 bytes */
-void dsfx_i3dl2_frame(dsfx *f, uint32_t fn, void *out);  /* debugging: a function's frame (i3dl2_frame) */
+void dsfx_i3dl2_object(dsfx *f, void *out);             /* debugging: XP's object, 0x4c8 bytes (tests only) */
+void dsfx_i3dl2_frame(dsfx *f, uint32_t fn, void *out);  /* debugging: a function's frame (i3dl2_frame; tests only) */
 /* Process with its time stamp (reference time): in quanta of 3 ms, the envelopes followed to each one's time */
 void dsfx_process_at(dsfx *f, void *data, uint32_t frames, int64_t t);
 

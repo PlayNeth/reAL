@@ -186,7 +186,6 @@ typedef struct dm_collection dm_collection;     /* a DLS collection (dmdls.c) */
 
 /* a track's mute track answers by PChannel (dmime 7731e1ff) */
 typedef struct dm_mutenode { mtime_t next; uint32_t pch, map; int32_t mute; struct dm_mutenode *link; } dm_mutenode;
-void dm_mutes_free(dm_mutenode *n);
 
 /* sequence track */
 typedef struct { mtime_t mt, dur; uint32_t pch; int16_t off; uint8_t status, b1, b2; } dm_seqitem;
@@ -315,16 +314,12 @@ typedef struct { dm_lyric *items; uint32_t gen; } dm_lyricstrack;
 struct dm_segment;
 typedef struct dm_segtrig { struct dm_segtrig *next; mtime_t logical, physical; uint32_t playflags, flags; struct dm_segment *seg; } dm_segtrig;
 typedef struct { dm_segtrig *items; uint32_t gen, hflags; int depth; } dm_segtrigtrack;
-dm_lyricstrack *dm_lyricstrack_load(const uint8_t *p, size_t n, int32_t *hr);   /* the 'lyrt' list's data */
-void dm_lyricstrack_free(dm_lyricstrack *T);
-void dm_segtrigtrack_free(dm_segtrigtrack *T);
 /* the script track (dmscript CDirectMusicScriptTrack): 'scre' events (a routine of a script, called at the event's
  * physical time), sorted by logical time; the script is the COM object (IDirectMusicScript, one reference: the COM
  * layer's dm_unk_ref) */
 typedef struct dm_scriptev { struct dm_scriptev *next; uint32_t flags; mtime_t logical, physical; void *script; uint16_t *routine; } dm_scriptev;
 typedef struct { dm_scriptev *items; uint32_t gen; int errnotify; } dm_scripttrack;
 extern void (*dm_unk_ref)(void *unk, int add);     /* AddRef (add) / Release of a COM object the engine holds */
-void dm_scripttrack_free(dm_scripttrack *T);
 /* the parameter control track (dmime 77310eae): objects in the path ('proh', DMUS_IO_PARAMCONTROLTRACK_OBJECTHEADER)
  * with parameters ('prph') and their curves ('prcc', DMUS_IO_PARAMCONTROLTRACK_CURVEINFO); both lists newest first
  * (the reverse of the file), as the original keeps them */
@@ -336,8 +331,6 @@ typedef struct dm_pcobj {
     dm_pcparam *params;
 } dm_pcobj;
 typedef struct { dm_pcobj *objs; int nobj, nparam; uint32_t gen; } dm_paramtrack;
-dm_paramtrack *dm_paramtrack_load(const uint8_t *p, size_t n, int32_t *hr);    /* the 'prmt' list's data */
-void dm_paramtrack_free(dm_paramtrack *T);
 typedef struct { mtime_t mt; uint32_t len; uint8_t *data; } dm_sysexitem;
 typedef struct { dm_sysexitem *items; int n; uint32_t validate; } dm_sysextrack;
 /* a track object (IDirectMusicTrack): shared by the segments it was inserted in and the states playing it */
@@ -418,8 +411,6 @@ typedef struct { dm_getcoll_fn getcoll; dm_getwave_fn getwave; dm_getstyle_fn ge
                  void *(*getscript)(void *ctx, const dm_guid *guid, const char *file, const char *name, int32_t *hr);
                  int (*hasclass)(void *ctx, const dm_guid *clsid);  /* a COM class that can be made (a track's) */
                } dm_loadcb;
-dm_segtrigtrack *dm_segtrigtrack_load(const uint8_t *p, size_t n, const dm_loadcb *cb, int32_t *hr);   /* 'segt' data */
-dm_scripttrack *dm_scripttrack_load(const uint8_t *p, size_t n, const dm_loadcb *cb, int32_t *hr);   /* 'scrt' data */
 dm_segment *dm_segment_new(void);
 dm_segment *dm_segment_load_cb(const void *data, size_t size, const dm_loadcb *cb);
 dm_segment *dm_segment_from_wave(dm_wave *w);
@@ -447,7 +438,7 @@ void dm_track_release(dm_track *t);
 int dm_track_class_kind(const dm_guid *clsid);
 dm_track *dm_track_create(const dm_guid *clsid);
 int dm_track_can_play(const dm_track *t);
-int dm_track_load_chunk(dm_track *t, const uint8_t *p, size_t n, const dm_loadcb *cb);
+int dm_track_load_chunk(dm_track *t, const uint8_t *p, size_t n, const dm_loadcb *cb);     /* (tests only) */
 /* the same in two steps: the parse (without the performance's lock: it calls the loader), then the swap (with it) */
 int dm_track_parse_chunk(const dm_track *t, const uint8_t *p, size_t n, const dm_loadcb *cb, void **out);
 void dm_track_set_data(dm_track *t, void *d);

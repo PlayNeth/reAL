@@ -171,9 +171,6 @@ typedef struct eax_gains {
 void eax2_source_gains(const eax2_buffer *b, const eax2_listener *l, const eax_geom *g, eax_gains *out);
 void eax3_source_gains(const eax3_buffer *b, const eax3_listener *l, const eax_geom *g, eax_gains *out);
 
-/* the cone power average ROOMAUTO uses (fn 0x100434c0), mB */
-float eax_cone_auto(const eax_geom *g, int32_t extra_mb);
-
 /* ALchemy's one-pole low-pass for a gain at f/fs (fn 0x10031000): returns the input weight a of
  * y += a (x - y), quantised to 1/32768 as ALchemy does; 1 = no filtering */
 float eax_lp_coef(float gain, float f_over_fs);
@@ -258,11 +255,11 @@ void eax4_source_defaults(eax4_source *s);                         /* fn 0x1004d
 int  eax4s_set(eax4_source *s, eax4_context *c, uint32_t id, const void *data, uint32_t len);
 int  eax4s_get(const eax4_source *s, eax4_context *c, uint32_t id, void *data, uint32_t len, uint32_t *ret);
 /* the other effects' properties (src/eax4fx.c): count, defaults, set/get, a field as float */
-int   eax4fx_effect_props(int type);
+int   eax4fx_effect_props(int type);                                    /* (tests only) */
 void  eax4fx_effect_defaults(int type, uint32_t fx[16]);
 int   eax4fx_effect_set(int type, uint32_t fx[16], uint32_t id, const void *data, uint32_t len);
 int   eax4fx_effect_get(int type, const uint32_t fx[16], uint32_t id, void *data, uint32_t len, uint32_t *ret);
-float eax4fx_value(int type, const uint32_t fx[16], int i);
+float eax4fx_value(int type, const uint32_t fx[16], int i);             /* (tests only) */
 /* the voice gains (fn 0x1004e7e0); geom->distance_factor is the DS3D listener's */
 void eax4_source_gains(const eax4_source *s, const eax4_context *c, const eax4_slot slots[4], const eax_geom *g,
                        float ds3d_doppler, eax4_gains *out);

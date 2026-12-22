@@ -60,8 +60,6 @@ void dms_mutetrack_free(dms_mutetrack *T);
 dms_chordtrack *dms_chordtrack_clone(const dms_chordtrack *T, mtime_t start, mtime_t end);
 dms_cmdtrack *dms_cmdtrack_clone(const dms_cmdtrack *T, mtime_t start, mtime_t end);
 dms_mutetrack *dms_mutetrack_clone(const dms_mutetrack *T, mtime_t start, mtime_t end);
-/* 774045b5: a chord as DMUS_CHORD_KEY */
-void dms_chord_key(const dms_chord *c, dm_chord_key *k);
 /* the track parameters (GetParam / SetParam) */
 int dms_chord_getparam(const dms_chordtrack *T, int rhythm, mtime_t t, mtime_t *next, void *data);
 int dms_chord_setparam(dms_chordtrack *T, mtime_t t, const dm_chord_key *k);
@@ -153,12 +151,7 @@ void dms_style_addref(dms_style *s);
  * them), type 0 at a groove level; whether there is one (0 and 0 without) */
 int dms_style_emblength(const dms_style *s, uint32_t type, uint32_t level, uint32_t *mn, uint32_t *mx);
 void dms_style_release(dms_style *s);
-/* the style track's Load sorts every part's events again (77412645: the sort is not stable) */
-void dms_style_resort(dms_style *s);
 void dms_part_resort(dms_part *p);
-/* a time signature (beats, beat, grids) of the pattern or part, falling back to the style's (77407c91 / 77407cb1) */
-const uint8_t *dms_pattern_ts(const dms_pattern *p, const dms_style *s);
-const uint8_t *dms_part_ts(const dms_part *pt, const dms_style *s, const dms_pattern *p);
 /* 77401b7f: clocks per beat; 7740625b: a grid position in clocks */
 int32_t dms_beat_clocks(const uint8_t *ts);
 int32_t dms_grid_clocks(const uint8_t *ts, uint16_t grid);

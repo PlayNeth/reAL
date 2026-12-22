@@ -183,7 +183,7 @@ dms_chordtrack *dms_chordtrack_load(const uint8_t *p, size_t n, int32_t *hr)
 
 /* 774045b5: the chord as DMUS_CHORD_KEY.  The original builds it on the stack: the name copied with wcscpy, every
  * subchord at its place in the list (a ninth lands on dwScale and bKey; the untouched rest is the stack's) */
-void dms_chord_key(const dms_chord *c, dm_chord_key *k)
+static void dms_chord_key(const dms_chord *c, dm_chord_key *k)
 {
     uint8_t buf[0x24 + 9 * 0x14];
     memset(buf, 0, sizeof(buf));
@@ -570,12 +570,13 @@ int32_t dms_grid_clocks(const uint8_t *ts, uint16_t grid)                       
     if (!g) return grid_len(ts) * grid;
     return dms_beat_clocks(ts) * (grid / g) + grid_len(ts) * (grid % g);
 }
-const uint8_t *dms_pattern_ts(const dms_pattern *p, const dms_style *s)
+/* a time signature (beats, beat, grids) of the pattern or part, falling back to the style's (77407c91 / 77407cb1) */
+static const uint8_t *dms_pattern_ts(const dms_pattern *p, const dms_style *s)
 {
     if (p && p->ts[1]) return p->ts;
     return s ? s->ts : g_ts44;
 }
-const uint8_t *dms_part_ts(const dms_part *pt, const dms_style *s, const dms_pattern *p)
+static const uint8_t *dms_part_ts(const dms_part *pt, const dms_style *s, const dms_pattern *p)
 {
     if (pt->ts[1]) return pt->ts;
     return p ? dms_pattern_ts(p, s) : g_ts44;
@@ -669,7 +670,8 @@ static int event_cmp(const void *a, const void *b)
     return x->grid < y->grid || (x->type == EV_MARKER && x->grid == y->grid) || (x->grid == y->grid && x->offset < y->offset);
 }
 void dms_part_resort(dms_part *p) { p->events = dms_msort(p->events, offsetof(dms_event, next), event_cmp); }
-void dms_style_resort(dms_style *s)
+/* the style track's Load sorts every part's events again (77412645: the sort is not stable) */
+static void dms_style_resort(dms_style *s)
 {
     for (int i = 0; i < s->nparts; i++) s->parts[i]->events = dms_msort(s->parts[i]->events, offsetof(dms_event, next), event_cmp);
 }

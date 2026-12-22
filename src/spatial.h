@@ -61,7 +61,7 @@ uint32_t rl_spatial_doppler_ds(const rl_listener3d *l, const rl_source3d *s, uin
 int32_t rl_sink_cents(uint32_t freq, uint32_t rate);
 
 /* Compute stereo gains (multiplied with volume elsewhere). */
-/* dist_gain (may be NULL) receives the distance+cone attenuation without panning */
+/* dist_gain (may be NULL) receives the distance+cone attenuation without panning (tests only) */
 void rl_spatialize(const rl_listener3d *l, const rl_source3d *s, float gains[2], float *dist_gain);
 /* listener-source distance (head-relative: from the origin), in the application's units */
 float rl_spatial_distance(const rl_listener3d *l, const rl_source3d *s);
