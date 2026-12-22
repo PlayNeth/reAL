@@ -186,6 +186,20 @@ int main(int argc, char **argv)
     for (int i = 0; i < 6000; i++) if (out[2 * i + 1] < least) least = out[2 * i + 1];
     CHECK(least > 0.999f * lvl, "held again: %g", least);
     rl_echo_free(e);
+    /* held back by the clock: over a silence too, and over another output */
+    put(&t[0], 90, 0.001f, 1, 0); t[0].hold = 0.05f;
+    e = rl_echo_new(); rl_echo_set(e, t);
+    play(e, &o, NULL, out, 4800, 480);
+    play(e, &o, in, out, 480, 480);
+    CHECK(fabsf(out[2 * 479 + 1] - lvl) < 1e-5f, "held after a silence: %g", out[2 * 479 + 1]);
+    rl_echo_free(e);
+    put(&t[0], 90, 0.001f, 1, 0); t[0].hold = 0.05f;
+    e = rl_echo_new(); rl_echo_set(e, t);
+    play(e, &o, in, out, 960, 480);
+    rl_echo_out_init(&o, NULL, &st, 96000);
+    play(e, &o, in, out, 9600, 480);
+    CHECK(out[2 * 2800 + 1] == 0 && out[2 * 6800 + 1] > 0.99f * lvl, "another output while held: %g, then %g", out[2 * 2800 + 1], out[2 * 6800 + 1]);
+    rl_echo_free(e);
 
     /* the ring's place wrapping round */
     rl_echo_out_init(&o, NULL, &st, 48000);

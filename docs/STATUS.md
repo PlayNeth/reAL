@@ -1655,7 +1655,7 @@ that avoided the fixed cases); the fixes' own checks stay with them on.  With th
 gave on all of it except those two port errors.
 
 **`resampler=bright`** (`RL_INTERP_BRIGHT`): the sinc kernel plus what it takes out of linear interpolation's. A sound of
-11 kHz keeps its own tones as with sinc, and has linear's images above 5.5 kHz (-14 dB for a 4 kHz tone), which its
+11 kHz keeps its own tones as with sinc or better (-1.7 dB at 5 kHz, sinc's -3.6), and has linear's images above 5.5 kHz (-14 dB for a 4 kHz tone), which its
 players may miss (Nerf Arena Blast). Sounds above 12 kHz use sinc. `tests/test_mixcore.c` checks both halves.
 
 **Aureal A3D 2.0** (`src/a3d.c`, `src/echo.c`; `a3d=true`, off by default): the COM object games ask for, its sources
@@ -1665,9 +1665,12 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
   reflections are from the re-a3d-api reconstruction, not measured. Aureal's faults are kept with `fixes=false`.
 - Reflections: each polygon the sound is mirrored in, up to 16 a source, looked for every other 33 ms pass. How a card
   plays one is not known, so that part is reAL's own: delay lines with a one-pole low-pass each, crossfaded over 20 ms
-  when anything changes; with an HRTF, into 61 fixed directions that are convolved once for all sources.
+  when anything changes, silent for the first 66 ms when new (A3D has its cards mute a new one until the next walk); with an HRTF, into 61 fixed directions that are convolved once for all sources.
   32 sources of 16 reflections take 8% of a core here, 14% with an HRTF (`build/test_echo bench`), half as much again
   while all of them change.
+- `a3dreflections=` scales their level. "Not to reflect" holds for the rest of a Begin block, with the fixes too: Nerf
+  Arena Blast gives a wall as one block, small triangles not to reflect first, and with all walls reflecting its weapons
+  had far too much echo. Unreal gives each triangle its own block.
 - `tests/a3d.sh` under Wine: the answers, walls, reflections (read from the log at `log=3`, and a click's as recorded), Galaxy's order of calls,
   and sources released on other threads. `tests/test_echo.c`: the echoes against each worked out one by one.
 

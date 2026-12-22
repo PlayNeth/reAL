@@ -195,7 +195,11 @@ static const sinc_tab *sinc_get(int k, int j)
             row[i + half - 1] = (float)h; sum += h;
         }
         for (int i = 0; i < taps; i++) row[i] = (float)(row[i] / sum);
-        if (add) for (int i = 1 - half; i <= half; i++) row[i + half - 1] += (float)add[i * SINC_PHASES - p + BR_N / 2];
+        if (add) {
+            sum = 0;
+            for (int i = 1 - half; i <= half; i++) sum += row[i + half - 1] += (float)add[i * SINC_PHASES - p + BR_N / 2];
+            for (int i = 0; i < taps; i++) row[i] = (float)(row[i] / sum);
+        }
     }
     free(add);
     sinc_tab *expect = NULL;

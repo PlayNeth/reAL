@@ -162,7 +162,7 @@ reAL fixes what ALchemy gets wrong:
 
 - **Cleaner sound:**
   - no ~11 kHz cut on the output;
-  - a windowed-sinc resampler instead of linear interpolation. A 9 kHz tone in a 22 kHz sound loses 5 dB and gets a mirror image only 6.5 dB below it with linear; with sinc it loses 0.1 dB and the image is 85 dB down. `resampler=linear` gives ALchemy's. Games with 11 kHz sounds (Nerf Arena Blast) seem duller with sinc, as those sounds have nothing above 5.5 kHz and linear's images are gone: set `resampler=bright` for such a game to have them back (sinc up to 5.5 kHz and linear's images above it, for sounds of 11 kHz and below), or `linear`.
+  - a windowed-sinc resampler instead of linear interpolation. A 9 kHz tone in a 22 kHz sound loses 5 dB and gets a mirror image only 6.5 dB below it with linear; with sinc it loses 0.1 dB and the image is 85 dB down. `resampler=linear` gives ALchemy's. Games with 11 kHz sounds (Nerf Arena Blast) seem duller with sinc, as those sounds have nothing above 5.5 kHz and linear's images are gone: set `resampler=bright` for such a game to have them back (sinc for what the sound has, and linear's images above it, for sounds of 11 kHz and below), or `linear`.
 - **EAX fixes:**
   - EAX 3 reverb panned hard right goes to the right speakers (ALchemy swaps two of its slots, so it lands in the front speaker);
   - setting EAX 3 air absorption back to 0 takes effect;

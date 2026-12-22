@@ -11,6 +11,7 @@
 #   walls     lists of polygons and what gets through walls, with the fixes and without (tests/a3dtest_walls.txt)
 #             (the lists' answers as that DLL's too: tests/a3dtest_aureal_lists.txt)
 #   mirrors   what walls send back, with the fixes and without, from reAL's log (tests/a3dtest_mirrors.txt)
+#   a3dreflections  half as loud with 50
 #   heard     (with PulseAudio) the echoes of a click as recorded: at their times, after a Stop, a Play and a Release
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
@@ -51,6 +52,9 @@ for v in true false; do
         END { printf "%s", rest }' "$T/m" -
 done > "$T/w"
 diff "$T/w" "$here/a3dtest_mirrors.txt"; say mirrors $?
+put half 'a3d=true\nlog=3\na3dreflections=50\n'
+run half reflect > /dev/null
+[ "$(grep -c 'late, gain 0.0307, damping 0.4591' "$T/half/reAL.log")" -gt 0 ]; say "a3dreflections" $?
 if command -v parec >/dev/null && command -v python3 >/dev/null; then
     for v in true false; do
         put heard "a3d=true\nfixes=$v\n"

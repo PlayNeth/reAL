@@ -48,6 +48,13 @@
   3: tag 100, 23.35 away at 279.9 0.0, 53.88 ms late, gain 0.0214, damping 0.6969
   4: tag 105, 26.17 away at 6.6 0.0, 62.18 ms late, gain 0.0191, damping 0.7167
   5: tag 104, 34.13 away at 175.0 0.0, 85.56 ms late, gain 0.0146, damping 0.7608
+-- the same without tags, the sound moving
+  0: tag 0, 7.99 away at 37.3 -48.7, 7.97 ms late, gain 0.0626, damping 0.5107
+  1: tag 0, 7.99 away at 37.3 48.7, 7.97 ms late, gain 0.0626, damping 0.5107
+  2: tag 0, 17.32 away at 76.0 0.0, 35.35 ms late, gain 0.0289, damping 0.6436
+  3: tag 0, 23.58 away at 280.3 0.0, 53.74 ms late, gain 0.0212, damping 0.6986
+  4: tag 0, 26.00 away at 7.1 0.0, 60.84 ms late, gain 0.0192, damping 0.7156
+  5: tag 0, 34.35 away at 174.7 0.0, 85.37 ms late, gain 0.0146, damping 0.7618
 -- 20 walls, the farthest first
   0: tag 219, 40.11 away at 4.3 0.0, 103.12 ms late, gain 0.0125, damping 0.7859
   1: tag 218, 44.10 away at 3.9 0.0, 114.84 ms late, gain 0.0113, damping 0.7998
@@ -136,6 +143,8 @@ done
   3: tag 100, 23.35 away at 279.9 0.0, 53.88 ms late, gain 0.0214, damping 0.6969
   4: tag 105, 26.17 away at 6.6 0.0, 62.18 ms late, gain 0.0191, damping 0.7167
   5: tag 104, 34.13 away at 175.0 0.0, 85.56 ms late, gain 0.0146, damping 0.7608
+-- the same without tags, the sound moving
+  0: tag 0, 7.99 away at 37.3 48.7, 7.97 ms late, gain 0.0626, damping 0.5107
 -- 20 walls, the farthest first
   0: tag 219, 40.11 away at 4.3 0.0, 103.12 ms late, gain 0.0125, damping 0.7859
   1: tag 218, 44.10 away at 3.9 0.0, 114.84 ms late, gain 0.0113, damping 0.7998

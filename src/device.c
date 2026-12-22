@@ -969,6 +969,7 @@ HRESULT rl_device_acquire(rl_device **out)
     dev->running = 1;
 
     rl_mix_prepare();            /* the resampler tables, here rather than on the mixer thread */
+    rl_mix_prepare_interp(g_cfg.resampler);
     thread_args a = { dev, CreateEventW(NULL, TRUE, FALSE, NULL), E_FAIL };
     dev->thread = CreateThread(NULL, 0, render_thread, &a, 0, NULL);
     if (dev->thread) WaitForSingleObject(a.ready, INFINITE);

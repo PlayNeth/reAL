@@ -370,6 +370,16 @@ static void test_resampler_quality(void)
         printf("     resampler (bright): %.0f Hz@11k %.2f dB (sinc %.2f), its image %.1f dB (linear %.1f)\n", bf[k], lv[2][0], lv[1][0], lv[2][1], lv[0][1]);
         CHECK(fabs(lv[2][0] - lv[1][0]) < 0.4 && fabs(lv[2][1] - lv[0][1]) < 1.0);
     }
+    static uint8_t mute[1000];
+    memset(mute, 128, sizeof(mute));
+    rl_voice q; memset(&q, 0, sizeof(q));               /* 8-bit silence is silent: every phase's weights sum to 1 */
+    q.data = mute; q.size = 1000; q.channels = 1; q.block = 1; q.sfmt = RL_U8; q.rate = 11025; q.looping = 1; q.interp = RL_INTERP_BRIGHT;
+    q.gain[0] = q.gain[1] = 1.0f;
+    rl_voice_start(&q);
+    float qo[2 * 2000] = { 0 }, qm = 0;
+    rl_voice_mix(&q, qo, NULL, 2000, 48000, NULL);
+    for (int i = 0; i < 4000; i++) qm = fmaxf(qm, fabsf(qo[i]));
+    CHECK(qm < 1e-6f);
     rs_play(RL_INTERP_BRIGHT, 18000, 44100, 2.0f, 48000, y, n);
     CHECK(tone_db(y, n, 12000, 48000) + 6.02 < -70);
 

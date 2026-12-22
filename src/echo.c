@@ -175,12 +175,15 @@ int rl_echo_feed(rl_echo *e, const rl_echo_out *o, const float *in)
     e->fed = 1;
     if (e->gen != o->gen) {                     /* another output: from silence, the echoes as they are wanted now */
         if (e->ring && e->rate != o->rate) memset(e->ring, 0, e->size * sizeof(float));
+        const uint32_t was = e->rate ? e->rate : 1;
         e->gen = o->gen; e->rate = o->rate;
         for (int k = 0; k < RL_ECHOES; k++) {
             e->e[k].fade = 0;
             e->e[k].dirty = 0;
             e->e[k].on = e->e[k].want.on;
+            const uint32_t held = e->rate && e->e[k].id == e->e[k].want.id ? (uint32_t)((uint64_t)e->e[k].cur.hold * o->rate / was) : 0;
             ray_make(&e->e[k].cur, &e->e[k].want, o, e->e[k].id != e->e[k].want.id);
+            if (held) e->e[k].cur.hold = held;
             e->e[k].id = e->e[k].want.id;
         }
     }
@@ -264,7 +267,10 @@ void rl_echo_run(rl_echo *e, rl_echo_out *o)
                 else if (e->e[k].on && same(cur, nxt)) e->e[k].on = e->e[k].want.on;
                 else { e->e[k].fade = len; e->e[k].on = 1; }
             }
-            if (silent && !e->e[k].fade) break;
+            if (silent && !e->e[k].fade) {              /* (one held back is so by the clock, sound or not) */
+                cur->hold = cur->hold > o->frames - done ? cur->hold - (o->frames - done) : 0;
+                break;
+            }
             uint32_t n = o->frames - done < CHUNK ? o->frames - done : CHUNK;
             if (e->e[k].fade) {
                 if (n > e->e[k].fade) n = e->e[k].fade;

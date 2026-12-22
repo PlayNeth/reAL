@@ -678,6 +678,9 @@ static void reflect(void)
     CALL(s, SRC_Play, D(1));
     room(100, FALSE); for (int k = 0; k < 4; k++) { CALL(g_root, ROOT_Flush); Sleep(40); }
     CALL(g_root, ROOT_Clear); room(100, TRUE); mirrors(s, "given the other way round: each in its place", 0);
+    CALL(s, SRC_Play, D(1));
+    room(0, FALSE); for (int k = 0; k < 6; k++) { CALL(g_root, ROOT_Flush); Sleep(40); }
+    CALL(g_root, ROOT_Clear); at(s, 3.2f, 0, 4.2f); room(0, TRUE); mirrors(s, "the same without tags, the sound moving", 0); at(s, 3, 0, 4);
     for (int k = 0; k < 20; k++) { CALL(g_geom, GEOM_Tag, D(200 + k)); panel(0, 0, 60.0f - 2 * k, 2, 40, 4); }
     mirrors(s, "20 walls, the farthest first", 0);
     CALL(g_geom, GEOM_NewList, P(&l));
@@ -718,7 +721,7 @@ static void echo(void)
     void *s = NULL, *p = NULL;
     DWORD n = 0;
     CALL(g_root, ROOT_NewSource, D(0), P(&s));
-    CALL(s, SRC_SetWaveFormat, P(&g_f)); CALL(s, SRC_AllocateWaveData, D(4410));
+    CALL(s, SRC_SetWaveFormat, P(&g_f)); CALL(s, SRC_AllocateWaveData, D(6616));
     CALL(s, SRC_Lock, D(0), D(0), P(&p), P(&n), P(NULL), P(NULL), D(2));
     if (p) { memset(p, 0, n); ((short *)p)[20] = 30000; CALL(s, SRC_Unlock, P(p), D(n), P(NULL), D(0)); }
     CALL(s, SRC_SetDistanceModelScale, F(0));
@@ -728,7 +731,7 @@ static void echo(void)
         CALL(s, SRC_Play, D(0));
         for (int j = 0; j < 100; j++) {
             CALL(g_root, ROOT_Flush); Sleep(20);
-            if (k == 2 && j == 2) { CALL(s, SRC_Stop); CALL(s, SRC_Rewind); }     /* (it is 0.1 s long: this one before its end) */
+            if (k == 2 && j == 2) { CALL(s, SRC_Stop); CALL(s, SRC_Rewind); }     /* (it is 0.15 s long: this one before its end) */
             if (k == 3 && j == 9) CALL(s, SRC_Play, D(0));
             if (k == 4 && j == 9) { CALL(s, 2); s = NULL; }
         }

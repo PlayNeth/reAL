@@ -93,7 +93,7 @@ struct a3d_source {
     UINT32 occ_at;
     float occ_mat[4];
     rl_echo_to echo[RL_ECHOES]; /* the reflections it has, each in its place while its polygon gives one */
-    struct { DWORD tag; UINT32 at; } wall[RL_ECHOES];
+    struct { DWORD tag; UINT32 at; float p[3]; } wall[RL_ECHOES];       /* (p: where the image was, from the listener) */
     UINT32 echo_id;
     int echoes;
     float heard[2];             /* the last walk's faintest and loudest (fixes=false) */
@@ -347,10 +347,11 @@ static float clamp01(float x) { return x > 0.0f ? x < 1.0f ? x : 1.0f : 0.0f; } 
  * it, heard when the line to it goes through the polygon.  The 16 most audible are played.
  * Aureal's sorts them only roughly, into ten bins over the range of the last time, and past 16 takes them as given; it
  * tells them apart by the game's Tag alone, so that of polygons with no Tag only one is heard; an open door sends back
- * as much as a closed one; a sound that starts has none until the next walk, up to a fifteenth of a second; and they
+ * as much as a closed one; a sound that starts is looked at by the next walk, up to a fifteenth of a second later; and they
  * stay clear where the root's Eq makes all else dull (under water).  With the fixes none of that is so.
  * One that is new is silent until the next walk: the echo of a shot's first instant is heard from a wall far away, but
- * not from one near by, where it would only slap.  With the fixes it is always the time between two walks. */
+ * not from one near by, where it would only slap.  With the fixes it is always the time between two walks, for a sound
+ * that is over before the second one too: without them that one has no echo. */
 typedef struct { DWORD tag; UINT32 at; float p[3], d, gain, hf, heard; } a3d_image;
 #define BINS 10
 typedef struct {
@@ -469,13 +470,21 @@ static void reflect(a3d_root *r, a3d_source *s, const a3d_ears *l, const float *
         }
         take[n++] = m;
     }
-    if (g_cfg.fixes)                                            /* the same polygon, then the same Tag */
-        for (int pass = 0; pass < 2; pass++) for (int k = 0; k < n; k++) for (int j = 0; j < RL_ECHOES && take[k]; j++)
-            if (!in[j] && s->echo[j].on && s->wall[j].tag == take[k]->tag && (pass ? take[k]->tag != 0 : s->wall[j].at == take[k]->at)) {
-                in[j] = take[k];
-                take[k] = NULL;
+    if (g_cfg.fixes)                /* the same polygon by its Tag, or that Tag, or much the same place, or the same in the order */
+        for (int pass = 0; pass < 4; pass++) for (int k = 0; k < n; k++) {
+            if (!take[k] || (pass != 2 && (take[k]->tag != 0) != (pass < 2))) continue;
+            float best = 0.04f * take[k]->d * take[k]->d;       /* (place: within a fifth of the way there) */
+            int found = -1;
+            for (int j = 0; j < RL_ECHOES; j++) {
+                if (in[j] || !s->echo[j].on) continue;
+                if (pass == 2) {
+                    const float *p = s->wall[j].p, *q = take[k]->p, e[3] = { p[0] - q[0], p[1] - q[1], p[2] - q[2] };
+                    if (dot(e, e) < best) { best = dot(e, e); found = j; }
+                } else if (s->wall[j].tag == take[k]->tag && (pass == 1 || s->wall[j].at == take[k]->at)) { found = j; break; }
             }
-    if (!g_cfg.fixes) for (int k = 0; k < n; k++) for (int j = 0; j < RL_ECHOES; j++) if (in[j] == take[k]) { take[k] = NULL; break; }
+            if (found >= 0) { in[found] = take[k]; take[k] = NULL; }
+        }
+    else for (int k = 0; k < n; k++) for (int j = 0; j < RL_ECHOES; j++) if (in[j] == take[k]) { take[k] = NULL; break; }
     BOOL new[RL_ECHOES] = { FALSE };
     for (int k = 0, j = 0; k < n; k++) {
         if (!take[k]) continue;
@@ -491,7 +500,7 @@ static void reflect(a3d_root *r, a3d_source *s, const a3d_ears *l, const float *
         const a3d_image *m = in[j];
         if (!m) { t->on = 0; if (n || g_cfg.fixes) { s->wall[j].tag = 0; s->wall[j].at = 0; } continue; }
         if (new[j] || !t->on) t->id = ++s->echo_id;
-        s->wall[j].tag = m->tag; s->wall[j].at = m->at;
+        s->wall[j].tag = m->tag; s->wall[j].at = m->at; memcpy(s->wall[j].p, m->p, sizeof(m->p));
         const float x = dot(m->p, l->right), y = dot(m->p, l->up), z = dot(m->p, l->front);
         const float a = atan2f(x, z) * 57.29578f, late = s->rdelay * r->dlscale * (m->d - d) / (340.5f * r->units);
         t->az = a < 0.0f ? a + 360.0f : a;
@@ -499,11 +508,11 @@ static void reflect(a3d_root *r, a3d_source *s, const a3d_ears *l, const float *
         t->dist = m->d / r->units;
         t->delay = late > 0.0f ? late < r->max_delay ? late : r->max_delay : 0.0f;
         t->gain = new[j] && !g_cfg.fixes ? 0.0f : m->gain * (float)g_cfg.a3d_reflections * 0.01f;
-        t->hold = g_cfg.fixes ? 0.066f : 0.0f;
+        t->hold = g_cfg.fixes ? 0.033f * (float)(r->refl_every < 15 ? r->refl_every : 15) : 0.0f;
         t->alpha = 1.0f - m->hf < 0.99f ? 1.0f - m->hf : 0.99f;
         t->on = 1;
         LOG_TRACE("A3D: reflection %d%s: tag %lu, %.2f away at %.1f %.1f, %.2f ms late, gain %.4f, damping %.4f", j, new[j] ? " new" : "",
-                  (unsigned long)m->tag, m->d, t->az, t->el, t->delay * 1000.0f, m->gain, t->alpha);
+                  (unsigned long)m->tag, m->d, t->az, t->el, t->delay * 1000.0f, t->gain, t->alpha);
     }
 }
 
