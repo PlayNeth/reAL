@@ -1,0 +1,170 @@
+# Testing reAL
+
+<!-- suite -->
+
+How to run each test and what it needs. What the tests found is in [HISTORY.md](HISTORY.md), the current state in
+[STATUS.md](STATUS.md).
+
+- [What the tests need](#what-the-tests-need)
+- [Native unit tests](#native-unit-tests)
+- [DirectMusic against Microsoft's](#directmusic-against-microsofts)
+- [DirectSound against Windows](#directsound-against-windows)
+- [DirectSound and EAX against ALchemy](#directsound-and-eax-against-alchemy)
+- [Effects sample by sample](#effects-sample-by-sample)
+- [waveOut, MIDI and A3D under Wine](#waveout-midi-and-a3d-under-wine)
+- [Locks and reloads](#locks-and-reloads)
+- [Mutated files](#mutated-files)
+- [Benchmarks](#benchmarks)
+- [Known reference races](#known-reference-races)
+
+## What the tests need
+
+- `comcmp.sh` uses `/tmp/real/sp/com` (`COMCMP_DIR`), the Microsoft prefix `/tmp/real/sp/msprefix` and
+  the reAL prefix `/tmp/real/sp/realprefix` (`REAL_PREFIX`).
+- The Microsoft DLLs (XP dm*, dswave, dsdmo; Windows 7 dsound), the Ghidra project and the reference
+  captures lived outside this repository and are not part of the zip. Keep your own copies of the Microsoft
+  DLLs you supplied.
+- Setup used on 2026-10-12: Zig 0.17, Wine 9.22 in WoW64 mode (the cloud container has no 32-bit libraries), a
+  null ALSA device (`pcm.!default { type null }` in `~/.asoundrc`, `Audio=alsa` in each prefix). The Microsoft
+  prefix has the XP dm* DLLs and Windows 7 dsound in `syswow64`, and Windows 11's dsdmo (`re/dm/dsdmo.dll`,
+  10.0.26100.5074, not XP's), patched by `tools/dsdmo/patch_dsdmo.py` to import `msvcrx.dll` (a proxy supplying
+  msvcrt's `_libm_sse2_pow_precise` and relatives, which Wine lacks). The I3DL2 class is registered (32-bit view)
+  to XP's dsdmo copied as `syswow64/dsdmoxp.dll` (`re/dmxp/dsdmo.dll`, 5.3.2600.5512).
+- With the null ALSA device, reAL's clock (which follows its output buffer) runs about 2.5 times too fast, so
+  timing tests such as notiftest don't compare in that setup. The COM tests and dmgt are unaffected.
+- `comcmp.sh` takes the test program and `dsound.dll` from `~/reAL/build`, runs reAL with `REDM_NOFIXES=1`, and leaves
+  `ms.txt`, `real.txt` and `diff.txt` in `COMCMP_DIR`.  `COMCMP_TIMEOUT` is its limit for one run (900 s).
+
+## Native unit tests
+
+- `./build.sh` builds the DLLs and the test programs, then builds and runs the native tests with the host's `cc`.
+  `SOFA_TESTS=<libmysofa>/tests ./build.sh` also loads libmysofa's SOFA files.
+- The tests against ALchemy's captures (`test_alrv`, `test_alrv_params`, `test_eax`, `test_eax4`, `test_fx`) run when
+  the captures are in `REAL_GT` (default `../re/gt`). `tools/re/gen_all.sh` makes them from your own copy of
+  ALchemy's DLL, see [tools/re/README.md](../tools/re/README.md).
+- `tests/san.sh` builds the native tests under AddressSanitizer and UndefinedBehaviorSanitizer and runs them with the
+  fuzzers `fuzz_eax4`, `fuzz_dsfx` and `fuzz_hrtf` (`FUZZ_SEED` picks other seeds; `HOST_CC`, `M32=1`).
+- `UBSAN=1 ./build.sh` makes DLLs with UBSan for the suites under Wine. An AddressSanitizer DLL doesn't run there
+  ([why](HISTORY.md#after-223-the-sanitizers-gaps)).
+
+## DirectMusic against Microsoft's
+
+- `tests/comcmp.sh comtest.exe` runs `comtest` under Microsoft's DirectMusic and under reDM, then diffs
+  the output. It currently gives 776 identical lines.
+- `tests/comcmp.sh tooltest.exe` does the same for graphs and tools (the graph object, every owner's graph,
+  GetObjectInPath stages, the messages tools receive while bells1 and fe_hard_04 play, Flush, loading).
+  It gives 255 identical lines.
+- `tests/comcmp.sh dx6test.exe [port|buffer|play|clock]` compares the DirectX 6/7 calls (CreatePort and its
+  parameters, AddPort / AssignPChannelBlock / RemovePort with several ports, CreateMusicBuffer and the buffer's
+  methods, PlayBuffer, the clocks' Advise calls): all match. `multiperf`'s `dx6` thread (MP_THREADS bit 0x40) runs
+  that way of playing against the other threads.
+- `tests/comcmp.sh dx7test.exe [6|7|8|qi|noport|stopall|closed|notify|initplay|stdpath]` compares what changes with the interface asked for
+  (each section as DirectX 6, 7 and 8 where it differs): all match. `dx7test.exe trackplay [files]` (with
+  `REDM_TIME=1234567`, run where the files are, `COMCMP_DIR`) plays each track of the files on Segment::InitPlay's
+  state; `TP_INITAUDIO=1` sets the performance up with InitAudio instead of Init and AddPort.
+
+These run through `comcmp.sh` too:
+
+| Program | What it compares |
+|---|---|
+| `segtest.exe`, `playtest.exe`, `clocktest.exe`, `edgetest.exe`, `rmidtest.exe` | the [2.2.0 audit](HISTORY.md#the-segment-object-220-audit): the segment object, playing and stopping, clock time, unusual orders, RMID files |
+| `waveloop.exe` | [repeats and clock-time segments](HISTORY.md#loops-repeats-and-clock-time-segments-found-with-mutated-files-162-to-220) |
+| `porttest.exe` | [port objects](HISTORY.md#port-objects), the sink, downloads and instruments |
+| `trktest.exe` | [lyrics, triggers](HISTORY.md#lyrics-and-segment-trigger-tracks), parameter control, containers, the loader, [tracks on their own](HISTORY.md#track-objects-on-their-own) |
+| `scrtest.exe <dir>` | scripts: [`lang`, `files`, `ref`](HISTORY.md#scripts-stages-1-and-2-audiovbscript), [`auto`](HISTORY.md#scripts-stage-3-automation-objects), [`ole`, `track`](HISTORY.md#scripts-stage-4-vbscript-jscript-the-script-track) |
+| `styletest.exe`, `stylecom.exe` | [styles](HISTORY.md#styles) |
+| `comptest.exe`, `cmapcom.exe`, `theorytest.exe` | [chord maps and the composer](HISTORY.md#chord-maps-and-the-composer) |
+| `vertest.exe` | [a DirectX 6 segment stays one](HISTORY.md#fixes-for-250-and-251-for-300) |
+
+`tests/cfgcmp.sh` runs `cfgtest.exe`'s [audiopath configurations](HISTORY.md#audiopath-configurations) one by one.
+Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes; the history names the cases.
+
+### Offline
+
+- `tools/dmgt` drives Microsoft's dmime/dmsynth offline and logs what reaches the port.
+  `tests/test_perf.c` does the same for reAL's engine.
+  - Switches: `DMGT_SMF`/`TP_SMF`, `DMGT_CLONE`/`TP_CLONE`, `DMGT_WAVE`, `DMGT_APATH`, `DMGT_BUSES` and others.
+  - Run both and compare the logs event by event.
+- `tools/sty/cap.sh <case> [ms]` compares the two on a case of `tools/sty/cases.py`, in `/tmp/real/sty`.
+
+## DirectSound against Windows
+
+- `tests/fuzzcmp.py <first seed> <seeds> [ops]` runs `dsfuzz.exe` under both DirectSounds (through comcmp.sh, in
+  chunks of 25 seeds) and lists each seed's first difference by risk; `dsfuzz.exe formats` sweeps CreateSoundBuffer
+  over a grid of formats. Windows 7's DirectSound divides by zero on some CTRLFX formats (24-bit, more than two
+  channels, WAVE_FORMAT_EXTENSIBLE), which the sweep leaves out.
+- `tests/comcmp.sh fxtest.exe <section>` with `FXPROBE_LOG=fxlog.txt FXPROBE_DATA=fxdata.raw FXPROBE_VERBOSE=1`
+  compares SetFX against Windows 7 (`FXTEST_ONLY` / `FXTEST_SIZES` narrow the data section to one run). Register
+  XP's dsdmo (5.3.2600.5512) in the Microsoft prefix for it: Windows 11's, patched (`tools/dsdmo`) with `msvcrx`,
+  hangs building a chain under Wine 9.21 (`api`, `seq` and `data` never finish), and is needed only for bit-exact
+  effect output (`tools/dsfx`).
+- `tests/comcmp.sh primtest.exe [levels|api|secondary|more|object|refs]` compares the primary buffer and
+  DSSCL_WRITEPRIMARY; [the differences](HISTORY.md#primary-buffer) are the ones kept on purpose.
+
+## DirectSound and EAX against ALchemy
+
+- **Against ALchemy:** `dsfuzz.exe <first> <seeds> [ops] eax` adds IKsPropertySet calls: QuerySupport, Get and Set
+  of the EAX 1-5 sets and the voice manager's, with edge sizes, ids and values. Half the Sets start from what the
+  property holds, with one value changed, and every Set is read back. Windows has no EAX, so this mode is for
+  ALchemy only.
+  - `tools/alchemy-kit` (run.bat, README.txt, reAL.ini with `fixes=false`; add `dsfuzz.exe` and reAL's
+    `dsound.dll`) runs dsfuzz on a Windows PC, under ALchemy's dsound.dll and under reAL's: 600 seeds of plain
+    calls, 600 of EAX calls, and the format sweep. `run2.bat` runs ALchemy alone, one seed per process (a crash
+    loses one seed); `run3.bat` runs `alprobe.exe` (tests/alprobe.c, DirectSound and EAX case by case) under ALchemy.
+  - `tests/fuzzcmp.py --files ALchemy_ds.txt reAL_ds.txt` compares what comes back.
+  - A crash or hang (`DSFUZZ_TIMEOUT`) is printed and ends the batch without a dialog.
+
+## Effects sample by sample
+
+- `tools/dsfx/cmp.sh <effect> <rate> <ch> <bits> <chunk> [params]` runs a dsdmo effect (dmgt dmo) and reAL's
+  port (build/test_dsfx) on the same signal and compares samples and parameters. `DMDIR='Z:\home\user\re\dmxp'`
+  picks XP's dsdmo (needed for i3dl2); `DMO_I3DL2_QUALITY` / `DMO_I3DL2_PRESET` set those first. dmgt's
+  `DMO_DUMP`, `DMO_FRAME` and `DMO_PROBE` (a hook that saves the stack at an address) with test_dsfx's `DSFX_DUMP`
+  are how the I3DL2 translation was checked against the original.
+
+## waveOut, MIDI and A3D under Wine
+
+- `wotest.exe` and `wocomp.exe` (compressed formats), with reAL's `winmm.dll` and `dsound.dll` beside them and
+  `WINEDLLOVERRIDES="winmm,dsound=n,b"`: what they check is under [waveOut tests](HISTORY.md#waveout-tests) and
+  [compressed formats](HISTORY.md#compressed-formats).
+- `voltest.exe`: the primary's status, the MIDI volume's sides and the mixer calls, with `cmss=on`, `midi=on`,
+  `midireverb=on` and `waveout=on` in `reAL.ini`.
+- `WINEPREFIX=... sh tests/a3d.sh`: A3D. It needs a sound output and a display; the echoes as recorded are checked
+  only with PulseAudio.
+
+## Locks and reloads
+
+- `build/lockstress.exe <seconds> <segments...> [script.spt]` (Wine) runs four threads on one loader and one
+  performance: loads, plays, garbage collection and cache clears, and script calls. A watchdog reports a
+  deadlock. `build/lockorder.exe` forces two of those meetings: a Load paused inside the loader's lock against
+  a play, or against a segment's last release (`release`); and a VBScript routine against a script's teardown
+  (`vbs`).
+- `TP_RELOAD=<ms>` makes `test_perf` load every track of the playing segment again from its own chunk.
+  Build it with `-fsanitize=address` to check the reload path.
+
+## Mutated files
+
+- **Mutated files** (`tools/fuzz`): `native.py` runs reDM's file parsers and performance natively under
+  AddressSanitizer (segments, the styles and collections they name, DLS; the fixes on); `wine.sh` runs
+  `tests/ldfuzz.c`, the same through the COM layer under Wine (loader, scripts and their routines, containers,
+  audiopath configurations, chord maps and the composer, playing). At 1.6.2: 350,000 native runs and about a million
+  inputs under Wine without a memory error.
+
+What they found is in
+[the history](HISTORY.md#loops-repeats-and-clock-time-segments-found-with-mutated-files-162-to-220).
+
+## Benchmarks
+
+- `wine build/bench_mix.exe [seconds] [reAL_hrtf.bin | builtin]` times the mixer's stages (voices of each kind and format, the
+  reverb, a heavy scene) per 10 ms block, built as the DLL is.
+
+## Known reference races
+
+- Known reference races (Microsoft varies from run to run):
+  - ALMOSTEND notification times.
+  - First-chunk tempo note-offs in a few segments, including t_temple.
+  - One wave-voice allocation interleave in a cloned wave segment.
+  - GetSegmentState right after a segment is played: whether the transport thread has started the state yet
+    (comtest sleeps before stopping to keep clear of it).
+  - Whether a segment's first Play happens in PlaySegmentEx or on the transport thread (which rand() a
+    recompose at the start uses); comptest's recomp mode starts its segments a second ahead to keep clear of it.

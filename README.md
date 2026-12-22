@@ -109,7 +109,7 @@ ALchemy has two engines. On Creative X-Fi and Audigy cards it translates DirectS
   - ALchemy's output limiter: a mix that goes above full scale is turned down for as long as it does, not cut off flat;
   - writing to the primary buffer (DSSCL_WRITEPRIMARY), as Windows' DirectSound does.
 - **Hardware 3D voices:** reAL reports hardware-accelerated buffers, as ALchemy does, so games turn on their best sound options.
-- **Answers as Windows does:** reAL has been compared with Windows 7's DirectSound over thousands of random call sequences. Where Windows accepts a call, so does reAL; where ALchemy is more lenient than Windows, reAL keeps ALchemy's behaviour. The differences kept on purpose are listed in [`docs/STATUS.md`](docs/STATUS.md).
+- **Answers as Windows does:** reAL has been compared with Windows 7's DirectSound over thousands of random call sequences. Where Windows accepts a call, so does reAL; where ALchemy is more lenient than Windows, reAL keeps ALchemy's behaviour. The differences kept on purpose are listed in [`docs/STATUS.md`](docs/STATUS.md#kept-different-on-purpose).
 - **Capture and full duplex** are passed to the system's DirectSound. In a Wine prefix `install.sh` points `realdsound=` at Wine's own `dsound.dll`, which it keeps as `dsound.dll.wine`, so games can record there too.
 
 ### EAX
@@ -179,7 +179,7 @@ reAL fixes what ALchemy gets wrong:
   - a slot's volume is applied after the effect.
 - **`fixes`** (on by default): where ALchemy lets through something harmful, reAL refuses a zero 3D distance, as Windows does, and keeps a runaway Doppler shift or volume out of the mix. The output limiter lets nothing through above full scale and turns every speaker down together (ALchemy's lets a sudden loud peak through to be clipped, and limits each speaker on its own, which moves a sound towards the quieter one). It also fixes flaws in Microsoft's DirectSound effects, and gives a game that writes the primary buffer itself a play cursor that moves smoothly instead of in 10 ms steps. `fixes=false` behaves as ALchemy and Microsoft's DirectSound do.
 
-reDM fixes Microsoft's DirectMusic bugs the same way; `REDM_NOFIXES` in the environment turns those off. [`docs/STATUS.md`](docs/STATUS.md) has the details.
+reDM fixes Microsoft's DirectMusic bugs the same way; `REDM_NOFIXES` in the environment turns those off. [`docs/HISTORY.md`](docs/HISTORY.md#directmusic-redm-and-midi) has the details.
 
 ---
 
@@ -324,11 +324,11 @@ tools/      RE helpers (pe.py, rtti.py), re/ (ALchemy's code run in an emulator:
             dsound-com-redirect*.reg, mkicon.py and mklogo.py (the configurator's icon and the README's wordmark)
 tracer/     dstrace, the DirectSound API tracer
 dmtrace/    dmtrace, the DirectMusic API tracer (gen.py generates its wrappers from the MinGW headers)
-docs/       STATUS.md (what's done, how it's tested), RE notes, vtables.json (every ALchemy class and vtable),
-            logo*.png (the wordmark)
+docs/       STATUS.md (the current state and what's open), HISTORY.md (how each part got there), TESTING.md (how to
+            run the tests), RE notes, vtables.json (every ALchemy class and vtable), logo*.png (the wordmark)
 ```
 
-[`docs/STATUS.md`](docs/STATUS.md) describes how each part is tested against the originals.
+[`docs/TESTING.md`](docs/TESTING.md) describes how each part is tested against the originals.
 
 ### dstrace: DirectSound API tracer
 
@@ -367,7 +367,7 @@ What keeps it honest is that every part is checked against the originals:
 - **Safety:** a native AddressSanitizer + UBSan suite, fuzzing against ALchemy, and an independent review pass on top of my own before each release.
 - **Games:** real games, and your reports. One person can't test every game that uses these APIs, so issues are welcome.
 
-[`docs/STATUS.md`](docs/STATUS.md) has the details of what's tested and how, release by release.
+[`docs/TESTING.md`](docs/TESTING.md) has the tests and how to run them, and [`docs/HISTORY.md`](docs/HISTORY.md) what they found.
 
 ---
 
