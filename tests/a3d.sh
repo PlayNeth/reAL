@@ -8,6 +8,7 @@
 #   aureal    with fixes=false, answer for answer what Aureal's a3dapi.dll 3.02 gave on Windows 11 without its card
 #             (tests/a3dtest_aureal.txt), but for what says that there is a card, and a fault of Aureal's
 #   sources   the rest, which that DLL does not do there, as it was when last looked at (tests/a3dtest_real.txt)
+#   walls     lists of polygons and what gets through walls, with the fixes and without (tests/a3dtest_walls.txt)
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
 #   late      DirectSound found by name through COM, as on Windows, and no winmm.dll: A3D not offered at all
@@ -27,6 +28,11 @@ run cmp nocoop > "$T/out.txt"
 measured "$T/out.txt" > "$T/a"; measured "$here/a3dtest_aureal.txt" > "$T/b"
 diff "$T/a" "$T/b"; say aureal $?
 diff "$T/out.txt" "$here/a3dtest_real.txt"; say sources $?
+for v in true false; do
+    put walls "a3d=true\nfixes=$v\n"
+    echo "== fixes=$v"; run walls occlude
+done > "$T/w"
+diff "$T/w" "$here/a3dtest_walls.txt"; say walls $?
 put off 'log=0\n[other.exe]\na3d=true\n'
 run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'

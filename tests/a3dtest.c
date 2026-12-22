@@ -5,6 +5,7 @@
  *                                              nocoop leaves SetCooperativeLevel out after Init
  *   a3dtest.exe galaxy                         whether A3D is there from the start, with winmm.dll next to it or not
  *   a3dtest.exe stress [rounds]                sources released on other threads while A3D runs and closes
+ *   a3dtest.exe [a3dapi.dll] occlude [nocoop]  lists, and walls between a sound and the listener
  *   a3dtest.exe play [seconds]                 a sound around the listener, as Unreal's Galaxy sets its own up
  *
  * What is not a return value or a getter is read through GetAudibility, a quarter of each ear's gain and half the
@@ -67,6 +68,8 @@ enum { GEOM_QueryInterface, GEOM_AddRef, GEOM_Release, GEOM_Enable, GEOM_Disable
 enum { MAT_QueryInterface, MAT_AddRef, MAT_Release, MAT_Load, MAT_Save, MAT_UnSerialize, MAT_Serialize,
        MAT_Duplicate, MAT_SetNameID, MAT_GetNameID, MAT_SelectPreset, MAT_GetClosestPreset, MAT_SetReflectance,
        MAT_GetReflectance, MAT_SetTransmittance, MAT_GetTransmittance };
+
+enum { LIST_Begin = 3, LIST_End, LIST_Call, LIST_EnableBoundingVol };
 
 /* every argument of A3D's is four bytes */
 typedef union { DWORD d; float f; void *p; } arg;
@@ -385,6 +388,131 @@ static void compare(void)
     CALL(s, 2);
 }
 
+/* lists of polygons, and what gets through them */
+static void square(float z, float half, DWORD mode)     /* across the way at z; mode 3: as a fan of two triangles */
+{
+    const float c[4][2] = { { -half, -half }, { half, -half }, { half, half }, { -half, half } };
+    static const int fan[6] = { 0, 1, 2, 0, 2, 3 };
+    CALL(g_geom, GEOM_Begin, D(mode));
+    for (int k = 0; k < ((mode & 7) == 3 ? 6 : 4); k++) {
+        const int j = (mode & 7) == 3 ? fan[k] : k;
+        CALL(g_geom, GEOM_Vertex3f, F(c[j][0]), F(c[j][1]), F(z));
+    }
+    CALL(g_geom, GEOM_End);
+}
+static void *material(float lo, float hi)
+{
+    void *m = NULL;
+    CALL(g_geom, GEOM_NewMaterial, P(&m));
+    if (m) CALL(m, MAT_SetTransmittance, F(lo), F(hi));
+    return m;
+}
+/* the gain and the high frequencies that get through, for a sound started now */
+static void through(void *s, const char *what)
+{
+    float all, hf, f = -9;
+    CALL(s, SRC_Stop); CALL(s, SRC_Play, D(1));
+    Sleep(40);                                          /* (a walk every 33 ms at most) */
+    CALL(s, SRC_SetGain, F(1)); CALL(g_root, ROOT_Flush); CALL(s, SRC_GetAudibility, P(&all));
+    CALL(s, SRC_SetGain, F(0)); CALL(g_root, ROOT_Flush); CALL(s, SRC_GetAudibility, P(&hf));
+    CALL(s, SRC_GetOcclusionFactor, P(&f));
+    CALL(s, SRC_SetGain, F(1));
+    printf("  %s: gain %.4f, high %.4f, factor %.4f\n", what, 2 * (all - hf), 2 * hf, f);
+    fflush(stdout);
+}
+static void occlude(void)
+{
+    void *l[3] = { NULL, NULL, NULL }, *wall, *glass;
+    CALL(g_root, ROOT_Init, P(NULL), D(0xc2), D(0));
+    if (!g_nocoop) CALL(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
+    CALL(g_root, ROOT_SetCoordinateSystem, D(1));
+    CALL(g_root, 0, P(&I_Listener), P(&g_lst));
+    CALL(g_root, 0, P(&I_Geom), P(&g_geom));
+    if (!g_geom || !g_lst) { printf("no geometry\n"); return; }
+    CALL(g_geom, GEOM_Enable, D(0x40));
+    CALL(g_lst, LST_SetOrientation6f, F(0), F(0), F(1), F(0), F(1), F(0));
+    wall = material(0.2f, 0.75f); glass = material(0.6f, 0.9f);
+
+    printf("-- lists\n");
+    T(g_geom, GEOM_NewList, P(&l[0]));
+    if (!l[0]) return;
+    T(l[0], LIST_End); T(l[0], LIST_Call); T(l[0], LIST_EnableBoundingVol); T(l[0], LIST_Begin); T(l[0], LIST_EnableBoundingVol);
+    T(g_geom, GEOM_BindMaterial, P(wall));
+    T(g_root, ROOT_Clear); T(g_root, ROOT_Flush); T(l[0], LIST_Call);
+    square(5, 4, 3);
+    CALL(g_geom, GEOM_Begin, D(2)); CALL(g_geom, GEOM_Vertex3f, F(0), F(0), F(0)); CALL(g_geom, GEOM_Vertex3f, F(1), F(0), F(0)); CALL(g_geom, GEOM_End);
+    T(l[0], LIST_End); T(l[0], LIST_End); T(l[0], LIST_Begin);
+    T(g_root, ROOT_Clear); T(l[0], LIST_Call); T(l[0], LIST_Call);
+    CALL(g_geom, GEOM_NewList, P(&l[1])); CALL(g_geom, GEOM_NewList, P(&l[2]));
+    if (!l[1] || !l[2]) return;
+    T(l[1], LIST_Begin); T(l[1], LIST_End); T(l[1], LIST_Begin); T(l[1], LIST_Call);     /* (nothing in it) */
+    printf("  freed %ld\n", CALL(l[1], 2)); l[1] = NULL;
+    CALL(g_geom, GEOM_NewList, P(&l[1]));
+    T(l[1], LIST_Begin); square(6, 4, 4); T(l[2], LIST_Begin); square(7, 4, 4); T(l[1], LIST_End); square(8, 4, 4); T(l[2], LIST_End);
+    T(g_root, ROOT_Clear); T(l[1], LIST_Call); T(g_root, ROOT_Flush);
+    printf("  let go while called %ld %ld\n", CALL(l[1], 2), CALL(l[2], 2));
+    T(g_root, ROOT_Clear);
+
+    void *s = source(3000, 1);
+    if (!s) { CALL(l[0], 2); return; }
+    printf("-- walls\n");
+    CALL(s, SRC_SetPosition3f, F(0.3f), F(0.2f), F(10)); CALL(s, SRC_SetDistanceModelScale, F(0));
+    through(s, "nothing");
+    T(l[0], LIST_Call); through(s, "a list's wall");
+    CALL(s, SRC_SetPosition3f, F(0.3f), F(0.2f), F(4)); through(s, "in front of it");
+    CALL(s, SRC_SetPosition3f, F(20), F(0.2f), F(10)); through(s, "past its edge");
+    CALL(s, SRC_SetPosition3f, F(0.3f), F(0.2f), F(-10)); through(s, "behind the listener");
+    CALL(s, SRC_SetPosition3f, F(0), F(0), F(10)); through(s, "through the line the two triangles share");
+    CALL(g_geom, GEOM_Disable, D(0x40)); through(s, "disabled"); CALL(g_geom, GEOM_Enable, D(0x40));
+    CALL(s, SRC_SetRenderMode, D(4)); through(s, "off for the source"); CALL(s, SRC_SetRenderMode, D(12));
+    CALL(s, SRC_SetRenderMode, D(13)); through(s, "mono"); CALL(s, SRC_SetRenderMode, D(12));
+    /* relative to the head, which looks along x from (0 0 5): the wall is before it at x 5 after a quarter turn */
+    CALL(s, SRC_SetTransformMode, D(1)); CALL(s, SRC_SetPosition3f, F(1), F(0.2f), F(10));
+    through(s, "relative, wall ahead");
+    CALL(g_lst, LST_SetOrientation6f, F(1), F(0), F(0), F(0), F(1), F(0)); through(s, "relative, wall to the left");
+    CALL(s, SRC_SetPosition3f, F(-10), F(0.2f), F(1)); through(s, "relative, sound to the left as well");
+    CALL(s, SRC_SetPosition3f, F(10), F(0.2f), F(1)); through(s, "relative, sound to the right");
+    CALL(g_lst, LST_SetOrientation6f, F(0), F(0), F(1), F(0), F(1), F(0));
+    CALL(s, SRC_SetTransformMode, D(0)); CALL(s, SRC_SetPosition3f, F(0.3f), F(0.2f), F(10));
+    CALL(g_root, ROOT_Clear); square(5, 4, 4); through(s, "no material since Clear");
+    CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(glass)); square(4, 4, 4); CALL(g_geom, GEOM_BindMaterial, P(wall)); square(5, 4, 4);
+    through(s, "glass, then a wall");
+    CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(wall)); square(5, 4, 4); CALL(g_geom, GEOM_BindMaterial, P(glass)); square(4, 4, 4);
+    through(s, "a wall, then glass");
+    CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(wall)); CALL(g_geom, GEOM_SetRenderMode, D(2)); square(5, 4, 4); CALL(g_geom, GEOM_SetRenderMode, D(0x42));
+    through(s, "a polygon only to reflect");
+    CALL(g_geom, GEOM_LoadIdentity); CALL(g_geom, GEOM_Translate3f, F(20), F(0), F(0));
+    CALL(g_root, ROOT_Clear); square(5, 4, 4); CALL(g_geom, GEOM_LoadIdentity); through(s, "moved aside by the matrix");
+    static float door;
+    for (int k = 0; k <= 4; k++) {
+        char t[40];
+        door = k / 4.0f;
+        CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_SetOpeningFactorfv, P(&door)); square(5, 4, 4); square(5, 1, 0x80000004u);
+        sprintf(t, "a door open by %.2f", door); through(s, t);
+    }
+    door = 0; through(s, "shut without a Clear");
+    CALL(s, SRC_SetPosition3f, F(4), F(0.2f), F(10)); through(s, "beside the door");
+    CALL(g_geom, GEOM_SetOpeningFactorf, F(1));
+    CALL(s, SRC_SetPosition3f, F(0.3f), F(0.2f), F(10)); square(6, 4, 4); square(6, 1, 0x80000003u); door = 1; through(s, "two open doors");
+    CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(wall)); through(s, "cleared");
+
+    /* a wall that comes: from all to a fifth in half a second */
+    CALL(g_root, ROOT_Flush); square(5, 4, 4);
+    const DWORD t0 = GetTickCount();
+    float a = 1, half = 0, end = 0;
+    for (;;) {
+        Sleep(5);
+        const float now = (GetTickCount() - t0) / 1000.0f;
+        CALL(g_root, ROOT_Flush); CALL(s, SRC_GetAudibility, P(&a));
+        if (now < 0.27f) half = a;
+        end = a;
+        if (now > 0.8f) break;
+    }
+    printf("  half way at a quarter of a second: %s, there after: %.4f\n", fabsf(half - 0.7375f) < 0.08f ? "yes" : "no", 2 * end);
+    CALL(g_root, ROOT_Clear);
+    CALL(s, 2); CALL(l[0], 2); CALL(wall, 2); CALL(glass, 2);
+}
+
 static void play(int secs)
 {
     CALL(g_root, ROOT_Init, P(NULL), D(0xc2), D(0));
@@ -493,10 +621,24 @@ static void stress(int rounds)
     HANDLE t[2] = { CreateThread(NULL, 0, releaser, NULL, 0, NULL), CreateThread(NULL, 0, releaser, NULL, 0, NULL) };
     int made = 0;
     for (int k = 0; k < rounds; k++) {
-        void *r = NULL, *s;
+        void *r = NULL, *s, *g = NULL, *l[4] = { NULL, NULL, NULL, NULL };
         if (FAILED(open_a3d(NULL, &I_A3d4, &r)) || !r) { printf("not made\n"); ExitProcess(1); }
         call_raw(r, ROOT_Init, 3, (arg[]){ P(NULL), D(0xc2), D(0) });
+        call_raw(r, 0, 2, (arg[]){ P(&I_Geom), P(&g) });
+        call_raw(g, GEOM_Enable, 1, (arg[]){ D(0x40) });
         for (int j = 0; j < 40; j++) {
+            if (!(j % 8)) {                     /* walls as well: a list let go while it is called, one never closed */
+                const int n = j / 8 % 4;
+                if (l[n]) call_raw(l[n], 2, 0, NULL);
+                call_raw(r, ROOT_Clear, 0, NULL);
+                call_raw(g, GEOM_NewList, 1, (arg[]){ P(&l[n]) });
+                call_raw(l[n], LIST_Begin, 0, NULL);
+                call_raw(g, GEOM_Begin, 1, (arg[]){ D(3) });
+                for (int v = 0; v < 300; v++) call_raw(g, GEOM_Vertex3f, 3, (arg[]){ F((v * 7 % 13) - 6), F((v * 5 % 11) - 5), F(-1 - v % 3) });
+                call_raw(g, GEOM_End, 0, NULL);
+                if (j != 24) { call_raw(l[n], LIST_End, 0, NULL); call_raw(l[n], LIST_Call, 0, NULL); }
+            }
+            if (j == 28) { call_raw(l[3], 2, 0, NULL); l[3] = NULL; }
             if (FAILED((HRESULT)call_raw(r, ROOT_NewSource, 2, (arg[]){ D(0), P(&s) }))) continue;
             call_raw(s, SRC_SetWaveFormat, 1, (arg[]){ P(&g_f) });
             call_raw(s, SRC_AllocateWaveData, 1, (arg[]){ D(2000) });
@@ -506,7 +648,9 @@ static void stress(int rounds)
             if (old) call_raw(old, SRC_Release, 0, NULL);
             made++;
         }
+        call_raw(g, 2, 0, NULL);
         call_raw(r, ROOT_Release, 0, NULL);     /* (with the last of them still to be released) */
+        for (int n = 0; n < 4; n++) if (l[n]) { call_raw(l[n], LIST_Call, 0, NULL); call_raw(l[n], 2, 0, NULL); }
     }
     Sleep(200);
     s_stop = 1;
@@ -521,7 +665,9 @@ int main(int argc, char **argv)
     const BOOL gal = argc > 1 && !strcmp(argv[1], "galaxy");
     const BOOL sing = argc > 1 && !strcmp(argv[1], "play");
     g_nocoop = argc > 1 && !strcmp(argv[argc - 1], "nocoop");
-    const char *dll = argc > 1 + g_nocoop && !sing ? argv[1] : NULL;
+    BOOL walls = FALSE;
+    for (int k = 1; k < argc; k++) walls |= !strcmp(argv[k], "occlude");
+    const char *dll = argc > 1 + g_nocoop + walls && !sing ? argv[1] : NULL;
     CoInitialize(NULL);
     s_main = GetCurrentThreadId();
     AddVectoredExceptionHandler(1, fault);
@@ -536,11 +682,11 @@ int main(int argc, char **argv)
     HRESULT hr = open_a3d(dll, &I_A3d4, &g_root);
     printf("made %08lx\n", hr);
     if (FAILED(hr) || !g_root) return 1;
-    if (sing) play(argc > 2 ? atoi(argv[2]) : 8); else compare();
+    if (sing) play(argc > 2 ? atoi(argv[2]) : 8); else if (walls) occlude(); else compare();
     if (g_geom) CALL(g_geom, 2);
     if (g_lst) CALL(g_lst, 2);
     printf("released %ld\n", CALL(g_root, 2));
-    if (!sing) { orient(dll, 0); orient(dll, 1); }
+    if (!sing && !walls) { orient(dll, 0); orient(dll, 1); }
     printf("done\n");
     fflush(stdout);
     ExitProcess(0);

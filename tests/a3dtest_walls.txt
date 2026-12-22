@@ -1,0 +1,130 @@
+== fixes=true
+made 00000000
+-- lists
+GEOM_NewList P(&l[0]): 00000000
+LIST_End : 80040049
+LIST_Call : 00000000
+LIST_EnableBoundingVol : 00000000
+LIST_Begin : 00000000
+LIST_EnableBoundingVol : 80040043
+GEOM_BindMaterial P(wall): 00000000
+ROOT_Clear : 80004005
+ROOT_Flush : 80004005
+LIST_Call : 00000000
+LIST_End : 00000004
+LIST_End : 80040048
+LIST_Begin : 80040048
+ROOT_Clear : 00000000
+LIST_Call : 00000004
+LIST_Call : 00000004
+LIST_Begin : 00000000
+LIST_End : 80004005
+LIST_Begin : 80004005
+LIST_Call : 00000000
+  freed 0
+LIST_Begin : 00000000
+LIST_Begin : 00000000
+LIST_End : 00000002
+LIST_End : 00000002
+ROOT_Clear : 00000000
+LIST_Call : 00000002
+ROOT_Flush : 00000000
+  let go while called 1 0
+ROOT_Clear : 00000000
+-- walls
+  nothing: gain 1.0000, high 1.0000, factor 0.0000
+LIST_Call : 00000004
+  a list's wall: gain 0.2000, high 0.7500, factor 1.0000
+  in front of it: gain 1.0000, high 1.0000, factor 0.0000
+  past its edge: gain 1.0000, high 1.0000, factor 0.0000
+  behind the listener: gain 1.0000, high 1.0000, factor 0.0000
+  through the line the two triangles share: gain 0.2000, high 0.7500, factor 1.0000
+  disabled: gain 1.0000, high 1.0000, factor 0.0000
+  off for the source: gain 1.0000, high 1.0000, factor 0.0000
+  mono: gain 1.0000, high 1.0000, factor 1.0000
+  relative, wall ahead: gain 0.2000, high 0.7500, factor 1.0000
+  relative, wall to the left: gain 1.0000, high 1.0000, factor 0.0000
+  relative, sound to the left as well: gain 0.2000, high 0.7500, factor 1.0000
+  relative, sound to the right: gain 1.0000, high 1.0000, factor 0.0000
+  no material since Clear: gain 0.0000, high 0.0100, factor 1.0000
+  glass, then a wall: gain 0.2000, high 0.7500, factor 1.0000
+  a wall, then glass: gain 0.2000, high 0.7500, factor 1.0000
+  a polygon only to reflect: gain 1.0000, high 1.0000, factor 0.0000
+  moved aside by the matrix: gain 1.0000, high 1.0000, factor 0.0000
+  a door open by 0.00: gain 0.2000, high 0.7500, factor 1.0000
+  a door open by 0.25: gain 0.4000, high 0.8125, factor 0.7500
+  a door open by 0.50: gain 0.6000, high 0.8750, factor 0.5000
+  a door open by 0.75: gain 0.8000, high 0.9375, factor 0.2500
+  a door open by 1.00: gain 1.0000, high 1.0000, factor 0.0000
+  shut without a Clear: gain 0.2000, high 0.7500, factor 1.0000
+  beside the door: gain 0.2000, high 0.7500, factor 1.0000
+  two open doors: gain 1.0000, high 1.0000, factor 0.0000
+  cleared: gain 1.0000, high 1.0000, factor 0.0000
+  half way at a quarter of a second: yes, there after: 0.9500
+released 0
+done
+== fixes=false
+made 00000000
+-- lists
+GEOM_NewList P(&l[0]): 00000000
+LIST_End : 80040049
+LIST_Call : 00000000
+LIST_EnableBoundingVol : 00000000
+LIST_Begin : 00000000
+LIST_EnableBoundingVol : 80040043
+GEOM_BindMaterial P(wall): 00000000
+ROOT_Clear : 80004005
+ROOT_Flush : 80004005
+LIST_Call : 00000000
+LIST_End : 00000004
+LIST_End : 80040048
+LIST_Begin : 80040048
+ROOT_Clear : 00000000
+LIST_Call : 00000004
+LIST_Call : 00000004
+LIST_Begin : 00000000
+LIST_End : 80004005
+LIST_Begin : 80004005
+LIST_Call : 00000000
+  freed 0
+LIST_Begin : 00000000
+LIST_Begin : 00000000
+LIST_End : 00000002
+LIST_End : 00000002
+ROOT_Clear : 00000000
+LIST_Call : 00000002
+ROOT_Flush : 00000000
+  let go while called 1 0
+ROOT_Clear : 00000000
+-- walls
+  nothing: gain 1.0000, high 1.0000, factor 0.0000
+LIST_Call : 00000004
+  a list's wall: gain 0.2000, high 0.7500, factor 1.0000
+  in front of it: gain 1.0000, high 1.0000, factor 0.0000
+  past its edge: gain 1.0000, high 1.0000, factor 0.0000
+  behind the listener: gain 1.0000, high 1.0000, factor 0.0000
+  through the line the two triangles share: gain 0.2000, high 0.7500, factor 1.0000
+  disabled: gain 1.0000, high 1.0000, factor 0.0000
+  off for the source: gain 1.0000, high 1.0000, factor 0.0000
+  mono: gain 1.0000, high 1.0000, factor 1.0000
+  relative, wall ahead: gain 0.2000, high 0.7500, factor 1.0000
+  relative, wall to the left: gain 1.0000, high 1.0000, factor 0.0000
+  relative, sound to the left as well: gain 0.2000, high 0.7500, factor 1.0000
+  relative, sound to the right: gain 1.0000, high 1.0000, factor 0.0000
+  no material since Clear: gain 0.2000, high 0.7500, factor 1.0000
+  glass, then a wall: gain 0.6000, high 0.9000, factor 1.0000
+  a wall, then glass: gain 0.2000, high 0.7500, factor 1.0000
+  a polygon only to reflect: gain 1.0000, high 1.0000, factor 0.0000
+  moved aside by the matrix: gain 1.0000, high 1.0000, factor 0.0000
+  a door open by 0.00: gain 0.2000, high 0.7500, factor 1.0000
+  a door open by 0.25: gain 0.2500, high 0.2500, factor 0.2500
+  a door open by 0.50: gain 0.5000, high 0.5000, factor 0.5000
+  a door open by 0.75: gain 0.7500, high 0.7500, factor 0.7500
+  a door open by 1.00: gain 1.0000, high 1.0000, factor 1.0000
+  shut without a Clear: gain 0.2000, high 0.7500, factor 1.0000
+  beside the door: gain 0.2000, high 0.7500, factor 1.0000
+  two open doors: gain 1.0000, high 1.0000, factor 1.0000
+  cleared: gain 1.0000, high 1.0000, factor 0.0000
+  half way at a quarter of a second: yes, there after: 0.9500
+released 0
+done

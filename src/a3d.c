@@ -14,10 +14,14 @@
  *   Eq         the product of the root's, the source's (each through a polynomial) and the distance's,
  *              1 - scale (d - min) / (17 min + d), as the feedback of a one-pole low-pass
  *   Doppler    (c - vl) / (c - vs) with c = 340.5 m/s over the scales
+ *   occlusion  the line from the listener to the sound against the polygons: where one is in the way the gain and the
+ *              high frequencies are its material's transmittance, reached over half a second (at once for a start)
  * What is set between two Flushes waits for the second, a Play too.
  *
- * Not yet: occlusion and reflections.  The features are reported (a game may leave A3D without them), the polygons are
- * taken and counted, and change nothing. */
+ * Polygons stay from one Flush to the next until Clear.  A list records them once, to be called after each Clear (as
+ * Unreal does, one for each surface of the level).
+ *
+ * Not yet: reflections.  The feature is reported (a game may leave A3D without it), and changes nothing. */
 #define COBJMACROS
 #include <math.h>
 #include <stdio.h>
@@ -39,7 +43,7 @@ G(IID_A3dMaterial,  0xc398e565, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0x
 
 #define ERR(n) ((HRESULT)(0x80040000u | (n)))
 enum { E_CREATEBUF = 10, E_NODATA = 15, E_STOP = 18, E_NEEDFMT = 19, E_NOTSOURCE = 21, E_OUTSIDE = 26, E_NOBEGIN = 28,
-       E_BADBEGIN = 29, E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75, E_NORMAL = 27 };
+       E_BADBEGIN = 29, E_MEMORY = 1, E_BOXLATE = 67, E_LISTCLOSED = 72, E_LISTNOTBEGUN = 73, E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75, E_NORMAL = 27 };
 enum { F_REFLECT = 2, F_DIRECT = 8, F_OCCLUDE = 0x40 };                 /* features */
 enum { RM_MONO = 1, RM_REFLECT = 4, RM_OCCLUDE = 8, RM_NATIVE = 0x20 }; /* a source's render mode */
 enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_WAITING = 0x1000 };
@@ -47,6 +51,21 @@ enum { P_IDLE, P_PENDING, P_PLAYING };
 
 typedef struct a3d_root a3d_root;
 typedef struct a3d_source a3d_source;
+typedef struct a3d_list a3d_list;
+/* what a game's geometry is made of, in the order it came: polygons (Begin's mode: 2 lines, 3 triangles, 4 quads, SUB an
+ * opening in the polygon before), materials bound and lists called */
+enum { EL_MATERIAL, EL_LIST, EL_TRI = 3, EL_QUAD = 4 };
+#define EL_SUB 0x80000000u
+#define EL_NO_OCCLUDE 1
+typedef struct {
+    DWORD kind;
+    union {
+        struct { float v[4][3], n[3], open; const float *open_at; DWORD flags; } p;    /* (open_at: read at each Flush) */
+        float mat[4];           /* reflectance, transmittance */
+        a3d_list *list;         /* (referenced) */
+    };
+} a3d_el;
+typedef struct { a3d_el *e; UINT32 n, cap; } a3d_els;
 struct a3d_source {
     const void *vtbl;
     LONG ref;
@@ -64,12 +83,25 @@ struct a3d_source {
     float gain, pitch, doppler, dscale, eq, eq_curve, priority, pan[2], rdelay, rgain;
     float mat[16];              /* where BindSource put it */
     float audibility, alpha;
+    float occ_to[2], occ[2], occ_rate[2], occ_dt[2], occ_factor;   /* gain and high frequencies: wanted, now, a second's change */
+    UINT32 traces;
+    a3d_list *occ_list;         /* the wall of the last time, looked at first (fixes=false) */
+    UINT32 occ_at;
+    float occ_mat[4];
     DWORD set_rate;             /* what the buffer was last given */
     LONG set_vol, set_pan;
     BOOL by_ang;                /* the orientation was given as angles */
 };
 typedef struct a3d_material { const void *vtbl; LONG ref; float refl[2], trans[2]; char name[64]; } a3d_material;
-typedef struct a3d_list { const void *vtbl; LONG ref; } a3d_list;
+struct a3d_list {
+    const void *vtbl;
+    LONG ref;
+    a3d_root *root;             /* NULL once that is gone */
+    a3d_list *next;
+    a3d_els els;
+    UINT32 at;                  /* where in the root's recording it began */
+    BOOL recording, begun, ended, failed, called;
+};
 #define DEPTH 32
 struct a3d_root {
     const void *vtbl, *vtbl_lst, *vtbl_geom;
@@ -93,8 +125,17 @@ struct a3d_root {
     float gscale, dlscale, bloat, opening;
     DWORD begin;
     int per, nv;
-    float refl[2], trans[2];    /* the material bound */
-    UINT32 polys, last_polys, frames;
+    float v[4][3];              /* the polygon being given */
+    const float *open_at;
+    DWORD pflags;
+    a3d_els geo, rec;           /* what is there, and what is being recorded into lists */
+    int recording;
+    a3d_list *lists;
+    float bound[4], first[4];   /* the material bound, and as it was at the last Clear */
+    float walked[4];            /* the last one a walk came by */
+    LONGLONG t_flush, t_trace;  /* microseconds */
+    float dt;
+    UINT32 frames;
     DWORD said;
 };
 
@@ -129,24 +170,174 @@ static void mul(const float *a, const float *b, float *out)     /* a point goes 
 }
 static float dot(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 static void set3(float *d, float x, float y, float z) { d[0] = x; d[1] = y; d[2] = z; }
+static void cross(const float *a, const float *b, float *o)
+{ set3(o, a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]); }
+static void unit(float *v)
+{
+    const float n = sqrtf(dot(v, v));
+    if (n > 0.0f) { v[0] /= n; v[1] /= n; v[2] /= n; }
+}
+
+/* ---------------------------------------------------------------- occlusion */
+
+static a3d_el *el_add(a3d_els *g, DWORD kind)
+{
+    if (g->n == g->cap) {
+        const UINT32 cap = g->cap ? g->cap * 2 : 64;
+        a3d_el *e = cap > 0x100000u ? NULL : g->e ? HeapReAlloc(GetProcessHeap(), 0, g->e, cap * sizeof(*e)) : HeapAlloc(GetProcessHeap(), 0, cap * sizeof(*e));
+        if (!e) return NULL;
+        g->e = e; g->cap = cap;
+    }
+    a3d_el *e = &g->e[g->n++];
+    e->kind = kind;
+    return e;
+}
+static void els_free(a3d_els *g) { if (g->e) HeapFree(GetProcessHeap(), 0, g->e); memset(g, 0, sizeof(*g)); }
+
+/* is q, a point of its plane, within the triangle o, a, b?  Seen along the axis that i and j are not */
+static BOOL within(const float *q, const float *o, const float *a, const float *b, int i, int j, BOOL second)
+{
+    const float e = 0.000001f, u0 = q[i] - o[i], v0 = q[j] - o[j], u1 = a[i] - o[i], v1 = a[j] - o[j], u2 = b[i] - o[i], v2 = b[j] - o[j];
+    const float det = u1 * v2 - u2 * v1;
+    if (det == 0.0f) return FALSE;
+    const float x = (u0 * v2 - u2 * v0) / det, y = (u1 * v0 - u0 * v1) / det;
+    if (g_cfg.fixes) return x >= -e && y >= -e && x + y <= 1.0f + e;
+    if (second && u1 == 0.0f && v2 == 0.0f) return FALSE;       /* (Aureal's leaves out half of such a quad, and the line o-a) */
+    return x >= -e && y > 0.0f && y < 1.0f && x + y <= 1.0f + e;
+}
+/* does the line from l along to, as far as its end, go through the polygon? */
+static BOOL hit(const float *l, const float *to, const a3d_el *e)
+{
+    const float *n = e->p.n, d = dot(to, n);
+    if (fabsf(d) < 0.000001f) return FALSE;
+    const float t = (dot(e->p.v[0], n) - dot(l, n)) / d;
+    if (!(t >= 0.0f && t < 1.0f)) return FALSE;
+    const float q[3] = { l[0] + t * to[0], l[1] + t * to[1], l[2] + t * to[2] };
+    const float x = fabsf(n[0]), y = fabsf(n[1]), z = fabsf(n[2]);
+    const int i = x > y && x > z ? 1 : 0, j = i || (y > x && y > z) ? 2 : 1;
+    return within(q, e->p.v[0], e->p.v[1], e->p.v[2], i, j, FALSE) ||
+           ((e->kind & ~EL_SUB) == EL_QUAD && within(q, e->p.v[0], e->p.v[2], e->p.v[3], i, j, TRUE));
+}
+
+/* A walk along the geometry.  Aureal's takes the first polygon in the way as given, not the nearest, and stops: with two
+ * materials it depends on the order.  A polygon with an open part there gives way to what comes after it, or else its
+ * opening's factor is the gain, so that a door just opening lets less through than when closed.  With the fixes, of all
+ * that is in the way what lets least through counts, and an opening goes from the material (0) to nothing (1). */
+typedef struct { a3d_root *r; a3d_source *s; const float *l, *to; float mat[4], through[2], factor; } a3d_walk;
+enum { W_OWN = 1, W_LISTS = 2 };
+/* FALSE: no need to go on */
+static BOOL walk(a3d_walk *w, const a3d_els *g, UINT32 from, UINT32 end, a3d_list *of, int what)
+{
+    for (UINT32 i = from; i < end; i++) {
+        const a3d_el *e = &g->e[i];
+        if (e->kind == EL_LIST) {
+            if (what & W_LISTS && !(w->s->occ_list == e->list && !g_cfg.fixes) && !walk(w, &e->list->els, 0, e->list->els.n, e->list, W_OWN)) return FALSE;
+            continue;
+        }
+        if (!(what & W_OWN)) continue;
+        if (e->kind == EL_MATERIAL) { memcpy(w->mat, e->mat, sizeof(w->mat)); continue; }
+        if ((e->kind != EL_TRI && e->kind != EL_QUAD) || e->p.flags & EL_NO_OCCLUDE || !hit(w->l, w->to, e)) continue;
+        float open = 0.0f;                                      /* how far, where there is an opening */
+        const UINT32 wall = i;
+        for (UINT32 k = i + 1; k < g->n && open <= 0.0f && (g->e[k].kind == (EL_SUB | EL_TRI) || g->e[k].kind == (EL_SUB | EL_QUAD)); k++) {
+            const a3d_el *o = &g->e[k];
+            if (!hit(w->l, w->to, o)) continue;
+            open = o->p.open_at ? *o->p.open_at : o->p.open;
+            if (w->r->version < 4) open = 1.0f - open;          /* (IA3d3's is 1 for closed) */
+            open = open > 1.0f ? 1.0f : open;
+            i = k;
+        }
+        if (g_cfg.fixes) {
+            open = open > 0.0f ? open : 0.0f;
+            for (int k = 0; k < 2; k++) {
+                const float a = w->mat[2 + k] + open * (1.0f - w->mat[2 + k]);
+                if (a < w->through[k]) w->through[k] = a;
+            }
+            if (1.0f - open > w->factor) w->factor = 1.0f - open;
+            continue;
+        }
+        if (open > 0.0f) { w->through[0] = w->through[1] = w->factor = open; continue; }
+        w->through[0] = w->mat[2]; w->through[1] = w->mat[3]; w->factor = 1.0f;
+        if (of) { w->s->occ_list = of; w->s->occ_at = wall; memcpy(w->s->occ_mat, w->mat, sizeof(w->mat)); }
+        return FALSE;
+    }
+    return TRUE;
+}
+/* what is between the listener at l and the source at l + to */
+static void occlude(a3d_root *r, a3d_source *s, const float *l, const float *to)
+{
+    a3d_walk w = { .r = r, .s = s, .l = l, .to = to, .through = { 1.0f, 1.0f } };
+    if (g_cfg.fixes) {
+        memcpy(w.mat, r->first, sizeof(w.mat));
+        walk(&w, &r->geo, 0, r->geo.n, NULL, W_OWN | W_LISTS);
+    } else {                    /* (begins with the material the last walk ended at; lists after all the rest) */
+        a3d_list *was = s->occ_list;
+        BOOL on = TRUE;
+        memcpy(w.mat, r->walked, sizeof(w.mat));
+        if (was && was->called) {
+            const UINT32 at = s->occ_at;
+            memcpy(w.mat, s->occ_mat, sizeof(w.mat));
+            on = walk(&w, &was->els, at, was->els.n, was, W_OWN) && walk(&w, &was->els, 0, at, was, W_OWN);
+        }
+        if (on && walk(&w, &r->geo, 0, r->geo.n, NULL, W_OWN)) walk(&w, &r->geo, 0, r->geo.n, NULL, W_LISTS);
+        memcpy(r->walked, w.mat, sizeof(w.mat));
+    }
+    s->occ_to[0] = w.through[0]; s->occ_to[1] = w.through[1];
+    s->occ_factor = w.factor;
+}
+/* the occlusion of this frame: the walk when it is due, and the way there.  due: 33 ms since the last ones.  (Aureal's
+ * starts a sound that comes in between as if nothing were in the way, and takes the length of one frame for the rest) */
+static void source_occlude(a3d_root *r, a3d_source *s, const float *l, const float *to, BOOL due)
+{
+    if (!(r->enabled & F_OCCLUDE) || !(s->render & RM_OCCLUDE)) {
+        for (int k = 0; k < 2; k++) { s->occ[k] = s->occ_to[k] = 1.0f; s->occ_rate[k] = 0.0f; }
+        s->occ_factor = 0.0f;
+        return;
+    }
+    if (s->play == P_IDLE) return;
+    const float was[2] = { s->occ_to[0], s->occ_to[1] };
+    const BOOL start = s->play == P_PENDING;
+    if ((due && ++s->traces % r->occl_every == 0) || (start && g_cfg.fixes)) occlude(r, s, l, to);
+    for (int k = 0; k < 2; k++) {
+        if (start) { s->occ[k] = s->occ_to[k]; s->occ_rate[k] = 0.0f; continue; }
+        if (s->occ_to[k] != was[k]) { s->occ_rate[k] = 2.0f * (s->occ_to[k] - s->occ[k]); s->occ_dt[k] = r->dt; }
+        if (s->occ_rate[k] == 0.0f) continue;
+        s->occ[k] += s->occ_rate[k] * (g_cfg.fixes ? r->dt : s->occ_dt[k]);
+        if (s->occ_rate[k] > 0.0f ? s->occ[k] >= s->occ_to[k] : s->occ[k] <= s->occ_to[k]) { s->occ[k] = s->occ_to[k]; s->occ_rate[k] = 0.0f; }
+    }
+}
+static LONGLONG now_us(void)
+{
+    static LONGLONG f;
+    LARGE_INTEGER t;
+    if (!f) { QueryPerformanceFrequency(&t); f = t.QuadPart; }
+    QueryPerformanceCounter(&t);
+    return t.QuadPart / f * 1000000 + t.QuadPart % f * 1000000 / f;
+}
 
 /* ---------------------------------------------------------------- a frame */
 
+typedef struct { float pos[3], vel[3], front[3], up[3], right[3]; } a3d_ears;
 /* everything of a source worked out and given to its buffer.  Root locked */
-static void source_update(a3d_root *r, a3d_source *s, const float *lpos, const float *lvel)
+static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL due)
 {
     if (!s->buf) return;
     const BOOL rel = s->transform == 1, flat = (s->render & (RM_MONO | RM_NATIVE)) != 0;
     const float zs = r->cs_hand ? 1.0f : -1.0f;                 /* (right-handed: DirectSound's z is the other way) */
     float pos[3], vel[3], front[3];
-    if (rel) { memcpy(pos, s->pos, 12); memcpy(vel, s->vel, 12); memcpy(front, s->front, 12); }
-    else { xform(s->mat, s->pos, 1.0f, pos); xform(s->mat, s->vel, 0.0f, vel); xform(s->mat, s->front, 0.0f, front); }
+    xform(s->mat, s->pos, 1.0f, pos); xform(s->mat, s->vel, 0.0f, vel); xform(s->mat, s->front, 0.0f, front);
     static const float zero[3];
-    const float *lp = rel ? zero : lpos, *lv = rel ? zero : lvel;
+    const float *lp = rel ? zero : l->pos, *lv = rel ? zero : l->vel;
     float to[3] = { pos[0] - lp[0], pos[1] - lp[1], pos[2] - lp[2] };
     const float d = sqrtf(dot(to, to));
-    float dist = 1.0f, deq = 1.0f, cone = 1.0f, dop = 1.0f;
+    float dist = 1.0f, deq = 1.0f, cone = 1.0f, dop = 1.0f, occ[2] = { 1.0f, 1.0f };
+    if (!(s->render & RM_NATIVE)) {
+        float way[3];                                           /* (the polygons are not relative to the head) */
+        for (int k = 0; k < 3; k++) way[k] = rel ? l->right[k] * to[0] + l->up[k] * to[1] + l->front[k] * to[2] * zs : to[k];
+        source_occlude(r, s, l->pos, way, due);
+    }
     if (!flat) {
+        occ[0] = s->occ[0]; occ[1] = s->occ[1];
         const float k = r->dscale * s->dscale;
         if (d > s->dmin && k != 0.0f) {
             float x = d;
@@ -179,9 +370,9 @@ static void source_update(a3d_root *r, a3d_source *s, const float *lpos, const f
      * listener's own stays clear under water, where the rest is dull) */
     const BOOL inside = d < 0.071f && !(s->render & RM_NATIVE);
     if (inside) { memcpy(pos, lp, 12); deq = 1.0f; }
-    float alpha = 1.0f - s->eq_curve * (inside && !g_cfg.fixes ? 1.0f : r->eq_curve) * deq;
+    float alpha = 1.0f - s->eq_curve * (inside && !g_cfg.fixes ? 1.0f : r->eq_curve) * deq * occ[1];
     alpha = alpha > 0.99f ? 0.99f : alpha < 0.0f ? 0.0f : alpha;
-    const float gain = s->gain * dist * cone * r->out_gain;
+    const float gain = s->gain * dist * cone * occ[0] * r->out_gain;
     s->alpha = alpha;
     s->audibility = gain * 0.5f + (1.0f - alpha) * 0.5f;
 
@@ -217,22 +408,40 @@ static void source_start(a3d_source *s)
     s->play = SUCCEEDED(IDirectSoundBuffer_Play(s->buf, 0, 0, s->looping ? DSBPLAY_LOOPING : 0)) ? P_PLAYING : P_IDLE;
 }
 
+/* the polygons there are */
+static UINT32 polygons(const a3d_els *g)
+{
+    UINT32 n = 0;
+    for (UINT32 i = 0; i < g->n; i++) n += g->e[i].kind == EL_LIST ? polygons(&g->e[i].list->els) : g->e[i].kind == EL_TRI || g->e[i].kind == EL_QUAD;
+    return n;
+}
+
 static void frame(a3d_root *r)
 {
     const unsigned cw = rl_fpu_enter();
     const float zs = r->cs_hand ? 1.0f : -1.0f;
-    float pos[3], vel[3], f[3], u[3];
+    a3d_ears l;
+    float *pos = l.pos, *f = l.front, *u = l.up;
     xform(r->lmat, r->lpos, 1.0f, pos);
-    xform(r->lmat, r->lvel, 0.0f, vel);
+    xform(r->lmat, r->lvel, 0.0f, l.vel);
     xform(r->lmat, r->lfront, 0.0f, f);
     xform(r->lmat, r->lup, 0.0f, u);
+    unit(f); unit(u);
+    if (r->cs_hand) cross(u, f, l.right); else cross(f, u, l.right);
+    unit(l.right);
+    const LONGLONG t = now_us();
+    const float dt = (float)(t - r->t_flush) * 0.000001f;
+    if (dt >= 0.0f && dt <= 5.0f) r->dt = dt;                   /* (after a pause: as the frame before) */
+    r->t_flush = t;
+    const BOOL due = t - r->t_trace >= 33000;
+    if (due) r->t_trace = t;
     if (r->lst) {
         IDirectSound3DListener_SetPosition(r->lst, pos[0], pos[1], pos[2] * zs, DS3D_DEFERRED);
         IDirectSound3DListener_SetOrientation(r->lst, f[0], f[1], f[2] * zs, u[0], u[1], u[2] * zs, DS3D_DEFERRED);
     }
     int n = 0, on = 0;
     for (a3d_source *s = r->sources; s; s = s->next) {
-        source_update(r, s, pos, vel);
+        source_update(r, s, &l, due);
         n++;
         if (s->play) on++;
     }
@@ -242,14 +451,14 @@ static void frame(a3d_root *r)
     r->frames++;
     const DWORD now = GetTickCount();
     if (g_cfg.log_level >= 2 && (!r->said || now - r->said >= 5000)) {
-        rl_log(2, "A3D: %u frames, %d sources (%d started), %u polygons in the last; listener %.2f %.2f %.2f", r->frames, n, on,
-               r->last_polys, pos[0], pos[1], pos[2]);
+        rl_log(2, "A3D: %u frames, %d sources (%d started), %u polygons; listener %.2f %.2f %.2f", r->frames, n, on,
+               polygons(&r->geo), pos[0], pos[1], pos[2]);
         int k = 0;
         for (a3d_source *s = r->sources; s && k < 4; s = s->next)
             if (s->play && ++k)
-                rl_log(2, "A3D:   source at %.2f %.2f %.2f%s gain %.3f pitch %.3f eq %.2f min %.2f max %.0f scale %.2f -> %ld mB, %lu Hz, damping %.2f",
+                rl_log(2, "A3D:   source at %.2f %.2f %.2f%s gain %.3f pitch %.3f eq %.2f min %.2f max %.0f scale %.2f -> %ld mB, %lu Hz, damping %.2f, through walls %.2f %.2f",
                        s->pos[0], s->pos[1], s->pos[2], s->transform ? " (head)" : "", s->gain, s->pitch, s->eq, s->dmin, s->dmax,
-                       s->dscale * r->dscale, (long)s->set_vol, (unsigned long)s->set_rate, s->alpha);
+                       s->dscale * r->dscale, (long)s->set_vol, (unsigned long)s->set_rate, s->alpha, s->occ[0], s->occ[1]);
         r->said = now ? now : 1;
         r->frames = 0;
     }
@@ -567,7 +776,7 @@ static HRESULT WINAPI src_GetEq(void *p_, float *v) { if (!v) return E_POINTER; 
 static HRESULT WINAPI src_SetRenderMode(void *p_, DWORD m) { S(p_)->render = m; return S_OK; }
 static HRESULT WINAPI src_GetRenderMode(void *p_, LPDWORD m) { if (!m) return E_POINTER; *m = S(p_)->render; return S_OK; }
 static HRESULT WINAPI src_GetAudibility(void *p_, float *v) { if (!v) return E_POINTER; *v = S(p_)->audibility; return S_OK; }
-static HRESULT WINAPI src_GetOcclusionFactor(void *p_, float *v) { if (!v) return E_POINTER; *v = 0.0f; return S_OK; }
+static HRESULT WINAPI src_GetOcclusionFactor(void *p_, float *v) { if (!v) return E_POINTER; *v = S(p_)->occ_factor; return S_OK; }
 static HRESULT WINAPI src_SetPanValues(void *p_, DWORD n, float *v)
 { if (!v) return E_POINTER; for (DWORD k = 0; k < n && k < 2; k++) S(p_)->pan[k] = v[k]; return S_OK; }
 static HRESULT WINAPI src_GetPanValues(void *p_, DWORD n, float *v)
@@ -664,11 +873,70 @@ static HRESULT WINAPI list_QueryInterface(void *p_, REFIID iid, void **out)
 }
 static ULONG WINAPI list_AddRef(void *p_) { return InterlockedIncrement(&L(p_)->ref); }
 static ULONG WINAPI list_Release(void *p_)
-{ const LONG n = InterlockedDecrement(&L(p_)->ref); if (n <= 0) HeapFree(GetProcessHeap(), 0, p_); return n > 0 ? n : 0; }
-static HRESULT WINAPI list_Begin(void *p_) { (void)p_; return S_OK; }
-static HRESULT WINAPI list_End(void *p_) { (void)p_; return S_OK; }
-static HRESULT WINAPI list_Call(void *p_) { (void)p_; return S_OK; }
-static HRESULT WINAPI list_EnableBoundingVol(void *p_) { (void)p_; return S_OK; }
+{
+    a3d_list *l = L(p_);
+    const LONG n = InterlockedDecrement(&l->ref);
+    if (n > 0) return n;
+    ENTER();
+    a3d_root *r = l->root;
+    if (r) {
+        for (a3d_list **q = &r->lists; *q; q = &(*q)->next) if (*q == l) { *q = l->next; break; }
+        for (a3d_source *s = r->sources; s; s = s->next) if (s->occ_list == l) s->occ_list = NULL;
+        if (l->recording && !--r->recording) r->rec.n = 0;
+    }
+    els_free(&l->els);
+    LEAVE();
+    HeapFree(GetProcessHeap(), 0, l);
+    return 0;
+}
+/* emptied: the lists in it let go */
+static void els_clear(a3d_els *g)
+{
+    const UINT32 n = g->n;
+    g->n = 0;
+    for (UINT32 i = 0; i < n; i++) if (g->e[i].kind == EL_LIST) { g->e[i].list->called = FALSE; list_Release(g->e[i].list); }
+}
+#define LB a3d_list *l = L(p_); ENTER(); a3d_root *r = l->root
+static HRESULT WINAPI list_Begin(void *p_)
+{
+    LB;
+    if (l->ended) SE(ERR(E_LISTCLOSED));
+    if (!r || l->failed || l->recording) { l->failed = TRUE; SE(E_FAIL); }
+    l->at = r->rec.n;
+    l->recording = l->begun = TRUE;
+    r->recording++;
+    SE(S_OK);
+}
+/* closed for good; the number of its elements, materials too (Unreal counts on it: it calls lists until it has 500) */
+static HRESULT WINAPI list_End(void *p_)
+{
+    LB;
+    if (!l->begun) SE(ERR(E_LISTNOTBEGUN));
+    if (l->ended) SE(ERR(E_LISTCLOSED));
+    if (!r || !l->recording) SE(E_FAIL);
+    const UINT32 n = r->rec.n - l->at;
+    if (!l->failed && n && (l->els.e = HeapAlloc(GetProcessHeap(), 0, n * sizeof(a3d_el)))) {
+        memcpy(l->els.e, r->rec.e + l->at, n * sizeof(a3d_el));
+        l->els.n = l->els.cap = n;
+        l->ended = TRUE;
+    } else l->failed = TRUE;
+    l->recording = FALSE;
+    if (!--r->recording) r->rec.n = 0;
+    SE(l->failed ? E_FAIL : (HRESULT)n);
+}
+static HRESULT WINAPI list_Call(void *p_)
+{
+    LB;
+    if (!r || !l->ended) SE(S_OK);
+    a3d_el *e = el_add(&r->geo, EL_LIST);
+    if (!e) SE(ERR(E_MEMORY));
+    e->list = l;
+    InterlockedIncrement(&l->ref);
+    l->called = TRUE;
+    SE((HRESULT)l->els.n);
+}
+/* (only ever a saving) */
+static HRESULT WINAPI list_EnableBoundingVol(void *p_) { return L(p_)->begun ? ERR(E_BOXLATE) : S_OK; }
 static const void *const list_vtbl[] = {
     (void *)list_QueryInterface, (void *)list_AddRef, (void *)list_Release, (void *)list_Begin, (void *)list_End,
     (void *)list_Call, (void *)list_EnableBoundingVol,
@@ -687,6 +955,11 @@ static void root_close(a3d_root *r)
         s->root = NULL; s->next = NULL;
     }
     r->sources = NULL;
+    els_clear(&r->geo);
+    for (a3d_list *l = r->lists, *n; l; l = n) { n = l->next; l->root = NULL; l->next = NULL; }
+    r->lists = NULL;
+    r->recording = 0;
+    els_free(&r->geo); els_free(&r->rec);
     if (r->lst) IDirectSound3DListener_Release(r->lst);
     if (r->primary) IDirectSoundBuffer_Release(r->primary);
     if (r->ds) IDirectSound_Release(r->ds);
@@ -758,18 +1031,18 @@ static HRESULT WINAPI root_Clear(void *p_)
 {
     a3d_root *r = R(p_);
     ENTER();
-    r->polys = 0;
-    LEAVE();
-    return S_OK;
+    if (r->recording) SE(E_FAIL);
+    els_clear(&r->geo);
+    memcpy(r->first, r->bound, sizeof(r->first));
+    SE(S_OK);
 }
 static HRESULT WINAPI root_Flush(void *p_)
 {
     a3d_root *r = R(p_);
     ENTER();
-    r->last_polys = r->polys;
+    if (r->recording) SE(E_FAIL);
     if (r->ds) frame(r);
-    LEAVE();
-    return S_OK;
+    SE(S_OK);
 }
 static HRESULT WINAPI root_Compat(void *p_, DWORD a, DWORD b) { (void)p_; LOG_CALL("A3D: Compat(%lu, %lu)", a, b); return S_OK; }
 static HRESULT WINAPI root_Init(void *p_, GUID *dev, DWORD features, DWORD prefs)
@@ -820,6 +1093,7 @@ static HRESULT WINAPI root_NewSource(void *p_, DWORD type, void **out)
     s->ref = 1;
     s->type = type;
     s->gain = s->pitch = s->doppler = s->dscale = s->eq = s->eq_curve = s->rdelay = s->rgain = s->pan[0] = s->pan[1] = s->cone_gain = 1.0f;
+    s->occ[0] = s->occ[1] = s->occ_to[0] = s->occ_to[1] = 1.0f;
     s->priority = 0.5f;
     s->dmin = r->units; s->dmax = 5000.0f * r->units;
     s->render = type & 1 ? RM_NATIVE : RM_REFLECT | RM_OCCLUDE;
@@ -847,6 +1121,8 @@ static HRESULT WINAPI root_DuplicateSource(void *p_, void *from, void **out)
         a3d_source *s = *out, *next = s->next;
         *s = *o;
         s->ref = 1; s->next = next; s->play = P_IDLE; s->buf = NULL; s->b3d = NULL; s->set_vol = 1; s->set_rate = 0; s->set_pan = 1;
+        s->occ[0] = s->occ[1] = s->occ_to[0] = s->occ_to[1] = 1.0f;
+        s->occ_rate[0] = s->occ_rate[1] = s->occ_factor = 0.0f; s->occ_list = NULL; s->traces = 0;
         hr = IDirectSound_DuplicateSoundBuffer(r->ds, o->buf, &s->buf);
         rl_buffer *b = SUCCEEDED(hr) ? rl_buffer_from_iface(s->buf) : NULL;
         if (b) b->is_a3d = TRUE;
@@ -969,48 +1245,69 @@ static HRESULT WINAPI geom_Scale3fv(void *p_, float *v) { return v ? geom_Scale3
 static HRESULT WINAPI geom_Begin(void *p_, DWORD m)
 {
     a3d_root *r = RG(p_);
-    const DWORD k = m & 0x7fffffffu;
+    const DWORD k = m & ~EL_SUB;
     r->begin = k >= 2 && k <= 4 ? m : 0xffffffffu;
-    r->per = (int)k; r->nv = 0;
-    return r->begin == 0xffffffffu ? ERR(E_BADBEGIN) : S_OK;
+    if (r->begin == 0xffffffffu) return ERR(E_BADBEGIN);
+    r->per = (int)k; r->pflags = 0;
+    if (g_cfg.fixes) r->nv = 0;                 /* (Aureal's makes what is left of a polygon part of the next block's first) */
+    return S_OK;
 }
 static HRESULT WINAPI geom_End(void *p_)
 { a3d_root *r = RG(p_); if (r->begin == 0xffffffffu) return ERR(E_NOBEGIN); r->begin = 0xffffffffu; return S_OK; }
 static HRESULT WINAPI geom_Vertex3f(void *p_, float x, float y, float z)
 {
     a3d_root *r = RG(p_);
-    (void)x; (void)y; (void)z;
+    const float v[3] = { x, y, z };
     if (r->begin == 0xffffffffu) return ERR(E_OUTSIDE);
-    if (++r->nv == r->per) { r->nv = 0; r->polys++; }
-    return S_OK;
+    if (!r->begin) return S_OK;                 /* (before the first Begin: taken, and nothing comes of it) */
+    ENTER();
+    xform(TOP(r), v, 1.0f, r->v[r->nv]);
+    if (++r->nv < r->per) SE(S_OK);
+    r->nv = 0;
+    if (g_cfg.fixes) r->pflags = 0;             /* (Aureal's: once off, off for the rest of the block) */
+    if (!(r->rmode & F_OCCLUDE)) r->pflags |= EL_NO_OCCLUDE;
+    a3d_el *e = el_add(r->recording ? &r->rec : &r->geo, r->begin);
+    if (!e) SE(ERR(E_MEMORY));
+    memcpy(e->p.v, r->v, sizeof(r->v));
+    const float a[3] = { r->v[1][0] - r->v[0][0], r->v[1][1] - r->v[0][1], r->v[1][2] - r->v[0][2] };
+    const float b[3] = { r->v[2][0] - r->v[0][0], r->v[2][1] - r->v[0][1], r->v[2][2] - r->v[0][2] };
+    cross(b, a, e->p.n);                        /* (Normal's is not used) */
+    unit(e->p.n);
+    e->p.open = r->opening; e->p.open_at = r->open_at; e->p.flags = r->pflags;
+    SE(S_OK);
 }
 static HRESULT WINAPI geom_Vertex3fv(void *p_, float *v) { return v ? geom_Vertex3f(p_, v[0], v[1], v[2]) : E_POINTER; }
 static HRESULT WINAPI geom_Normal3f(void *p_, float x, float y, float z)
 { (void)p_; return x == 0.0f && y == 0.0f && z == 0.0f ? ERR(E_NORMAL) : S_OK; }
 static HRESULT WINAPI geom_Normal3fv(void *p_, float *v) { return v ? geom_Normal3f(p_, v[0], v[1], v[2]) : E_POINTER; }
 static HRESULT WINAPI geom_Tag(void *p_, DWORD t) { (void)p_; (void)t; return S_OK; }
-static HRESULT WINAPI geom_SetOpeningFactorf(void *p_, float v) { RG(p_)->opening = v; return S_OK; }
-static HRESULT WINAPI geom_SetOpeningFactorfv(void *p_, float *v) { return v ? geom_SetOpeningFactorf(p_, *v) : E_POINTER; }
+static HRESULT WINAPI geom_SetOpeningFactorf(void *p_, float v) { RG(p_)->opening = v; RG(p_)->open_at = NULL; return S_OK; }
+static HRESULT WINAPI geom_SetOpeningFactorfv(void *p_, float *v)      /* (the game's own float, read as it is at each Flush) */
+{ if (!v) return E_POINTER; RG(p_)->open_at = v; return S_OK; }
 static HRESULT WINAPI geom_NewMaterial(void *p_, void **out) { (void)p_; return out ? mat_new(NULL, out) : E_POINTER; }
 static HRESULT WINAPI geom_BindMaterial(void *p_, void *m)     /* (its values as they are now, not the object; NULL is a fault in Aureal's) */
 {
     a3d_root *r = RG(p_);
     if (!m) return E_POINTER;
     ENTER();
-    memcpy(r->refl, M(m)->refl, sizeof(r->refl));
-    memcpy(r->trans, M(m)->trans, sizeof(r->trans));
-    LEAVE();
-    return S_OK;
+    a3d_el *e = el_add(r->recording ? &r->rec : &r->geo, EL_MATERIAL);
+    if (!e) SE(ERR(E_MEMORY));
+    memcpy(e->mat, M(m)->refl, 8);
+    memcpy(e->mat + 2, M(m)->trans, 8);
+    if (!r->recording) memcpy(r->bound, e->mat, sizeof(r->bound));
+    SE(S_OK);
 }
 static HRESULT WINAPI geom_NewList(void *p_, void **out)
 {
-    (void)p_;
+    a3d_root *r = RG(p_);
     if (!out) return E_POINTER;
     a3d_list *l = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*l));
     *out = l;
-    if (!l) return E_OUTOFMEMORY;
-    l->vtbl = &list_vtbl; l->ref = 1;
-    return S_OK;
+    if (!l) return ERR(E_MEMORY);
+    l->vtbl = &list_vtbl; l->ref = 1; l->root = r;
+    ENTER();
+    l->next = r->lists; r->lists = l;
+    SE(S_OK);
 }
 static HRESULT WINAPI geom_BindListener(void *p_) { a3d_root *r = RG(p_); ENTER(); memcpy(r->lmat, TOP(r), 64); LEAVE(); return S_OK; }
 static HRESULT WINAPI geom_BindSource(void *p_, void *q)
@@ -1073,6 +1370,7 @@ HRESULT rl_a3d_create(REFIID iid, void **out)
     r->out_gain = r->units = r->doppler = r->dscale = r->eq = r->eq_curve = r->hf = r->gscale = r->dlscale = 1.0f;
     r->max_delay = 0.3f; r->bias = 0.5f; r->bloat = 1.0f; r->refl_every = 2; r->occl_every = 1; r->coop = 1;
     r->rmode = F_REFLECT | F_OCCLUDE;
+    r->bound[0] = r->bound[1] = r->first[0] = r->first[1] = r->walked[0] = r->walked[1] = 1.0f;     /* (nothing goes through) */
     r->lfront[2] = -1.0f; r->lup[1] = 1.0f;
     memcpy(r->stack[0], s_id, 64); memcpy(r->lmat, s_id, 64);
     HRESULT hr = root_qi(r, iid, out);
