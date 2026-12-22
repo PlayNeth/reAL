@@ -124,7 +124,8 @@ logeax=false
 ; Aureal A3D 2.0 (experimental, off by default): with a3d=true reAL answers the games that ask Windows for A3D
 ; (Unreal's Galaxy sound), and plays their A3D sounds through its own mixer. Better set for one game than for all:
 ; a game with both A3D and EAX may take A3D and leave EAX alone. Positions, distance, Eq and Doppler for now, no
-; occlusion or reflections yet.
+; occlusion or reflections yet. It needs reAL's winmm.dll next to the game too: Unreal looks for A3D before it plays
+; anything, and reAL must be loaded by then.
 ;a3d=true
 
 ; per-game examples

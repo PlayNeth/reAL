@@ -7,7 +7,8 @@
  * system's, which is reAL when it is installed into a Wine prefix) and asks it for each of them
  * (reAL_winmm_bind).  What reAL does not take, or everything when the dsound.dll found is not reAL, stays the
  * system's.  reAL is loaded on that first call rather than here: loading it while the loader lock is held would run
- * its setup inside the game's DLL loading. */
+ * its setup inside the game's DLL loading.  With A3D turned on (a3d=true) it is loaded here all the same: a game asks
+ * COM for A3D before it makes any sound call, and what answers must be there (wants_early). */
 #include <stddef.h>
 #include <string.h>
 #include <windows.h>
@@ -84,6 +85,54 @@ static int in_loader(void)
 {
     RTL_CRITICAL_SECTION *lock = *(RTL_CRITICAL_SECTION **)((char *)NtCurrentTeb()->ProcessEnvironmentBlock + 0xa0);
     return lock && lock->OwningThread == (HANDLE)(ULONG_PTR)GetCurrentThreadId();
+}
+
+/* a line a3d= with a true value in the file, in whatever section: reAL itself reads whose it is.  (w or a: its name) */
+static int says_a3d(const WCHAR *w, const char *a)
+{
+    static char buf[65536];             /* (reAL.ini.example, the longest there is, has 8 KB; under the loader's lock) */
+    HANDLE f = w ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL)
+                 : CreateFileA(a, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    DWORD n = 0;
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (!ReadFile(f, buf, sizeof(buf) - 1, &n, NULL)) n = 0;
+    CloseHandle(f);
+    buf[n] = 0;
+    for (char *p = buf; *p; ) {
+        while (*p == ' ' || *p == '\t') p++;
+        if ((p[0] | 0x20) == 'a' && p[1] == '3' && (p[2] | 0x20) == 'd') {
+            p += 3;
+            while (*p == ' ' || *p == '\t') p++;
+            if (*p == '=') {
+                do p++; while (*p == ' ' || *p == '\t');
+                const char c = *p | 0x20, d = *p ? p[1] | 0x20 : 0;
+                if (*p == '1' || c == 't' || c == 'y' || (c == 'o' && d == 'n')) return 1;
+            }
+        }
+        while (*p && *p != '\n' && *p != '\r') p++;
+        while (*p == '\n' || *p == '\r') p++;
+    }
+    return 0;
+}
+
+/* A3D is on in one of the files reAL reads (src/config.c), for some game */
+static int wants_early(void)
+{
+    static WCHAR w[MAX_PATH + 32];
+    char *a = (char *)w;
+    DWORD n = GetEnvironmentVariableA("REAL_INI", a, MAX_PATH);
+    if (n && n < MAX_PATH && says_a3d(NULL, a)) return 1;
+    n = GetWindowsDirectoryA(a, MAX_PATH);
+    if (n && n < MAX_PATH) { lstrcpyA(a + n, "\\reAL.ini"); if (says_a3d(NULL, a)) return 1; }
+    n = GetEnvironmentVariableW(L"APPDATA", w, MAX_PATH);
+    if (n && n < MAX_PATH) { lstrcpyW(w + n, L"\\reAL\\reAL.ini"); if (says_a3d(w, NULL)) return 1; }
+    n = GetModuleFileNameW(NULL, w, MAX_PATH);
+    if (!n || n >= MAX_PATH) return 0;
+    while (n && w[n - 1] != L'\\') n--;
+    lstrcpyW(w + n, L"reAL.ini");
+    if (says_a3d(w, NULL)) return 1;
+    lstrcpyW(w + n, L"dsound.ini");
+    return says_a3d(w, NULL);
 }
 
 /* reAL loaded, and each export it may take pointed at reAL's function or the system's */
@@ -259,5 +308,10 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
     if (held != s_self) name_is_ours(held);
     InterlockedExchange(&s_ready, 1);
     attach_beside();            /* (with the tables filled: what it loads may import winmm) */
+    /* (only loaded: the exports reAL may take are still bound by the first call.  Kept, if it is reAL) */
+    if (wants_early() && !(s_system && other_proxy())) {
+        HMODULE real = LoadLibraryA("dsound.dll");
+        if (real && !GetProcAddress(real, "reAL_winmm_bind")) FreeLibrary(real);
+    }
     return TRUE;
 }

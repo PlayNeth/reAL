@@ -63,11 +63,12 @@ static cogetclass_fn s_cogetclass;
 
 /* what reAL answers in COM's place: DirectMusic (redm), A3D (a3d), and with A3D DirectSound too: a game that opens
  * sound through COM alone (Unreal) would get the system's */
+static BOOL s_a3d_late;         /* the game looked for A3D without reAL: see DllGetClassObject */
 static BOOL com_handles(REFCLSID clsid)
 {
     if (!clsid) return FALSE;
     if (g_cfg.music && rm_handles(clsid)) return TRUE;
-    return g_cfg.a3d && (rl_a3d_handles(clsid) || IsEqualCLSID(clsid, &CLSID_DirectSound) || IsEqualCLSID(clsid, &CLSID_DirectSound8));
+    return g_cfg.a3d && !s_a3d_late && (rl_a3d_handles(clsid) || IsEqualCLSID(clsid, &CLSID_DirectSound) || IsEqualCLSID(clsid, &CLSID_DirectSound8));
 }
 static HRESULT com_create(REFCLSID clsid, REFIID riid, void **out)
 {
@@ -612,6 +613,13 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, LPVOID *out)
         HRESULT (WINAPI *fn)(REFCLSID, REFIID, LPVOID *) = REAL_PROC("DllGetClassObject");
         if (out) *out = NULL;
         return fn ? fn(clsid, riid, out) : CLASS_E_CLASSNOTAVAILABLE;
+    }
+    /* Here through the registry, past the COM hooks: reAL was not in the process when the game made DirectSound, and so
+     * not either if it asked for A3D before, as such a game does.  It has settled on something else by now; an A3D that
+     * turned up when it looks again would be half used (Unreal: every A3D sound silent).  So none this time */
+    if (g_cfg.a3d && !s_a3d_late) {
+        s_a3d_late = TRUE;
+        LOG_INFO("A3D: reAL was loaded after the game could look for it, so not offered this time (reAL's winmm.dll next to the game loads it in time)");
     }
     if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
     rl_factory *f = IsEqualCLSID(clsid, &CLSID_DirectSound8) ? &s_cf_ds8 : &s_cf_ds;

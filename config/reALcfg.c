@@ -997,7 +997,7 @@ static void create(void)
     make(L"BUTTON", L"Install reAL", WS_TABSTOP, 256, 224, 100, 28, ID_INSTALL);
     make(L"BUTTON", L"Uninstall", WS_TABSTOP, 362, 224, 84, 28, ID_UNINSTALL);
     /* (reAL's winmm.dll also brings reAL into a MIDI game that never loads dsound.dll: its first winmm call does) */
-    static const WCHAR winmm_label[] = L"with winmm.dll (waveOut and MIDI games)";
+    static const WCHAR winmm_label[] = L"with winmm.dll (waveOut, MIDI and A3D games)";
     make(L"BUTTON", winmm_label, WS_TABSTOP | BS_AUTOCHECKBOX, 458, 228, text_width(winmm_label) + 28, 20, ID_WINMM);
     s_gamebox = make(L"BUTTON", L"", BS_GROUPBOX, 12, 262, 776, 252, ID_GROUP);
     s_mk_when = 2;

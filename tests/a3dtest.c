@@ -3,6 +3,7 @@
  *
  *   a3dtest.exe [a3dapi.dll] [nocoop] > out.txt    without a name, through COM and the dsound.dll next to it (a3d=on);
  *                                              nocoop leaves SetCooperativeLevel out after Init
+ *   a3dtest.exe galaxy                         whether A3D is there from the start, with winmm.dll next to it or not
  *   a3dtest.exe play [seconds]                 a sound around the listener, as Unreal's Galaxy sets its own up
  *
  * What is not a return value or a getter is read through GetAudibility, a quarter of each ear's gain and half the
@@ -440,8 +441,42 @@ static void orient(const char *dll, DWORD hand)
     CALL(r, 2);
 }
 
+/* as Unreal's Galaxy: look for A3D, then DirectSound, let go of both; open them again later and, if A3D was there the
+ * first time (and only then), Flush every frame */
+static void galaxy(void)
+{
+    BOOL found[2];
+    for (int k = 0; k < 2; k++) {
+        IDirectSound *ds = NULL;
+        g_root = NULL;
+        HRESULT hr = open_a3d(NULL, &I_A3d4, &g_root);
+        found[k] = SUCCEEDED(hr) && g_root && SUCCEEDED((HRESULT)CALL(g_root, ROOT_Init, P(NULL), D(0xc2), D(0)));
+        printf("%s: A3D %s (%08lx)", k ? "open" : "look", found[k] ? "yes" : "no", hr);
+        hr = CoCreateInstance(&CLSID_DirectSound, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectSound, (void **)&ds);
+        if (SUCCEEDED(hr)) { hr = IDirectSound_Initialize(ds, NULL); if (!k) IDirectSound_Release(ds); }
+        printf(", DirectSound %08lx\n", hr);
+        if (!k && g_root) CALL(g_root, 2);
+    }
+    if (found[1]) {
+        DWORD at = 0;
+        CALL(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
+        CALL(g_root, ROOT_SetCoordinateSystem, D(1));
+        void *s = source(3000, 1);
+        CALL(s, SRC_SetTransformMode, D(1));
+        CALL(s, SRC_Play, D(1));
+        for (int k = 0; k < 20; k++) { if (found[0]) CALL(g_root, ROOT_Flush); Sleep(20); }
+        CALL(s, SRC_GetWavePosition, P(&at));
+        printf("the sound %s\n", at ? "plays" : "is silent");
+        CALL(s, 2); CALL(g_root, 2);
+    }
+    printf("%s\n", found[0] == found[1] ? "ok" : "FAILED: A3D turned up late");
+    fflush(stdout);
+    ExitProcess(found[0] != found[1]);
+}
+
 int main(int argc, char **argv)
 {
+    const BOOL gal = argc > 1 && !strcmp(argv[1], "galaxy");
     const BOOL sing = argc > 1 && !strcmp(argv[1], "play");
     g_nocoop = argc > 1 && !strcmp(argv[argc - 1], "nocoop");
     const char *dll = argc > 1 + g_nocoop && !sing ? argv[1] : NULL;
@@ -449,10 +484,12 @@ int main(int argc, char **argv)
     s_main = GetCurrentThreadId();
     AddVectoredExceptionHandler(1, fault);
     CloseHandle(CreateThread(NULL, 0, watchdog, (void *)(ULONG_PTR)60000, 0, NULL));
-    if (!dll) LoadLibraryA("dsound.dll");
+    if (gal) timeGetTime();                     /* (winmm.dll imported, as the game's) */
+    else if (!dll) LoadLibraryA("dsound.dll");
     HANDLE ready = CreateEventA(NULL, TRUE, FALSE, NULL);
     CloseHandle(CreateThread(NULL, 0, window, ready, 0, NULL));
     if (WaitForSingleObject(ready, 30000)) printf("the window took too long\n");
+    if (gal) galaxy();
     HRESULT hr = open_a3d(dll, &I_A3d4, &g_root);
     printf("made %08lx\n", hr);
     if (FAILED(hr) || !g_root) return 1;
