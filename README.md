@@ -110,7 +110,7 @@ ALchemy has two engines. On Creative X-Fi and Audigy cards it translates DirectS
   - writing to the primary buffer (DSSCL_WRITEPRIMARY), as Windows' DirectSound does.
 - **Hardware 3D voices:** reAL reports hardware-accelerated buffers, as ALchemy does, so games turn on their best sound options.
 - **Answers as Windows does:** reAL has been compared with Windows 7's DirectSound over thousands of random call sequences. Where Windows accepts a call, so does reAL; where ALchemy is more lenient than Windows, reAL keeps ALchemy's behaviour. The differences kept on purpose are listed in [`docs/STATUS.md`](docs/STATUS.md).
-- **Capture and full duplex** are passed to the system's DirectSound.
+- **Capture and full duplex** are passed to the system's DirectSound. In a Wine prefix `install.sh` points `realdsound=` at Wine's own `dsound.dll`, which it keeps as `dsound.dll.wine`, so games can record there too.
 
 ### EAX
 

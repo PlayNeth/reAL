@@ -542,6 +542,11 @@ its name before 2.0, is still understood.
   imports it started (with the copy next to the game too) until one had run on Wine's own. Every entry now starts
   at a stub that asks `proxy_target` where the call goes: the real winmm's export meanwhile, found on the module
   as it loads.
+- `install.sh` writes `realdsound=C:\windows\system32\dsound.dll.wine` into the prefix's `reAL.ini` (first in
+  `[default]`; not when a realdsound= is there already, nor when Wine keeps only a placeholder), and `--uninstall`
+  takes it out.  Without it reAL, being the system's `dsound.dll` itself, had nothing to pass capture to: no devices,
+  and DirectSoundCaptureCreate failed (DSERR_NODRIVER).  The `native,builtin` override chooses a DLL, not calls.
+  Checked with a small capture program: Wine alone, whole prefix, `--winmm`, `--app`, next to the game, uninstalled.
 - `install.sh` keeps Wine's own DLL beside reAL's (`dsound.dll.wine`, `winmm.dll.wine`), and it has to be this
   Wine's: a Wine upgrade leaves reAL's DLLs in place (`wineboot -u` on Wine 9 does not touch them), so the copy
   kept the first time was the old Wine's from then on, put back by `--uninstall` and, for winmm, loaded into the

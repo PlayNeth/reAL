@@ -64,6 +64,29 @@ put() {         # reAL's file, name
     mv -f "$SYS/$2.reAL" "$SYS/$2"
 }
 
+# What reAL leaves to the system's dsound.dll (sound capture, the private interfaces Microsoft's DirectMusic asks for)
+# goes to Wine's own kept beside it: realdsound= in the prefix's reAL.ini says where.  One set by hand is left alone.
+INI="$PREFIX/drive_c/windows/reAL.ini"
+REALDS='realdsound=C:\windows\system32\dsound.dll.wine'     # (a 32-bit program's system32 is syswow64)
+ini_drop() {    # the line this script wrote, out again
+    [ -f "$INI" ] && tr -d '\r' < "$INI" | grep -qxF "$REALDS" || return 0
+    L="$REALDS" awk '{ l = $0; sub(/\r$/, "", l) } l != ENVIRON["L"]' "$INI" > "$INI.reAL"
+    cat "$INI.reAL" > "$INI"; rm -f "$INI.reAL"
+}
+ini_add() {     # the line, first in [default] (or first of all)
+    grep -qi '^[[:space:]]*realdsound[[:space:]]*=' "$INI" && return 0
+    # (an old Wine keeps only a placeholder there, which can't be loaded under another name)
+    grep -q "Wine builtin DLL" "$SYS/dsound.dll.wine" 2>/dev/null || return 0
+    L="$REALDS" awk '
+        NR == FNR { if (!at && tolower($0) ~ /^[ \t]*\[default\]/) at = FNR; next }
+        FNR == 1 && !at { print ENVIRON["L"] }
+        { print }
+        FNR == at { print ENVIRON["L"] }' "$INI" "$INI" > "$INI.reAL"
+    [ -s "$INI" ] || printf '%s\n' "$REALDS" > "$INI.reAL"
+    cat "$INI.reAL" > "$INI"; rm -f "$INI.reAL"
+    echo "sound capture: Wine's own ($SYS/dsound.dll.wine)"
+}
+
 command -v wine >/dev/null 2>&1 || { echo "no wine in PATH"; exit 1; }
 
 # (reAL's winmm.dll for the whole prefix, from an earlier --winmm: looked after by every run from then on.  Wine's
@@ -74,6 +97,7 @@ if is_real "$SYS/winmm.dll" || there "$SYS/winmm.dll.wine"; then WINMM_SYS=1; fi
 
 if [ "$1" = "--uninstall" ]; then
     wine_back dsound.dll winmm.dll
+    ini_drop
     wine reg delete 'HKCU\Software\Wine\DllOverrides' /v dsound /f >/dev/null 2>&1 || true
     wine reg delete 'HKCU\Software\Wine\DllOverrides' /v winmm /f >/dev/null 2>&1 || true
     echo "reAL removed from $SYS (per-app overrides under AppDefaults are left; they now fall back to builtin)"
@@ -105,10 +129,12 @@ if [ $WINMM_SYS = 1 ]; then
     echo "installed $WINMM -> $SYS/winmm.dll (Wine's: winmm.dll.wine)"
 fi
 
-if [ ! -f "$PREFIX/drive_c/windows/reAL.ini" ]; then
-    cp reAL.ini.example "$PREFIX/drive_c/windows/reAL.ini"
-    echo "config: $PREFIX/drive_c/windows/reAL.ini"
+if [ ! -f "$INI" ]; then
+    cp reAL.ini.example "$INI"
+    echo "config: $INI"
 fi
+ini_drop
+ini_add
 
 if [ "$1" = "--winmm" ] && [ $# = 1 ]; then
     if [ $NO_WINMM = 1 ]; then      # (dsound.dll alone, as without --winmm)
