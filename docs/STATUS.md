@@ -1560,7 +1560,7 @@ isn't the object's changes is changed unconditionally; what a game could see is 
   - I3DL2 `IMediaParams` and `IMediaParamInfo` (`fx.c`, `dsfx.c`): exposed on `DSFX_I3DL2` using XP's `dsdmo.dll`
     parameter descriptors (`0x6ca6a1e0`) and 3 ms envelope quanta.
   - `midiOutSetVolume` stereo balance (`midihook.c`, `dmhost.c`, `msynth.c`): left and right volumes are applied
-    separately to the left and right channels (`msynth_set_lr_gain`), the mono sends at full volume (2.5.2; see below).
+    separately to the left and right channels (`msynth_set_lr_gain`), the mono sends at full volume (3.0.0; see below).
   - `mixerOpen` / `mixerGetID` on reAL `waveOut` handles (`winmm/gen.py`, `waveout.c`): routed lazily and remapped from
     `MIXER_OBJECTF_HWAVEOUT` to device `0` with `MIXER_OBJECTF_WAVEOUT` on the system `winmm.dll`.
   - MMX mixer long-loop wrap past $2^{19}$ samples (`msynth.h`, `msynth.c`, `dmhost.c`): `dmsynth.dll` (`0x6cf42cb7`)
@@ -1570,7 +1570,7 @@ isn't the object's changes is changed unconditionally; what a game could see is 
     and `ss_create` track the segment interface version (`0` for DX6 `IDirectMusicSegment`, `2`/`8` for `Segment2`/`8`),
     and `ss_stamp` checks `ss->version == 0` (`7731606a`) instead of `pf->dxver == 0`.
 
-### Fixes for 2.5.0 and 2.5.1 (for 2.5.2)
+### Fixes for 2.5.0 and 2.5.1 (for 3.0.0)
 
 Against 2.4.0, with the captures of tools/re: the 2.5.1 fast paths give the same sound (mixer 156 dB, CMSS-3D 135 dB,
 upmixer, integer output and the synth identical, HRTF 149 dB, virtualiser 112 dB and up).  What was wrong, all of it
@@ -1599,7 +1599,7 @@ mistakes of reAL's own, so none behind `fixes`:
   `midi=on`, `midireverb=on`, `waveout=on`); 2.5.1 fails the first two.
 - `cmss3.c` refuses to build with -ffast-math (build.sh never did): the FFT's sign flips are dropped and it is noise.
 
-### The I3DL2 reverb on SSE2, and shared code (2.5.2)
+### The I3DL2 reverb on SSE2, and shared code (3.0.0)
 
 - **I3DL2 reverb** (`src/i3dl2_sse2.inc`, `src/i3dl2_sse2.h`, `tools/i3dl2/asm2c.py --sse2`): the six process kernels
   (and `6ca5c020`) are generated a second time as plain C on SSE2 doubles.  The original's x87 runs at 53-bit
