@@ -224,7 +224,7 @@ GEOM_BindSource P(s): 00000000
   the source too: 2.0000
 GEOM_LoadIdentity : 00000000
 GEOM_BindListener : 00000000
-  head-relative: 0.8034
+  head-relative: 0.7338
 GEOM_BindSource P(s): 00000000
 GEOM_BindSource P(NULL): 80004003
 GEOM_Translate3f F(1), F(2), F(3): 00000000
