@@ -1,6 +1,6 @@
 /* The chunk reader over a RIFF file in memory that reDM's parsers share (segments, styles, chord maps and templates,
- * DLS collections, SoundFonts, audiopath configurations).  Each parser keeps a small wrapper of its own with its exact
- * reading on top: whether it wants a list's type, and what it does with a chunk that runs past its parent.
+ * DLS collections, SoundFonts, audiopath configurations).  A parser whose reading differs keeps a small wrapper of its
+ * own on top: whether it wants a list's type, and what it does with a chunk that runs past its parent.
  *
  * The readers over a stream (the loader's, the tool graph's, the tracks', the script's) are not this one: each copies
  * a particular Microsoft DLL's RIFF parser, its quirks included. */
@@ -66,6 +66,17 @@ static inline riff_rd riff_list_body(const riff_chunk *c)
 {
     riff_rd b = { riff_is_list(c) ? c->data.p + 4 : c->data.p, c->data.e };
     return b;
+}
+/* the next chunk of r: id, data; with type, a form's or list's data is the chunks after its type, which goes in *type
+ * (0 for any other chunk).  dmseg, dmdls and sf2dls */
+static inline int riff_next_body(riff_rd *r, uint32_t *id, riff_rd *data, uint32_t *type)
+{
+    riff_chunk c;
+    if (!riff_next(r, &c, RIFF_CLAMP)) return 0;
+    *id = c.id;
+    *data = type ? riff_list_body(&c) : c.data;
+    if (type) *type = riff_list_type(&c);
+    return 1;
 }
 
 /* a UTF-16LE string of a chunk (to its NUL or end) as UTF-8 into out[max]: what reference names travel as, to the

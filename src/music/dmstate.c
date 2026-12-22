@@ -799,6 +799,18 @@ static void start_secondary(dm_perf *pf, dm_segstate *ss)
     ss_advance_list(pf, 4);
 }
 
+/* a primary state with no other playing: it becomes the one playing, and its first piece is prepared */
+static void start_alone(dm_perf *pf, dm_segstate *ss)
+{
+    list_push(pf, 3, ss);
+    ts_restamp(pf, ss);
+    track_control(pf);
+    /* the original fills the tempo map only on the transport's next pass, so the first piece (up to the prepare
+     * time) is stamped at the old tempo, 120 bpm from a standing start; fixed: read the segment's tempo first */
+    if (pf->fixes & DM_FIX_FIRST_TEMPO) tempo_scan(pf, ss->mtstart, 0, NULL, 1);
+    ss_advance(pf, 3, ss);
+}
+
 /* 7730ca85: start a primary state.  It replaces the primary playing at its start: states queued behind it are
  * aborted, the one playing is cut one tick before (and with it the music after, unless DMUS_SEGF_NOINVALIDATE /
  * _INVALIDATE_PRI); DMUS_SEGF_QUEUE starts it where the last primary ends. */
@@ -851,13 +863,7 @@ static void start_primary(dm_perf *pf, dm_segstate *ss)
     while ((w = pf->lists[0])) { pf->lists[0] = w->lnext; w->lnext = NULL; ss_abort(pf, w, ss->mtstart); list_insert(pf, 9, w); }
     dm_segstate *h = pf->lists[3];
     if (!h) {
-        list_push(pf, 3, ss);
-        ts_restamp(pf, ss);
-        track_control(pf);
-        /* the original fills the tempo map only on the transport's next pass, so the first piece (up to the prepare
-         * time) is stamped at the old tempo, 120 bpm from a standing start; fixed: read the segment's tempo first */
-        if (pf->fixes & DM_FIX_FIRST_TEMPO) tempo_scan(pf, ss->mtstart, 0, NULL, 1);
-        ss_advance(pf, 3, ss);
+        start_alone(pf, ss);
         return;
     }
     int noinv = (ss->flags >> 15) & 1;
@@ -875,13 +881,7 @@ static void start_primary(dm_perf *pf, dm_segstate *ss)
     } else if (!h->started) {
         dm_segstate *x;
         while ((x = pf->lists[3])) { pf->lists[3] = x->lnext; x->lnext = NULL; ss_abort(pf, x, ss->mtstart); list_insert(pf, 9, x); }
-        list_push(pf, 3, ss);
-        ts_restamp(pf, ss);
-        track_control(pf);
-        /* the original fills the tempo map only on the transport's next pass, so the first piece (up to the prepare
-         * time) is stamped at the old tempo, 120 bpm from a standing start; fixed: read the segment's tempo first */
-        if (pf->fixes & DM_FIX_FIRST_TEMPO) tempo_scan(pf, ss->mtstart, 0, NULL, 1);
-        ss_advance(pf, 3, ss);
+        start_alone(pf, ss);
         return;
     } else {
         list_push(pf, 3, ss);

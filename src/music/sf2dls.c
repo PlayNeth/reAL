@@ -45,16 +45,7 @@ typedef struct {
 } sf2;
 
 typedef riff_rd rd;
-/* the next chunk of r: id, data (for a form or list, the chunks after its type, which goes in *type) */
-static int next_chunk(rd *r, uint32_t *id, rd *data, uint32_t *type)
-{
-    riff_chunk c;
-    if (!riff_next(r, &c, RIFF_CLAMP)) return 0;
-    *id = c.id;
-    *data = type ? riff_list_body(&c) : c.data;
-    if (type) *type = riff_list_type(&c);
-    return 1;
-}
+#define next_chunk riff_next_body
 
 static void name20(char *d, const uint8_t *s) { memcpy(d, s, 20); d[20] = 0; }
 

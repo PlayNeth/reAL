@@ -17,17 +17,7 @@ typedef riff_rd rd;    /* a chunk's data */
 
 #define u32 riff_u32
 #define u16 riff_u16
-
-/* next chunk of r: id, data (and list type for RIFF/LIST in *type, data after it) */
-static int next_chunk(rd *r, uint32_t *id, rd *data, uint32_t *type)
-{
-    riff_chunk c;
-    if (!riff_next(r, &c, RIFF_CLAMP)) return 0;
-    *id = c.id;
-    *data = type ? riff_list_body(&c) : c.data;
-    if (type) *type = riff_list_type(&c);
-    return 1;
-}
+#define next_chunk riff_next_body
 
 static const dm_guid CLSID_TempoTrack   = { 0xd2ac2885, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const dm_guid CLSID_SeqTrack     = { 0xd2ac2886, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
