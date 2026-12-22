@@ -88,9 +88,20 @@ static DWORD call_raw(void *o, int m, int n, const arg *a)
 /* a fault inside is an answer as well (Aureal's reads a NULL of its own in GetOutputMode before Init) */
 static void *s_jb[5];
 static volatile int s_in;
+static DWORD s_main;
+static DWORD WINAPI watchdog(void *ms)
+{
+    Sleep((DWORD)(ULONG_PTR)ms);
+    printf("\nhung: stopped after %lu s\n", (DWORD)(ULONG_PTR)ms / 1000);
+    fflush(stdout);
+    TerminateProcess(GetCurrentProcess(), 3);
+    return 0;
+}
 static LONG WINAPI fault(EXCEPTION_POINTERS *e)
 {
-    if (!s_in || e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    const DWORD c = e->ExceptionRecord->ExceptionCode;
+    if (!s_in || GetCurrentThreadId() != s_main || (c != EXCEPTION_ACCESS_VIOLATION && c != EXCEPTION_ILLEGAL_INSTRUCTION &&
+        c != EXCEPTION_PRIV_INSTRUCTION && c != EXCEPTION_INT_DIVIDE_BY_ZERO)) return EXCEPTION_CONTINUE_SEARCH;
     s_in = 0;
     __builtin_longjmp(s_jb, 1);
 }
@@ -201,6 +212,13 @@ static void compare(void)
     T(g_root, ROOT_SetDopplerScale, F(-1));
     T(g_root, ROOT_SetDistanceModelScale, F(-1));
 
+    for (int k = 0; k < 2; k++) {
+        DWORD c[16] = { k ? 36 : 40 };
+        printf("  %s caps %08lx:", k ? "hardware" : "software", CALL(g_root, k ? ROOT_GetHardwareCaps : ROOT_GetSoftwareCaps, P(c)));
+        for (int j = 0; j < (k ? 9 : 10); j++) printf(" %lx", c[j]);
+        printf("\n");
+    }
+
     printf("-- interfaces\n");
     static const struct { const GUID *g; const char *n; } q[] = { { &I_A3d4, "IA3d4" }, { &I_Listener, "IA3dListener" }, { &I_Geom, "IA3dGeom" },
         { &IID_IUnknown, "IUnknown" }, { &IID_IDispatch, "IDispatch" } };
@@ -229,7 +247,6 @@ static void compare(void)
     T(g_root, ROOT_NewSource, D(99), P(&s));
     T(g_root, ROOT_NewSource, D(0), P(NULL));
     T(g_root, ROOT_NewSource, D(0), P(&s));
-    if (!s) return;
     DW(s, SRC_GetType); DW(s, SRC_GetRenderMode); DW(s, SRC_GetTransformMode); DW(s, SRC_GetStatus);
     FL(s, SRC_GetGain, 1); FL(s, SRC_GetPitch, 1); FL(s, SRC_GetDopplerScale, 1); FL(s, SRC_GetDistanceModelScale, 1);
     FL(s, SRC_GetEq, 1); FL(s, SRC_GetPriority, 1); FL(s, SRC_GetReflectionDelayScale, 1); FL(s, SRC_GetReflectionGainScale, 1);
@@ -271,7 +288,6 @@ static void compare(void)
 
     printf("-- distance, Eq and gain\n");
     s = source(3000, 1);
-    if (!s) return;
     CALL(s, SRC_Play, D(1));
     static const float dist[] = { 0.02f, 0.5f, 1, 1.5f, 2, 5, 10, 50, 100, 1000, 6000 };
     static const struct { float mn, mx, sc, api; DWORD mode; } dm[] = { { 1, 5000, 1, 1, 0 }, { 2, 5000, 7, 1, 0 }, { 2, 50, 1, 1, 0 }, { 2, 50, 1, 1, 1 },
@@ -380,12 +396,45 @@ static void play(int secs)
     CALL(s, 2);
 }
 
+/* angles into vectors and back, in one of the two coordinate systems */
+static void orient(const char *dll, DWORD hand)
+{
+    void *r = NULL, *l = NULL, *s = NULL;
+    static const float ang[][3] = { { 0, 0, 0 }, { 30, 0, 0 }, { 0, 30, 0 }, { 0, 0, 30 }, { 20, 40, 60 }, { -100, 15, 5 }, { 200, -20, 0 } };
+    static const float vec[][6] = { { 0, 0, 1, 0, 1, 0 }, { 0, 0, -1, 0, 1, 0 }, { 1, 0, 0, 0, 1, 0 }, { -1, 0, 0, 0, 1, 0 },
+        { 0, 0.6f, 0.8f, 0, 0.8f, -0.6f }, { 0.6f, 0, 0.8f, 0, 1, 0 }, { 0, 0, 1, 1, 0, 0 }, { 0, 0, 1, 0, -1, 0 } };
+    printf("-- orientation, %s-handed\n", hand ? "left" : "right");
+    if (FAILED(open_a3d(dll, &I_A3d4, &r)) || !r) { printf("not made\n"); return; }
+    CALL(r, ROOT_Init, P(NULL), D(0xc2), D(0));
+    CALL(r, ROOT_SetCooperativeLevel, P(g_w), D(1));
+    CALL(r, ROOT_SetCoordinateSystem, D(hand));
+    CALL(r, 0, P(&I_Listener), P(&l));
+    CALL(r, ROOT_NewSource, D(0), P(&s));
+    if (s) { FL(s, SRC_GetOrientation6f, 6); FL(s, SRC_GetOrientationAngles3f, 3); }
+    if (l) {
+        FL(l, LST_GetOrientation6f, 6); FL(l, LST_GetOrientationAngles3f, 3);
+        for (int k = 0; k < 7; k++) {
+            CALL(l, LST_SetOrientationAngles3f, F(ang[k][0]), F(ang[k][1]), F(ang[k][2]));
+            FL(l, LST_GetOrientation6f, 6); FL(l, LST_GetOrientationAngles3f, 3);
+        }
+        for (int k = 0; k < 8; k++) {
+            CALL(l, LST_SetOrientation6f, F(vec[k][0]), F(vec[k][1]), F(vec[k][2]), F(vec[k][3]), F(vec[k][4]), F(vec[k][5]));
+            FL(l, LST_GetOrientationAngles3f, 3);
+        }
+        CALL(l, 2);
+    }
+    if (s) CALL(s, 2);
+    CALL(r, 2);
+}
+
 int main(int argc, char **argv)
 {
     const BOOL sing = argc > 1 && !strcmp(argv[1], "play");
     const char *dll = argc > 1 && !sing ? argv[1] : NULL;
     CoInitialize(NULL);
+    s_main = GetCurrentThreadId();
     AddVectoredExceptionHandler(1, fault);
+    CloseHandle(CreateThread(NULL, 0, watchdog, (void *)(ULONG_PTR)120000, 0, NULL));
     if (!dll) LoadLibraryA("dsound.dll");
     g_w = CreateWindowA("STATIC", "a3dtest", WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
     HRESULT hr = open_a3d(dll, &I_A3d4, &g_root);
@@ -395,6 +444,7 @@ int main(int argc, char **argv)
     if (g_geom) CALL(g_geom, 2);
     if (g_lst) CALL(g_lst, 2);
     printf("released %ld\n", CALL(g_root, 2));
+    if (!sing) { orient(dll, 0); orient(dll, 1); }
     printf("done\n");
     fflush(stdout);
     ExitProcess(0);
