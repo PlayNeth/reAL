@@ -1,0 +1,401 @@
+/* A3D 2.0, the same calls to reAL's (src/a3d.c) or to an a3dapi.dll of Aureal's (not in this repository), one line
+ * each: run both, compare.
+ *
+ *   a3dtest.exe [a3dapi.dll] > out.txt         without a name, through COM and the dsound.dll next to it (a3d=on)
+ *   a3dtest.exe play [seconds]                 a sound around the listener, as Unreal's Galaxy sets its own up
+ *
+ * What is not a return value or a getter is read through GetAudibility, a quarter of each ear's gain and half the
+ * high frequencies' (1 - damping): the distance, the gains and the Eq all show there. */
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <mmreg.h>
+#include <dsound.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+DEFINE_GUID(C_A3dApi, 0x92fa2c24, 0x253c, 0x11d2, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
+DEFINE_GUID(I_A3d, 0xd8f1eee1, 0xf634, 0x11cf, 0x87, 0x00, 0x00, 0xa0, 0x24, 0x5d, 0x91, 0x8b);
+DEFINE_GUID(I_A3d4, 0xe4c40280, 0xccba, 0x11d2, 0x9d, 0xcf, 0x00, 0x50, 0x04, 0x11, 0x58, 0x2f);
+DEFINE_GUID(I_Geom, 0xc398e561, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
+DEFINE_GUID(I_Listener, 0xc398e563, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
+
+/* the methods, by their place in the interface */
+enum { ROOT_QueryInterface, ROOT_AddRef, ROOT_Release, ROOT_SetOutputMode, ROOT_GetOutputMode,
+       ROOT_SetResourceManagerMode, ROOT_GetResourceManagerMode, ROOT_SetHFAbsorbFactor, ROOT_GetHFAbsorbFactor,
+       ROOT_RegisterVersion, ROOT_GetSoftwareCaps, ROOT_GetHardwareCaps, ROOT_Clear, ROOT_Flush, ROOT_Compat,
+       ROOT_Init, ROOT_IsFeatureAvailable, ROOT_NewSource, ROOT_DuplicateSource, ROOT_SetCooperativeLevel,
+       ROOT_GetCooperativeLevel, ROOT_SetMaxReflectionDelayTime, ROOT_GetMaxReflectionDelayTime,
+       ROOT_SetCoordinateSystem, ROOT_GetCoordinateSystem, ROOT_SetOutputGain, ROOT_GetOutputGain,
+       ROOT_SetNumFallbackSources, ROOT_GetNumFallbackSources, ROOT_SetRMPriorityBias, ROOT_GetRMPriorityBias,
+       ROOT_DisableViewer, ROOT_SetUnitsPerMeter, ROOT_GetUnitsPerMeter, ROOT_SetDopplerScale, ROOT_GetDopplerScale,
+       ROOT_SetDistanceModelScale, ROOT_GetDistanceModelScale, ROOT_SetEq, ROOT_GetEq, ROOT_Shutdown,
+       ROOT_RegisterApp };
+enum { SRC_QueryInterface, SRC_AddRef, SRC_Release, SRC_LoadWaveFile, SRC_LoadWaveData, SRC_AllocateWaveData,
+       SRC_FreeWaveData, SRC_SetWaveFormat, SRC_GetWaveFormat, SRC_GetWaveSize, SRC_GetType, SRC_Lock, SRC_Unlock,
+       SRC_Play, SRC_Stop, SRC_Rewind, SRC_SetWaveTime, SRC_GetWaveTime, SRC_SetWavePosition, SRC_GetWavePosition,
+       SRC_SetPosition3f, SRC_GetPosition3f, SRC_SetPosition3fv, SRC_GetPosition3fv, SRC_SetOrientationAngles3f,
+       SRC_GetOrientationAngles3f, SRC_SetOrientationAngles3fv, SRC_GetOrientationAngles3fv, SRC_SetOrientation6f,
+       SRC_GetOrientation6f, SRC_SetOrientation6fv, SRC_GetOrientation6fv, SRC_SetVelocity3f, SRC_GetVelocity3f,
+       SRC_SetVelocity3fv, SRC_GetVelocity3fv, SRC_SetCone, SRC_GetCone, SRC_SetMinMaxDistance,
+       SRC_GetMinMaxDistance, SRC_SetGain, SRC_GetGain, SRC_SetPitch, SRC_GetPitch, SRC_SetDopplerScale,
+       SRC_GetDopplerScale, SRC_SetDistanceModelScale, SRC_GetDistanceModelScale, SRC_SetEq, SRC_GetEq,
+       SRC_SetPriority, SRC_GetPriority, SRC_SetRenderMode, SRC_GetRenderMode, SRC_GetAudibility,
+       SRC_GetOcclusionFactor, SRC_GetStatus, SRC_SetPanValues, SRC_GetPanValues, SRC_SetWaveEvent,
+       SRC_ClearWaveEvents, SRC_SetTransformMode, SRC_GetTransformMode, SRC_SetReflectionDelayScale,
+       SRC_GetReflectionDelayScale, SRC_SetReflectionGainScale, SRC_GetReflectionGainScale };
+enum { LST_QueryInterface, LST_AddRef, LST_Release, LST_SetPosition3f, LST_GetPosition3f, LST_SetPosition3fv,
+       LST_GetPosition3fv, LST_SetOrientationAngles3f, LST_GetOrientationAngles3f, LST_SetOrientationAngles3fv,
+       LST_GetOrientationAngles3fv, LST_SetOrientation6f, LST_GetOrientation6f, LST_SetOrientation6fv,
+       LST_GetOrientation6fv, LST_SetVelocity3f, LST_GetVelocity3f, LST_SetVelocity3fv, LST_GetVelocity3fv };
+enum { GEOM_QueryInterface, GEOM_AddRef, GEOM_Release, GEOM_Enable, GEOM_Disable, GEOM_IsEnabled,
+       GEOM_SetOcclusionMode, GEOM_GetOcclusionMode, GEOM_SetReflectionMode, GEOM_GetReflectionMode,
+       GEOM_SetReflectionGainScale, GEOM_GetReflectionGainScale, GEOM_SetReflectionDelayScale,
+       GEOM_GetReflectionDelayScale, GEOM_PushMatrix, GEOM_PopMatrix, GEOM_LoadIdentity, GEOM_LoadMatrix,
+       GEOM_GetMatrix, GEOM_MultMatrix, GEOM_Translate3f, GEOM_Translate3fv, GEOM_Rotate3f, GEOM_Rotate3fv,
+       GEOM_Scale3f, GEOM_Scale3fv, GEOM_Begin, GEOM_End, GEOM_Vertex3f, GEOM_Vertex3fv, GEOM_Normal3f,
+       GEOM_Normal3fv, GEOM_Tag, GEOM_SetOpeningFactorf, GEOM_SetOpeningFactorfv, GEOM_NewMaterial,
+       GEOM_BindMaterial, GEOM_NewList, GEOM_BindListener, GEOM_BindSource, GEOM_NewEnvironment,
+       GEOM_BindEnvironment, GEOM_SetRenderMode, GEOM_GetRenderMode, GEOM_SetPolygonBloatFactor,
+       GEOM_GetPolygonBloatFactor, GEOM_SetReflectionUpdateInterval, GEOM_GetReflectionUpdateInterval,
+       GEOM_SetOcclusionUpdateInterval, GEOM_GetOcclusionUpdateInterval };
+enum { MAT_QueryInterface, MAT_AddRef, MAT_Release, MAT_Load, MAT_Save, MAT_UnSerialize, MAT_Serialize,
+       MAT_Duplicate, MAT_SetNameID, MAT_GetNameID, MAT_SelectPreset, MAT_GetClosestPreset, MAT_SetReflectance,
+       MAT_GetReflectance, MAT_SetTransmittance, MAT_GetTransmittance };
+
+/* every argument of A3D's is four bytes */
+typedef union { DWORD d; float f; void *p; } arg;
+#define F(x) ((arg){ .f = (x) })
+#define D(x) ((arg){ .d = (DWORD)(x) })
+#define P(x) ((arg){ .p = (void *)(x) })
+static DWORD call_raw(void *o, int m, int n, const arg *a)
+{
+    void *f = (*(void ***)o)[m];
+#define A(k) a[k].d
+    switch (n) {
+    case 0: return ((DWORD (WINAPI *)(void *))f)(o);
+    case 1: return ((DWORD (WINAPI *)(void *, DWORD))f)(o, A(0));
+    case 2: return ((DWORD (WINAPI *)(void *, DWORD, DWORD))f)(o, A(0), A(1));
+    case 3: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2));
+    case 4: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2), A(3));
+    case 5: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2), A(3), A(4));
+    case 6: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2), A(3), A(4), A(5));
+    default: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2), A(3), A(4), A(5), A(6));
+    }
+}
+/* a fault inside is an answer as well (Aureal's reads a NULL of its own in GetOutputMode before Init) */
+static void *s_jb[5];
+static volatile int s_in;
+static LONG WINAPI fault(EXCEPTION_POINTERS *e)
+{
+    if (!s_in || e->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    s_in = 0;
+    __builtin_longjmp(s_jb, 1);
+}
+static __attribute__((noinline)) DWORD calln(void *o, int m, int n, const arg *a)
+{
+    if (__builtin_setjmp(s_jb)) return 0xc0000005;
+    s_in = 1;
+    const DWORD r = call_raw(o, m, n, a);
+    s_in = 0;
+    return r;
+}
+#define CALL(o, m, ...) calln(o, m, sizeof((arg[]){ D(0), ##__VA_ARGS__ }) / sizeof(arg) - 1, (arg[]){ D(0), ##__VA_ARGS__ } + 1)
+#define T(o, m, ...) do { printf("%s: ", #m " " #__VA_ARGS__); fflush(stdout); printf("%08lx\n", CALL(o, m, ##__VA_ARGS__)); fflush(stdout); } while (0)
+
+static void floats(void *o, int m, const char *name, int n)
+{
+    float v[6] = { -9, -9, -9, -9, -9, -9 };
+    arg a[6];
+    for (int k = 0; k < n; k++) a[k].p = &v[k];
+    printf("  %s: %08lx", name, calln(o, m, n, a));
+    for (int k = 0; k < n; k++) printf(" %.4f", v[k] + 0.0f);
+    printf("\n"); fflush(stdout);
+}
+#define FL(o, m, n) floats(o, m, #m, n)
+static void dw(void *o, int m, const char *name)
+{
+    DWORD v = 0xdead;
+    HRESULT hr = CALL(o, m, P(&v));
+    printf("  %s: %08lx %lx\n", name, hr, v); fflush(stdout);
+}
+#define DW(o, m) dw(o, m, #m)
+
+static void *g_root, *g_lst, *g_geom;
+static HWND g_w;
+static WAVEFORMATEX g_f = { WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0 };
+
+static HRESULT open_a3d(const char *dll, REFIID iid, void **out)
+{
+    if (!dll) return CoCreateInstance(&C_A3dApi, NULL, CLSCTX_INPROC_SERVER, iid, out);
+    HMODULE h = LoadLibraryA(dll);
+    HRESULT (WINAPI *get)(REFCLSID, REFIID, void **) = h ? (void *)GetProcAddress(h, "DllGetClassObject") : NULL;
+    IClassFactory *cf = NULL;
+    if (!get) { printf("no %s (%lu)\n", dll, GetLastError()); return E_FAIL; }
+    HRESULT hr = get(&C_A3dApi, &IID_IClassFactory, (void **)&cf);
+    if (FAILED(hr)) return hr;
+    hr = IClassFactory_CreateInstance(cf, NULL, iid, out);
+    IClassFactory_Release(cf);
+    return hr;
+}
+
+static void *source(int loud, int secs)
+{
+    void *s = NULL, *p = NULL;
+    DWORD n = 0;
+    if (FAILED((HRESULT)CALL(g_root, ROOT_NewSource, D(0), P(&s)))) return NULL;
+    CALL(s, SRC_SetWaveFormat, P(&g_f));
+    CALL(s, SRC_AllocateWaveData, D(44100 * secs));
+    if (SUCCEEDED((HRESULT)CALL(s, SRC_Lock, D(0), D(0), P(&p), P(&n), P(NULL), P(NULL), D(2))) && p) {
+        for (DWORD k = 0; k < n / 2; k++)
+            ((short *)p)[k] = (short)(loud * (sin(k * 6.2831853 * 440 / 22050) + 0.5 * sin(k * 6.2831853 * 5000 / 22050)));
+        CALL(s, SRC_Unlock, P(p), D(n), P(NULL), D(0));
+    }
+    return s;
+}
+static float audible(void *s)
+{
+    float v = -1;
+    CALL(g_root, ROOT_Flush);
+    CALL(s, SRC_GetAudibility, P(&v));
+    return v;
+}
+
+static void compare(void)
+{
+    void *s = NULL, *u = NULL, *m = NULL;
+    DWORD a = 9, b = 9, c = 9;
+
+    printf("-- before Init\n");
+    T(g_root, ROOT_NewSource, D(0), P(&s));
+    T(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
+    T(g_root, ROOT_GetOutputMode, P(&a), P(&b), P(&c));
+    T(g_root, ROOT_IsFeatureAvailable, D(2));
+    printf("-- Init\n");
+    T(g_root, ROOT_Init, P(NULL), D(0xc2), D(0));
+    T(g_root, ROOT_SetCooperativeLevel, P(NULL), D(1));
+    T(g_root, ROOT_SetCooperativeLevel, P(g_w), D(7));
+    T(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
+    DW(g_root, ROOT_GetCooperativeLevel);
+    T(g_root, ROOT_GetOutputMode, P(NULL), P(&b), P(&c));
+    DW(g_root, ROOT_GetCoordinateSystem);
+    T(g_root, ROOT_SetCoordinateSystem, D(2));
+    T(g_root, ROOT_SetCoordinateSystem, D(1));
+    T(g_root, ROOT_SetCoordinateSystem, D(0));
+    DW(g_root, ROOT_GetCoordinateSystem);
+    printf("  reflections %ld, occlusions %ld, reverb %ld\n", CALL(g_root, ROOT_IsFeatureAvailable, D(2)),
+           CALL(g_root, ROOT_IsFeatureAvailable, D(0x40)), CALL(g_root, ROOT_IsFeatureAvailable, D(0x100)));
+    FL(g_root, ROOT_GetMaxReflectionDelayTime, 1);
+    FL(g_root, ROOT_GetOutputGain, 1);
+    FL(g_root, ROOT_GetUnitsPerMeter, 1);
+    FL(g_root, ROOT_GetDopplerScale, 1);
+    FL(g_root, ROOT_GetDistanceModelScale, 1);
+    FL(g_root, ROOT_GetEq, 1);
+    T(g_root, ROOT_SetMaxReflectionDelayTime, F(-1));
+    T(g_root, ROOT_SetMaxReflectionDelayTime, F(7));
+    T(g_root, ROOT_SetOutputGain, F(1.5f));
+    T(g_root, ROOT_SetEq, F(1.5f));
+    T(g_root, ROOT_SetUnitsPerMeter, F(0));
+    T(g_root, ROOT_SetDopplerScale, F(-1));
+    T(g_root, ROOT_SetDistanceModelScale, F(-1));
+
+    printf("-- interfaces\n");
+    static const struct { const GUID *g; const char *n; } q[] = { { &I_A3d4, "IA3d4" }, { &I_Listener, "IA3dListener" }, { &I_Geom, "IA3dGeom" },
+        { &IID_IUnknown, "IUnknown" }, { &IID_IDispatch, "IDispatch" } };
+    for (int k = 0; k < 5; k++) {
+        HRESULT hr = CALL(g_root, 0, P(q[k].g), P(&u));
+        printf("  %s %08lx\n", q[k].n, hr);
+        if (SUCCEEDED(hr)) CALL(u, 2);
+    }
+    CALL(g_root, 0, P(&I_Listener), P(&g_lst));
+    CALL(g_root, 0, P(&I_Geom), P(&g_geom));
+
+    printf("-- listener\n");
+    FL(g_lst, LST_GetPosition3f, 3);
+    FL(g_lst, LST_GetVelocity3f, 3);
+    FL(g_lst, LST_GetOrientation6f, 6);
+    FL(g_lst, LST_GetOrientationAngles3f, 3);
+    static const float ang[][3] = { { 30, 0, 0 }, { 0, 30, 0 }, { 0, 0, 30 }, { 20, 40, 60 }, { -100, 15, 5 } };
+    for (int k = 0; k < 5; k++) {
+        T(g_lst, LST_SetOrientationAngles3f, F(ang[k][0]), F(ang[k][1]), F(ang[k][2]));
+        FL(g_lst, LST_GetOrientation6f, 6);
+    }
+    T(g_lst, LST_SetOrientation6f, F(0), F(0), F(1), F(0), F(1), F(0));
+    FL(g_lst, LST_GetOrientation6f, 6);
+
+    printf("-- a source\n");
+    T(g_root, ROOT_NewSource, D(99), P(&s));
+    T(g_root, ROOT_NewSource, D(0), P(NULL));
+    T(g_root, ROOT_NewSource, D(0), P(&s));
+    if (!s) return;
+    DW(s, SRC_GetType); DW(s, SRC_GetRenderMode); DW(s, SRC_GetTransformMode); DW(s, SRC_GetStatus);
+    FL(s, SRC_GetGain, 1); FL(s, SRC_GetPitch, 1); FL(s, SRC_GetDopplerScale, 1); FL(s, SRC_GetDistanceModelScale, 1);
+    FL(s, SRC_GetEq, 1); FL(s, SRC_GetPriority, 1); FL(s, SRC_GetReflectionDelayScale, 1); FL(s, SRC_GetReflectionGainScale, 1);
+    FL(s, SRC_GetPosition3f, 3); FL(s, SRC_GetVelocity3f, 3); FL(s, SRC_GetOrientation6f, 6); FL(s, SRC_GetCone, 3);
+    float mn = -1, mx = -1;
+    printf("  min max: %08lx", CALL(s, SRC_GetMinMaxDistance, P(&mn), P(&mx), P(&a)));
+    printf(" %.4f %.4f %lx\n", mn, mx, a);
+    T(s, SRC_Play, D(0)); T(s, SRC_Stop); T(s, SRC_Rewind); T(s, SRC_FreeWaveData);
+    void *p = NULL; DWORD n = 0;
+    T(s, SRC_Lock, D(0), D(4), P(&p), P(&n), P(NULL), P(NULL), D(0));
+    T(s, SRC_AllocateWaveData, D(1000));
+    T(s, SRC_SetWaveFormat, P(NULL)); T(s, SRC_SetWaveFormat, P(&g_f));
+    T(s, SRC_AllocateWaveData, D(0)); T(s, SRC_AllocateWaveData, D(88200));
+    T(s, SRC_SetWaveFormat, P(&g_f));
+    printf("  size %lx\n", CALL(s, SRC_GetWaveSize));
+    T(s, SRC_Lock, D(0), D(99999), P(&p), P(&n), P(NULL), P(NULL), D(0));
+    T(s, SRC_Lock, D(0), D(0), P(&p), P(&n), P(NULL), P(NULL), D(2));
+    printf("  locked %lu\n", n);
+    if (p) memset(p, 0, n);
+    T(s, SRC_Unlock, P(p), D(n), P(NULL), D(0));
+    T(s, SRC_SetGain, F(1.1f)); T(s, SRC_SetGain, F(-1)); T(s, SRC_SetPitch, F(0.2f)); T(s, SRC_SetPitch, F(4.1f)); T(s, SRC_SetPitch, F(0.25f));
+    T(s, SRC_SetPitch, F(1)); T(s, SRC_SetEq, F(2)); T(s, SRC_SetDopplerScale, F(-1)); T(s, SRC_SetDistanceModelScale, F(-1));
+    T(s, SRC_SetCone, F(90), F(45), F(0)); T(s, SRC_SetCone, F(0), F(270), F(0)); T(s, SRC_SetTransformMode, D(2)); T(s, SRC_SetPriority, F(2));
+    T(s, SRC_SetMinMaxDistance, F(5), F(2), D(0));
+    T(s, SRC_Play, D(5)); T(s, SRC_Play, D(1));
+    DW(s, SRC_GetStatus);
+    T(g_root, ROOT_Flush);
+    DW(s, SRC_GetStatus);
+    T(s, SRC_Stop);
+    DW(s, SRC_GetStatus);
+    T(s, SRC_Play, D(0)); T(g_root, ROOT_Flush);
+    DW(s, SRC_GetStatus);
+    T(s, SRC_SetWavePosition, D(1000)); T(s, SRC_SetWavePosition, D(99999));
+    void *d = NULL;
+    T(g_root, ROOT_DuplicateSource, P(s), P(NULL)); T(g_root, ROOT_DuplicateSource, P(s), P(&d));
+    if (d) { DW(d, SRC_GetStatus); printf("  duplicate freed %ld\n", CALL(d, 2)); }
+    T(s, SRC_FreeWaveData); T(s, SRC_Play, D(0));
+    printf("  freed %ld\n", CALL(s, 2));
+
+    printf("-- distance, Eq and gain\n");
+    s = source(3000, 1);
+    if (!s) return;
+    CALL(s, SRC_Play, D(1));
+    static const float dist[] = { 0.02f, 0.5f, 1, 1.5f, 2, 5, 10, 50, 100, 1000, 6000 };
+    static const struct { float mn, mx, sc, api; DWORD mode; } dm[] = { { 1, 5000, 1, 1, 0 }, { 2, 5000, 7, 1, 0 }, { 2, 50, 1, 1, 0 }, { 2, 50, 1, 1, 1 },
+        { 4, 1000, 0.5f, 3, 0 }, { 1, 100, 0, 1, 1 } };
+    for (int k = 0; k < 6; k++) for (int j = 0; j < 11; j++) {
+        CALL(g_root, ROOT_SetDistanceModelScale, F(dm[k].api));
+        CALL(s, SRC_SetDistanceModelScale, F(dm[k].sc));
+        CALL(s, SRC_SetMinMaxDistance, F(dm[k].mn), F(dm[k].mx), D(dm[k].mode));
+        CALL(s, SRC_SetPosition3f, F(0), F(0), F(dist[j]));
+        CALL(s, SRC_SetGain, F(1));
+        const float all = audible(s);
+        CALL(s, SRC_SetGain, F(0));
+        const float hf = audible(s);
+        printf("  model %d at %g: gain %.4f, high %.4f\n", k, dist[j], 2 * (all - hf), 2 * hf);
+    }
+    CALL(g_root, ROOT_SetDistanceModelScale, F(1));
+    CALL(s, SRC_SetDistanceModelScale, F(1));
+    CALL(s, SRC_SetMinMaxDistance, F(1), F(5000), D(0));
+    CALL(s, SRC_SetPosition3f, F(0), F(0), F(1));
+    for (int k = 0; k <= 10; k++) {
+        CALL(s, SRC_SetEq, F(k / 10.0f));
+        printf("  Eq %.1f: %.4f", k / 10.0f, 2 * audible(s));
+        CALL(g_root, ROOT_SetEq, F(0.5f));
+        printf(", the root's 0.5: %.4f\n", 2 * audible(s));
+        CALL(g_root, ROOT_SetEq, F(1));
+    }
+    CALL(s, SRC_SetGain, F(0.5f)); CALL(g_root, ROOT_SetOutputGain, F(0.5f));
+    printf("  gain 0.5, output 0.5: %.4f\n", 2 * audible(s) - 1);
+    CALL(g_root, ROOT_SetOutputGain, F(1)); CALL(s, SRC_SetGain, F(1));
+    CALL(s, SRC_SetCone, F(40), F(120), F(0.25f));
+    for (int k = 0; k <= 180; k += 15) {
+        CALL(s, SRC_SetOrientation6f, F(sinf(k * 0.0174533f)), F(0), F(-cosf(k * 0.0174533f)), F(0), F(1), F(0));
+        printf("  cone, %d degrees off: %.4f\n", k, 2 * audible(s) - 1);
+    }
+    CALL(s, SRC_SetCone, F(0), F(0), F(1));
+
+    printf("-- matrices\n");
+    float mt[16] = { 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 10, 0, 0, 1 }, back[16];
+    T(g_geom, GEOM_LoadMatrix, P(mt)); T(g_geom, GEOM_BindListener);
+    printf("  listener moved 10: %.4f\n", 2 * audible(s));
+    T(g_geom, GEOM_BindSource, P(s));
+    printf("  the source too: %.4f\n", 2 * audible(s));
+    T(g_geom, GEOM_LoadIdentity); T(g_geom, GEOM_BindListener);
+    CALL(s, SRC_SetTransformMode, D(1));
+    printf("  head-relative: %.4f\n", 2 * audible(s));
+    CALL(s, SRC_SetTransformMode, D(0));
+    T(g_geom, GEOM_BindSource, P(s)); T(g_geom, GEOM_BindSource, P(NULL));
+#define MATRIX(what) do { CALL(g_geom, GEOM_GetMatrix, P(back)); printf("  %s:", what); \
+        for (int k = 0; k < 16; k++) printf(" %.4f", back[k] + 0.0001f); printf("\n"); } while (0)
+    T(g_geom, GEOM_Translate3f, F(1), F(2), F(3)); MATRIX("moved");
+    T(g_geom, GEOM_Rotate3f, F(30), F(0), F(1), F(0)); MATRIX("turned");
+    T(g_geom, GEOM_Scale3f, F(2), F(3), F(4)); MATRIX("scaled");
+    CALL(g_geom, GEOM_PushMatrix);
+    T(g_geom, GEOM_MultMatrix, P(mt)); MATRIX("multiplied");
+    CALL(g_geom, GEOM_PopMatrix); MATRIX("popped");
+    CALL(g_geom, GEOM_LoadIdentity);
+
+    printf("-- geometry\n");
+    DW(g_geom, GEOM_GetOcclusionMode); DW(g_geom, GEOM_GetReflectionMode); DW(g_geom, GEOM_GetRenderMode);
+    DW(g_geom, GEOM_GetReflectionUpdateInterval); DW(g_geom, GEOM_GetOcclusionUpdateInterval);
+    FL(g_geom, GEOM_GetReflectionGainScale, 1); FL(g_geom, GEOM_GetReflectionDelayScale, 1); FL(g_geom, GEOM_GetPolygonBloatFactor, 1);
+    printf("  on: %ld %ld\n", CALL(g_geom, GEOM_IsEnabled, D(2)), CALL(g_geom, GEOM_IsEnabled, D(0x40)));
+    T(g_geom, GEOM_Enable, D(0x40)); T(g_geom, GEOM_Enable, D(2)); T(g_geom, GEOM_Enable, D(0x100));
+    printf("  on: %ld %ld\n", CALL(g_geom, GEOM_IsEnabled, D(2)) != 0, CALL(g_geom, GEOM_IsEnabled, D(0x40)) != 0);
+    T(g_geom, GEOM_SetReflectionGainScale, F(-1)); T(g_geom, GEOM_SetReflectionDelayScale, F(8.5f)); T(g_geom, GEOM_SetPolygonBloatFactor, F(-1));
+    T(g_geom, GEOM_Vertex3f, F(0), F(0), F(0)); T(g_geom, GEOM_End); T(g_geom, GEOM_Begin, D(9));
+    T(g_geom, GEOM_NewMaterial, P(&m));
+    if (m) {
+        FL(m, MAT_GetReflectance, 2); FL(m, MAT_GetTransmittance, 2);
+        T(m, MAT_SetTransmittance, F(0.2f), F(0.75f)); T(m, MAT_SetReflectance, F(2), F(0)); T(m, MAT_SetReflectance, F(0.85f), F(0.85f));
+        FL(m, MAT_GetTransmittance, 2);
+        T(g_geom, GEOM_BindMaterial, P(m));
+        printf("  material %ld\n", CALL(m, 2));
+    }
+    CALL(g_root, ROOT_Clear);
+    T(g_geom, GEOM_Begin, D(4));
+    for (int k = 0; k < 4; k++) CALL(g_geom, GEOM_Vertex3f, F(k & 1 ? 5 : -5), F(k & 2 ? 5 : -5), F(20));
+    T(g_geom, GEOM_End);
+    T(g_root, ROOT_Flush);
+    CALL(s, 2);
+}
+
+static void play(int secs)
+{
+    CALL(g_root, ROOT_Init, P(NULL), D(0xc2), D(0));
+    CALL(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
+    CALL(g_root, ROOT_SetCoordinateSystem, D(1));
+    CALL(g_root, 0, P(&I_Listener), P(&g_lst));
+    CALL(g_root, 0, P(&I_Geom), P(&g_geom));
+    CALL(g_lst, LST_SetPosition3f, F(0), F(0), F(0));
+    CALL(g_lst, LST_SetOrientation6f, F(0), F(0), F(1), F(0), F(1), F(0));
+    void *s = source(9000, 1);
+    if (!s) { printf("no source\n"); return; }
+    CALL(s, SRC_SetTransformMode, D(1));
+    CALL(s, SRC_SetMinMaxDistance, F(2), F(5000), D(0));
+    CALL(s, SRC_SetDistanceModelScale, F(1));
+    CALL(s, SRC_Play, D(1));
+    for (int k = 0; k < secs * 50; k++) {
+        const float a = k * 6.2831853f / 200;
+        CALL(s, SRC_SetPosition3f, F(3 * sinf(a)), F(0), F(3 * cosf(a)));
+        CALL(g_root, ROOT_Flush);
+        if (!(k % 50)) printf("%s\n", (const char *[]){ "front", "right", "behind", "left" }[k / 50 % 4]);
+        fflush(stdout);
+        Sleep(20);
+    }
+    CALL(s, 2);
+}
+
+int main(int argc, char **argv)
+{
+    const BOOL sing = argc > 1 && !strcmp(argv[1], "play");
+    const char *dll = argc > 1 && !sing ? argv[1] : NULL;
+    CoInitialize(NULL);
+    AddVectoredExceptionHandler(1, fault);
+    if (!dll) LoadLibraryA("dsound.dll");
+    g_w = CreateWindowA("STATIC", "a3dtest", WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
+    HRESULT hr = open_a3d(dll, &I_A3d4, &g_root);
+    printf("made %08lx\n", hr);
+    if (FAILED(hr) || !g_root) return 1;
+    if (sing) play(argc > 2 ? atoi(argv[2]) : 8); else compare();
+    if (g_geom) CALL(g_geom, 2);
+    if (g_lst) CALL(g_lst, 2);
+    printf("released %ld\n", CALL(g_root, 2));
+    printf("done\n");
+    fflush(stdout);
+    ExitProcess(0);
+}

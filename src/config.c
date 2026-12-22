@@ -98,6 +98,7 @@ static void apply(const char *key, const char *val)
     else if (!_stricmp(key, "midirate"))   g_cfg.midi_rate = !_stricmp(val, "auto") ? 0 : clampi(atoi(val), 11025, 48000);
     else if (!_stricmp(key, "midireverb")) g_cfg.midi_reverb = is_true(val);
     else if (!_stricmp(key, "midisynth"))  g_cfg.midi_xp = !_stricmp(val, "xp");
+    else if (!_stricmp(key, "a3d"))        g_cfg.a3d = is_true(val);
     else if (!_stricmp(key, "waveout"))    g_cfg.waveout = !_stricmp(val, "pcm") ? 2 : is_true(val);
     else if (!_stricmp(key, "gmdls"))      lstrcpynA(g_cfg.gm_dls, val, MAX_PATH);
     else if (!_stricmp(key, "resampler"))
@@ -264,6 +265,7 @@ void rl_config_load(void)
                  g_cfg.speakers == RL_LAYOUT_QUAD ? "quad" : g_cfg.headphones == 1 ? "headphones" : "stereo");
     if (g_cfg.cmss)
         LOG_INFO("  cmss=on cmssintensity=%d", g_cfg.cmss_intensity);
+    if (g_cfg.a3d) LOG_INFO("  a3d=1 (A3D 2.0 through reAL)");
     LOG_INFO("  redm=%d (set by %s) gmdls=%s", g_cfg.music, s_music_from, g_cfg.gm_dls[0] ? g_cfg.gm_dls : "(system gm.dls)");
     if (g_cfg.midi || g_cfg.midi_trace)
         LOG_INFO("  midi=%d midisynth=%s%s midirate=%s%.0d midireverb=%d%s miditrace=%d", g_cfg.midi,

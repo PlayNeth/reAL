@@ -55,6 +55,7 @@ typedef struct rl_config {
     int  midi_rate;             /* its sample rate; 0 (midirate=auto) the output's */
     int  midi_reverb;           /* reverb send (CC91) through the Waves reverb */
     int  midi_xp;               /* midisynth=xp: sound as Windows XP's synth (swmidi.sys), not Vista's and later's */
+    int  a3d;                   /* Aureal A3D 2.0 answered by reAL (a3d.c; default off) */
     int  waveout;               /* reAL's winmm.dll: the game's waveOut through reAL (default on; 2: PCM only,
                                  * compressed formats left to the system's) */
 } rl_config;
@@ -257,6 +258,8 @@ struct rl_buffer {
     eax4_source   eax4;
     BOOL          eax4_pending;     /* a deferred EAX 4 source set its gains don't have yet */
     BOOL          listener_ok;      /* the primary: made with CTRL3D (its listener is given only then) */
+    BOOL          is_a3d;           /* an A3D source's (a3d.c): a3d_alpha damps its high frequencies, not EAX */
+    float         a3d_alpha;        /* the feedback of a one-pole low-pass at 48 kHz, 0 (none) to 0.99 */
     BOOL          eax_commit_one;   /* recompute at the next mix (rl_device.eax_commit_some) */
 };
 

@@ -1,5 +1,6 @@
 /* reAL - DLL entry points / exports */
 #include "real.h"
+#include "a3d.h"
 #include "music/dmcom.h"
 #include <olectl.h>
 #include <dmusici.h>
@@ -60,27 +61,42 @@ static cocreate_fn s_cocreate;
 static cocreateex_fn s_cocreateex;
 static cogetclass_fn s_cogetclass;
 
+/* what reAL answers in COM's place: DirectMusic (redm), A3D (a3d), and with A3D DirectSound too: a game that opens
+ * sound through COM alone (Unreal) would get the system's */
+static BOOL com_handles(REFCLSID clsid)
+{
+    if (!clsid) return FALSE;
+    if (g_cfg.music && rm_handles(clsid)) return TRUE;
+    return g_cfg.a3d && (rl_a3d_handles(clsid) || IsEqualCLSID(clsid, &CLSID_DirectSound) || IsEqualCLSID(clsid, &CLSID_DirectSound8));
+}
+static HRESULT com_create(REFCLSID clsid, REFIID riid, void **out)
+{
+    if (g_cfg.music && rm_handles(clsid)) return rm_create(clsid, riid, out);
+    if (rl_a3d_handles(clsid)) return rl_a3d_create(riid, out);
+    return rl_dsound_create(riid, out, IsEqualCLSID(clsid, &CLSID_DirectSound8));
+}
+
 static HRESULT WINAPI hook_cocreate(REFCLSID clsid, LPUNKNOWN outer, DWORD ctx, REFIID riid, LPVOID *out)
 {
-    if (clsid && rm_handles(clsid)) {
+    if (com_handles(clsid)) {
         char gb[64];
-        LOG_CALL("CoCreateInstance(%s): reDM", rl_guid_str(clsid, gb));
+        LOG_CALL("CoCreateInstance(%s): reAL", rl_guid_str(clsid, gb));
         if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
         *out = NULL;
         if (outer) return CLASS_E_NOAGGREGATION;
-        return rm_create(clsid, riid, out);
+        return com_create(clsid, riid, out);
     }
     return s_cocreate(clsid, outer, ctx, riid, out);
 }
 
 static HRESULT WINAPI hook_cocreateex(REFCLSID clsid, IUnknown *outer, DWORD ctx, COSERVERINFO *si, DWORD n, MULTI_QI *qi)
 {
-    if (clsid && rm_handles(clsid) && n && qi) {
+    if (com_handles(clsid) && n && qi) {
         char gb[64];
-        LOG_CALL("CoCreateInstanceEx(%s): reDM", rl_guid_str(clsid, gb));
+        LOG_CALL("CoCreateInstanceEx(%s): reAL", rl_guid_str(clsid, gb));
         if (outer) return CLASS_E_NOAGGREGATION;
         IUnknown *u = NULL;
-        HRESULT hr = rm_create(clsid, &IID_IUnknown, (void **)&u);
+        HRESULT hr = com_create(clsid, &IID_IUnknown, (void **)&u);
         DWORD ok = 0;
         for (DWORD i = 0; i < n; i++) {
             qi[i].pItf = NULL;
@@ -114,16 +130,16 @@ static HRESULT WINAPI rmf_create(IClassFactory *i, IUnknown *outer, REFIID riid,
     if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
     *out = NULL;
     if (outer) return CLASS_E_NOAGGREGATION;
-    return rm_create(&((rm_factory *)i)->clsid, riid, out);
+    return com_create(&((rm_factory *)i)->clsid, riid, out);
 }
 static HRESULT WINAPI rmf_lock(IClassFactory *i, BOOL l) { return S_OK; }
 static IClassFactoryVtbl rmf_vtbl = { rmf_qi, rmf_addref, rmf_release, rmf_create, rmf_lock };
 
 static HRESULT WINAPI hook_cogetclass(REFCLSID clsid, DWORD ctx, COSERVERINFO *si, REFIID riid, LPVOID *out)
 {
-    if (clsid && rm_handles(clsid)) {
+    if (com_handles(clsid)) {
         char gb[64];
-        LOG_CALL("CoGetClassObject(%s): reDM", rl_guid_str(clsid, gb));
+        LOG_CALL("CoGetClassObject(%s): reAL", rl_guid_str(clsid, gb));
         if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
         *out = NULL;
         rm_factory *f = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*f));
@@ -279,7 +295,7 @@ static void music_hook_once(int can_load)
 void rl_music_hook(int can_load)
 {
     static SRWLOCK lock = SRWLOCK_INIT;
-    if (!g_cfg.enabled || !g_cfg.music || s_music_done) return;
+    if (!g_cfg.enabled || !(g_cfg.music || g_cfg.a3d) || s_music_done) return;
     /* two threads creating DirectSound at once must not hot-patch twice (the second patch would hook our
      * own hook and recurse) */
     AcquireSRWLockExclusive(&lock);
