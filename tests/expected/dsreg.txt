@@ -1,0 +1,21 @@
+# tests/dsreg.sh's tests: <settings, or -> | <program and its arguments> | <text a good run prints>
+# (music: redm=1, and reAL has to have taken DirectMusic over; wave: its winmm.dll next to the program too)
+-       | dstest.exe                                                          | ALL PASSED
+-       | primtest.exe                                                        | made at that level, after: Restore 00000000
+-       | surround.exe                                                        | end
+-       | eaxtest.exe                                                         | END
+-       | unloadtest.exe                                                      | ok
+music   | dsreload.exe                                                        | done
+music   | aptest.exe basic.sgt 1500                                           | play on the 3D path 00000000
+music   | notiftest.exe basic.sgt 2000                                        | RemoveNotificationType measure 00000000
+music   | vertest.exe                                                         | trgA, once trig.sgt has played it: InitPlay 00000000 state set
+music   | lockorder.exe comstyle.sgt trk.sgt                                  | ok: stream load 00000000, play 00000000
+music   | lockorder.exe comstyle.sgt trk.sgt release                          | ok: stream load 00000000, play 00000000
+music   | lockorder.exe comstyle.sgt trkvbs.sgt vbs                           | ok: routine 00000000, release done
+music   | multiperf.exe 20 basic.sgt comstyle.sgt mix1.sgt trk.sgt long.sgt   | ok: performances
+music   | lockstress.exe 20 basic.sgt comstyle.sgt mix1.sgt trk.sgt           | ok: loads
+wave,waveout=on | wotest.exe                                                  | == 0 failure(s)
+wave,waveout=on | wocomp.exe                                                  | == 0 failure(s)
+wave,waveout=on | wocomp.exe split                                            | == 0 failure(s)
+wave,waveout=on,midi=on,midireverb=on,cmss=on | voltest.exe                   | voltest: all passed
+midi=on | streamtest.exe                                                      | callbacks: open 1 done 2 positioncb 1 close 1

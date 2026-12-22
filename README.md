@@ -279,6 +279,9 @@ export LLVM_MINGW=/path/to/llvm-mingw-20261202-msvcrt-<host>
 ./build.sh              # -> build/dsound.dll, the tracers, the test programs, and runs the native unit tests
 ```
 
+Run again, it builds only what has changed (`./build.sh clean` for everything), several files at a time (`JOBS=` to set how
+many).
+
 Not its UCRT build: that one takes the math functions (`powf`, `exp2f`, `sin`...) from the system's UCRT, so
 reAL's sound would depend on the Windows or Wine running it, and Wine 9.0's 32-bit UCRT gets `exp2` wrong and has
 no `powf`. The msvcrt build links mingw-w64's own math into the DLLs, as Zig's builds did theirs (all but `acos`,
@@ -286,6 +289,8 @@ no `powf`. The msvcrt build links mingw-w64's own math into the DLLs, as Zig's b
 
 Without llvm-mingw, `build.sh` takes a MinGW-w64 gcc from PATH, and without that Zig 0.17 (`pip install ziglang`),
 which built 2.2.0 and before. `CC=... ./build.sh` names another compiler.
+
+`tests/suite.sh` tests a build with everything there is: see [docs/TESTING.md](docs/TESTING.md).
 
 ---
 

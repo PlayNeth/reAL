@@ -1,0 +1,106 @@
+# What each comparison of tests/regress.sh gives: <result> | <arguments of tests/comcmp.sh> | <why, where it is not MATCH>
+# MATCH: has to match.  DIFF: known not to.  EITHER: goes one way or the other from run to run.  STY is the folder of
+# segments tools/sty/cases.py makes.
+MATCH  | comtest.exe
+MATCH  | dx6test.exe port
+MATCH  | dx6test.exe buffer
+MATCH  | dx6test.exe play
+MATCH  | dx6test.exe clock
+MATCH  | dx6test.exe dmversion
+MATCH  | dx7test.exe
+MATCH  | dx7test.exe 6
+MATCH  | dx7test.exe 7
+MATCH  | dx7test.exe 8
+MATCH  | dx7test.exe qi
+MATCH  | dx7test.exe noport
+MATCH  | dx7test.exe stopall
+MATCH  | dx7test.exe closed
+MATCH  | dx7test.exe notify
+MATCH  | dx7test.exe initplay
+MATCH  | dx7test.exe stdpath
+MATCH  | dx7test.exe reopen
+MATCH  | dx7test.exe trackplay bells1.sgt fe_hard_04.sgt basic.sgt c1.sgt
+DIFF   | fxtest.exe api                                               | needs XP's dsdmo and the probe DMO registered: docs/TESTING.md
+DIFF   | fxtest.exe params                                            | needs XP's dsdmo and the probe DMO registered: docs/TESTING.md
+MATCH  | fxtest.exe process
+DIFF   | fxtest.exe seq                                               | needs XP's dsdmo and the probe DMO registered: docs/TESTING.md
+DIFF   | fxtest.exe data                                              | needs XP's dsdmo and the probe DMO registered: docs/TESTING.md
+EITHER | porttest.exe                                                 | prints a measured CPU time
+MATCH  | porttest.exe connect
+MATCH  | porttest.exe download
+MATCH  | porttest.exe inst
+DIFF   | primtest.exe                                                 | kept as ALchemy: LOCHARDWARE, the primary's size and what it lets through
+DIFF   | primtest.exe levels                                          | kept as ALchemy: LOCHARDWARE, the primary's size and what it lets through
+DIFF   | primtest.exe api                                             | kept as ALchemy: LOCHARDWARE, the primary's size and what it lets through
+MATCH  | primtest.exe secondary
+DIFF   | primtest.exe more                                            | kept as ALchemy: LOCHARDWARE, the primary's size and what it lets through
+DIFF   | primtest.exe object                                          | kept as ALchemy: LOCHARDWARE, the primary's size and what it lets through
+MATCH  | primtest.exe refs
+DIFF   | cfgtest.exe                                                  | GetPan without DSBCAPS_CTRLPAN, kept as ALchemy; and the probe DMO, as for fxtest
+MATCH  | scrtest.exe STY lang
+EITHER | scrtest.exe STY files                                        | Microsoft's side fails one load in most runs
+MATCH  | scrtest.exe STY auto
+MATCH  | scrtest.exe STY ole
+MATCH  | scrtest.exe STY track
+MATCH  | scrtest.exe STY ref
+MATCH  | styletest.exe
+MATCH  | stylecom.exe
+MATCH  | cmapcom.exe
+MATCH  | comptest.exe
+MATCH  | comptest.exe shape
+MATCH  | comptest.exe change
+MATCH  | comptest.exe trans
+MATCH  | comptest.exe join
+MATCH  | comptest.exe recomp
+MATCH  | comptest.exe align
+MATCH  | comptest.exe pattrack
+MATCH  | comptest.exe c1.sgt c2.sgt c3.sgt c4.sgt c5.sgt c6.sgt c7.sgt c8.sgt c9.sgt t1.sgt t2.sgt t3.sgt t4.sgt t5.sgt t6.sgt
+MATCH  | theorytest.exe
+MATCH  | trktest.exe container
+MATCH  | trktest.exe lyrics
+MATCH  | trktest.exe trigger
+MATCH  | trktest.exe param
+MATCH  | trktest.exe standalone lyr.sgt basic.sgt bells1.sgt pctl.sgt c1.sgt params.sgt aprim.sgt
+DIFF   | ldfuzz.exe STY 400 1                                         | Microsoft's side hangs on a mutated file
+DIFF   | ldfuzz.exe STY 400 2                                         | Microsoft's side crashes on a mutated file
+MATCH  | waveloop.exe 0
+MATCH  | waveloop.exe 2
+MATCH  | waveloop.exe inf
+MATCH  | waveloop.exe 3 loop
+MATCH  | waveloop.exe 2 part
+MATCH  | waveloop.exe 0 start
+MATCH  | waveloop.exe 2 start
+MATCH  | waveloop.exe 0 after
+MATCH  | waveloop.exe 1 after
+MATCH  | waveloop.exe 0 self
+MATCH  | waveloop.exe clock 0
+MATCH  | waveloop.exe clock 2
+MATCH  | waveloop.exe clock 2 100 300
+MATCH  | waveloop.exe clock inf 200 400
+MATCH  | segtest.exe set
+MATCH  | segtest.exe clone
+MATCH  | segtest.exe load
+MATCH  | segtest.exe desc
+MATCH  | playtest.exe before STY
+EITHER | playtest.exe past STY                                        | a race at start-up, with Microsoft's own DLLs too
+MATCH  | playtest.exe reps STY
+MATCH  | playtest.exe queue STY
+MATCH  | playtest.exe stopdef STY
+MATCH  | playtest.exe pathstop STY
+MATCH  | playtest.exe pathfrom STY
+MATCH  | playtest.exe params STY
+MATCH  | playtest.exe stopmsg STY
+MATCH  | playtest.exe usepath STY
+MATCH  | clocktest.exe api
+MATCH  | clocktest.exe STY clockseg
+MATCH  | clocktest.exe STY clockcfg
+DIFF   | rmidtest.exe                                                 | needs a prefix without gm.dls (and no SoundFont); then one line: where a broken file's stream stands
+MATCH  | edgetest.exe init
+MATCH  | edgetest.exe ports
+MATCH  | edgetest.exe ptrs
+MATCH  | edgetest.exe sendpmsg
+MATCH  | edgetest.exe otherpath
+MATCH  | edgetest.exe retired
+MATCH  | segtest.exe zombie STY
+MATCH  | tooltest.exe STY
+MATCH  | vertest.exe

@@ -167,6 +167,8 @@ if [ -f "$GT/params.bin" ]; then
         [ -f "$GT/fx_$fx.bin" ] && "$OUT/test_fx" "$fx" "$GT/fx_$fx.bin"
     done
     "$OUT/test_alrv" -p "$GT" env00 env01 env02 env07 env12 env19 env22 env25 pan_mix pan_mix2 pan_r30 pan_l60 | tail -1
+    GT_SAID=
+else GT_SAID=" (but not against ALchemy's captures: no REAL_GT)"
 fi
 
-echo "reAL native ASan + UBSan suite: all passed"
+echo "reAL native ASan + UBSan suite: all passed$GT_SAID"
