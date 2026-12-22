@@ -5,9 +5,10 @@
  * pitch and an "Eq" (0 dull to 1), with the level's walls handed over for occlusion and reflections.  Here a source is
  * one of reAL's own buffers with 3D control, so it goes through the same mixer, HRTF and speaker panning as the rest.
  *
- * Meant to answer as Aureal's a3dapi.dll 3.3.677 does (tests/a3dtest.c).  Compared with it so far: the calls before
- * and at Init, the root's getters and the listener's left-handed orientation.  Not yet: the sources, and with them the
- * rules below, the matrices and the geometry.  Worked out once a frame, in Flush:
+ * Answers as Aureal's a3dapi.dll 3.02 does on Windows 11 without its card (tests/a3dtest.c nocoop) in the root's
+ * calls, the listener, the matrices and the geometry's, but for what says that there is a card: here there is one, with
+ * reflections.  That DLL makes no source there, so the sources and the rules below are the re-a3d-api
+ * reconstruction's, not measured.  Worked out once a frame, in Flush:
  *   distance   gain = min / (min + scale (d - min)), scale the root's times the source's; past max it holds, or is
  *              silent with A3D_MUTE
  *   Eq         the product of the root's, the source's (each through a polynomial) and the distance's,
@@ -38,7 +39,7 @@ G(IID_A3dMaterial,  0xc398e565, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0x
 
 #define ERR(n) ((HRESULT)(0x80040000u | (n)))
 enum { E_CREATEBUF = 10, E_NODATA = 15, E_PLAY = 17, E_STOP = 18, E_NEEDFMT = 19, E_NOTSOURCE = 21, E_OUTSIDE = 26, E_NOBEGIN = 28,
-       E_BADBEGIN = 29, E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75 };
+       E_BADBEGIN = 29, E_UNIMPL = 55, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75, E_NORMAL = 27 };
 enum { F_REFLECT = 2, F_DIRECT = 8, F_OCCLUDE = 0x40 };                 /* features */
 enum { RM_MONO = 1, RM_REFLECT = 4, RM_OCCLUDE = 8, RM_NATIVE = 0x20 }; /* a source's render mode */
 enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_WAITING = 0x1000 };
@@ -65,7 +66,7 @@ struct a3d_source {
     float audibility, alpha;
     DWORD set_rate;             /* what the buffer was last given */
     LONG set_vol;
-    BOOL placed;
+    BOOL placed, by_ang;        /* by_ang: the orientation was given as angles */
 };
 typedef struct a3d_material { const void *vtbl; LONG ref; float refl[2], trans[2]; char name[64]; } a3d_material;
 typedef struct a3d_list { const void *vtbl; LONG ref; } a3d_list;
@@ -84,14 +85,15 @@ struct a3d_root {
     DWORD fallback;
     /* the listener, within its matrix */
     float lpos[3], lvel[3], lfront[3], lup[3], lang[3], lmat[16];
+    BOOL by_ang;
     /* geometry */
     float stack[DEPTH][16];
     int depth;
-    DWORD enabled, occl_mode, refl_mode, rmode, refl_every, occl_every;
+    DWORD enabled, rmode, refl_every, occl_every;
     float gscale, dlscale, bloat, opening;
     DWORD begin;
     int per, nv;
-    a3d_material *mat;
+    float refl[2], trans[2];    /* the material bound */
     UINT32 polys, last_polys, frames;
     DWORD said;
 };
@@ -461,22 +463,45 @@ static HRESULT WINAPI IF##_Get##NAME##3fv(void *p_, float *v) { return v ? IF##_
 #define a3d_source_(p) S(p)
 VEC3(src, a3d_source, Position, pos, NATIVE_OK)
 VEC3(src, a3d_source, Velocity, vel, NATIVE_OK)
-/* the angles are kept as given; the vectors they stand for: heading about y, pitch about x, roll about z, degrees */
+/* the angles' vectors: heading about y, pitch about x, roll about z, degrees; at 0 0 0 front is +z left-handed and -z
+ * right-handed.  (measured, both: tests/a3dtest.c) */
 static void angles(const float *a, float *f, float *u, DWORD left)
 {
     const float d = 0.017453293f, ch = cosf(a[0] * d), sh = sinf(a[0] * d), cp = cosf(a[1] * d), sp = sinf(a[1] * d),
-                cr = cosf(a[2] * d), sr = sinf(a[2] * d), z = left ? 1.0f : -1.0f;
-    set3(f, sh * cp, -sp, z * ch * cp);
-    set3(u, sh * sp * cr - ch * sr, cp * cr, z * (ch * sp * cr + sh * sr));
+                cr = cosf(a[2] * d), sr = sinf(a[2] * d), k = left ? 1.0f : -1.0f;
+    set3(f, k * sh * cp, k * -sp, k * ch * cp);
+    set3(u, sh * sp * cr - ch * sr, cp * cr, ch * sp * cr + sh * sr);
+}
+/* and back, for the getters of an orientation given as vectors (or not at all).  Aureal's gives a front along x
+ * heading 0, a roll of 90 degrees or more too little, and left-handed the pitch and the roll the other way round than its
+ * setter takes them; with the fixes what is read is what sets the same vectors.  (straight ahead reads 360 left-handed) */
+static void unangles(const float *f, const float *u, float *a, DWORD left)
+{
+    const float d = 57.29578f, k = left ? 1.0f : -1.0f, flat = sqrtf(f[0] * f[0] + f[2] * f[2]);
+    float h = f[0] != 0.0f || f[2] != 0.0f ? atan2f(k * f[0], k * f[2]) : 0.0f;
+    float deg = h * d;
+    if (deg < 0.0f || (left && f[0] == 0.0f && f[2] > 0.0f)) deg += 360.0f;
+    if (g_cfg.fixes) {
+        a[0] = deg;
+        a[1] = atan2f(-k * f[1], flat) * d;
+        a[2] = atan2f((u[2] * sinf(h) - u[0] * cosf(h)) * flat, u[1]) * d;
+        return;
+    }
+    const float c[3] = { f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0] };
+    const float side = sqrtf(c[0] * c[0] + c[2] * c[2]);
+    a[0] = f[2] != 0.0f ? deg : 0.0f;
+    a[1] = flat != 0.0f ? atanf(f[1] / flat) * d : 0.0f;
+    a[2] = side != 0.0f ? atanf(c[1] / side) * d : 0.0f;
 }
 static HRESULT WINAPI src_SetOrientationAngles3f(void *p_, float h, float p, float b)
-{ a3d_source *s = S(p_); set3(s->ang, h, p, b); angles(s->ang, s->front, s->up, s->root ? s->root->cs_hand : 0); return NATIVE_OK; }
+{ a3d_source *s = S(p_); set3(s->ang, h, p, b); s->by_ang = TRUE; angles(s->ang, s->front, s->up, s->root ? s->root->cs_hand : 0); return NATIVE_OK; }
 static HRESULT WINAPI src_GetOrientationAngles3f(void *p_, float *h, float *p, float *b)
-{ if (!h || !p || !b) return E_POINTER; *h = S(p_)->ang[0]; *p = S(p_)->ang[1]; *b = S(p_)->ang[2]; return S_OK; }
+{ a3d_source *s = S(p_); if (!h || !p || !b) return E_POINTER; if (!s->by_ang) unangles(s->front, s->up, s->ang, s->root ? s->root->cs_hand : 0);
+  *h = s->ang[0]; *p = s->ang[1]; *b = s->ang[2]; return S_OK; }
 static HRESULT WINAPI src_SetOrientationAngles3fv(void *p_, float *v) { return v ? src_SetOrientationAngles3f(p_, v[0], v[1], v[2]) : E_POINTER; }
 static HRESULT WINAPI src_GetOrientationAngles3fv(void *p_, float *v) { return v ? src_GetOrientationAngles3f(p_, v, v + 1, v + 2) : E_POINTER; }
 static HRESULT WINAPI src_SetOrientation6f(void *p_, float a, float b, float c, float d, float e, float f)
-{ a3d_source *s = S(p_); set3(s->front, a, b, c); set3(s->up, d, e, f); return NATIVE_OK; }
+{ a3d_source *s = S(p_); s->by_ang = FALSE; set3(s->front, a, b, c); set3(s->up, d, e, f); return NATIVE_OK; }
 static HRESULT WINAPI src_GetOrientation6f(void *p_, float *a, float *b, float *c, float *d, float *e, float *f)
 { a3d_source *s = S(p_); if (!a || !b || !c || !d || !e || !f) return E_POINTER;
   *a = s->front[0]; *b = s->front[1]; *c = s->front[2]; *d = s->up[0]; *e = s->up[1]; *f = s->up[2]; return S_OK; }
@@ -599,7 +624,7 @@ static HRESULT mat_new(const a3d_material *from, void **out)
     *out = m;
     if (!m) return E_OUTOFMEMORY;
     if (from) *m = *from;
-    else { m->refl[0] = m->refl[1] = 0.85f; m->trans[0] = m->trans[1] = 0.3f; }
+    else m->refl[0] = 1.0f;         /* (all of the sound back, none of it through) */
     m->vtbl = &mat_vtbl;
     m->ref = 1;
     return S_OK;
@@ -651,7 +676,6 @@ static ULONG root_release(a3d_root *r)
     if (n > 0) return n;
     LOG_INFO("A3D: closed");
     root_close(r);
-    if (r->mat) mat_Release(r->mat);
     DeleteCriticalSection(&r->cs);
     HeapFree(GetProcessHeap(), 0, r);
     return 0;
@@ -691,8 +715,8 @@ static HRESULT WINAPI root_GetSoftwareCaps(void *p_, caps_sw *c)
     READY;
     const DWORD n = c->dwSize;
     memset(c, 0, sizeof(*c));
-    c->dwSize = n; c->dwFlags = F_DIRECT; c->dwOutputChannels = 2; c->dwMinSampleRate = 100; c->dwMaxSampleRate = 200000;
-    c->dwMax2DBuffers = c->dwMax3DBuffers = (DWORD)g_cfg.max_voices;
+    c->dwSize = n; c->dwVersion = 20; c->dwFlags = F_DIRECT | F_OCCLUDE; c->dwOutputChannels = 2;     /* (as 3.02's) */
+    c->dwMinSampleRate = 6000; c->dwMaxSampleRate = 100000; c->dwMax2DBuffers = c->dwMax3DBuffers = 64;
     return S_OK;
 }
 static HRESULT WINAPI root_GetHardwareCaps(void *p_, caps_hw *c)
@@ -711,7 +735,6 @@ static HRESULT WINAPI root_Clear(void *p_)
     a3d_root *r = R(p_);
     ENTER(r);
     r->polys = 0;
-    r->begin = 0xffffffffu;
     LEAVE(r);
     return S_OK;
 }
@@ -847,13 +870,14 @@ typedef a3d_root a3d_listener;
 VEC3(lst, a3d_listener, Position, lpos, S_OK)
 VEC3(lst, a3d_listener, Velocity, lvel, S_OK)
 static HRESULT WINAPI lst_SetOrientationAngles3f(void *p_, float h, float p, float b)
-{ a3d_root *r = RL(p_); set3(r->lang, h, p, b); angles(r->lang, r->lfront, r->lup, r->cs_hand); return S_OK; }
+{ a3d_root *r = RL(p_); set3(r->lang, h, p, b); r->by_ang = TRUE; angles(r->lang, r->lfront, r->lup, r->cs_hand); return S_OK; }
 static HRESULT WINAPI lst_GetOrientationAngles3f(void *p_, float *h, float *p, float *b)
-{ a3d_root *r = RL(p_); if (!h || !p || !b) return E_POINTER; *h = r->lang[0]; *p = r->lang[1]; *b = r->lang[2]; return S_OK; }
+{ a3d_root *r = RL(p_); if (!h || !p || !b) return E_POINTER; if (!r->by_ang) unangles(r->lfront, r->lup, r->lang, r->cs_hand);
+  *h = r->lang[0]; *p = r->lang[1]; *b = r->lang[2]; return S_OK; }
 static HRESULT WINAPI lst_SetOrientationAngles3fv(void *p_, float *v) { return v ? lst_SetOrientationAngles3f(p_, v[0], v[1], v[2]) : E_POINTER; }
 static HRESULT WINAPI lst_GetOrientationAngles3fv(void *p_, float *v) { return v ? lst_GetOrientationAngles3f(p_, v, v + 1, v + 2) : E_POINTER; }
 static HRESULT WINAPI lst_SetOrientation6f(void *p_, float a, float b, float c, float d, float e, float f)
-{ a3d_root *r = RL(p_); set3(r->lfront, a, b, c); set3(r->lup, d, e, f); return S_OK; }
+{ a3d_root *r = RL(p_); r->by_ang = FALSE; set3(r->lfront, a, b, c); set3(r->lup, d, e, f); return S_OK; }
 static HRESULT WINAPI lst_GetOrientation6f(void *p_, float *a, float *b, float *c, float *d, float *e, float *f)
 { a3d_root *r = RL(p_); if (!a || !b || !c || !d || !e || !f) return E_POINTER;
   *a = r->lfront[0]; *b = r->lfront[1]; *c = r->lfront[2]; *d = r->lup[0]; *e = r->lup[1]; *f = r->lup[2]; return S_OK; }
@@ -864,7 +888,7 @@ static HRESULT WINAPI geom_QueryInterface(void *p_, REFIID i, void **o) { return
 static ULONG WINAPI geom_AddRef(void *p_) { return InterlockedIncrement(&RG(p_)->ref); }
 static ULONG WINAPI geom_Release(void *p_) { return root_release(RG(p_)); }
 static HRESULT WINAPI geom_Enable(void *p_, DWORD f)
-{ a3d_root *r = RG(p_); LOG_CALL("A3D: geometry %#lx on", f); if (f & ~r->features) return ERR(E_NOTREQ); r->enabled |= f; return S_OK; }
+{ a3d_root *r = RG(p_); LOG_CALL("A3D: geometry %#lx on", f); if (!(f & r->features & (F_REFLECT | F_OCCLUDE))) return ERR(E_NOTSUP); r->enabled |= f; return S_OK; }
 static HRESULT WINAPI geom_Disable(void *p_, DWORD f) { LOG_CALL("A3D: geometry %#lx off", f); RG(p_)->enabled &= ~f; return S_OK; }
 static BOOL WINAPI geom_IsEnabled(void *p_, DWORD f) { return (RG(p_)->enabled & f) != 0; }
 #define a3d_geom_(p) RG(p)
@@ -872,18 +896,25 @@ typedef a3d_root a3d_geom;
 #define DW(NAME, FIELD) \
 static HRESULT WINAPI geom_Set##NAME(void *p_, DWORD v) { RG(p_)->FIELD = v; return S_OK; } \
 static HRESULT WINAPI geom_Get##NAME(void *p_, LPDWORD v) { if (!v) return E_POINTER; *v = RG(p_)->FIELD; return S_OK; }
-DW(OcclusionMode, occl_mode)
-DW(ReflectionMode, refl_mode)
 DW(RenderMode, rmode)
-DW(ReflectionUpdateInterval, refl_every)
-DW(OcclusionUpdateInterval, occl_every)
+#define EVERY(NAME, FIELD) \
+static HRESULT WINAPI geom_Set##NAME(void *p_, DWORD v) { if (!v) return E_INVALIDARG; RG(p_)->FIELD = v; return S_OK; } \
+static HRESULT WINAPI geom_Get##NAME(void *p_, LPDWORD v) { if (!v) return E_POINTER; *v = RG(p_)->FIELD; return S_OK; }
+EVERY(ReflectionUpdateInterval, refl_every)
+EVERY(OcclusionUpdateInterval, occl_every)
+#define NOTDONE(NAME) \
+static HRESULT WINAPI geom_Set##NAME(void *p_, DWORD v) { (void)p_; (void)v; return ERR(E_UNIMPL); } \
+static HRESULT WINAPI geom_Get##NAME(void *p_, LPDWORD v) { (void)p_; (void)v; return ERR(E_UNIMPL); }
+NOTDONE(OcclusionMode)
+NOTDONE(ReflectionMode)
 NUM(geom, a3d_geom, ReflectionGainScale, gscale, 0.0f, BIG, S_OK)
-NUM(geom, a3d_geom, ReflectionDelayScale, dlscale, 0.0f, BIG, S_OK)
 NUM(geom, a3d_geom, PolygonBloatFactor, bloat, 0.0f, BIG, S_OK)
+static HRESULT WINAPI geom_SetReflectionDelayScale(void *p_, float v) { if (v >= 0.0f) RG(p_)->dlscale = v; return S_OK; }  /* (as Aureal's: no error) */
+static HRESULT WINAPI geom_GetReflectionDelayScale(void *p_, float *v) { if (!v) return E_POINTER; *v = RG(p_)->dlscale; return S_OK; }
 #define TOP(r) (r)->stack[(r)->depth]
 static ULONG WINAPI geom_PushMatrix(void *p_)
-{ a3d_root *r = RG(p_); if (r->depth < DEPTH - 1) { memcpy(r->stack[r->depth + 1], TOP(r), 64); r->depth++; } return r->depth; }
-static ULONG WINAPI geom_PopMatrix(void *p_) { a3d_root *r = RG(p_); if (r->depth) r->depth--; return r->depth; }
+{ a3d_root *r = RG(p_); if (r->depth >= DEPTH - 1) return (ULONG)E_FAIL; memcpy(r->stack[r->depth + 1], TOP(r), 64); r->depth++; return S_OK; }
+static ULONG WINAPI geom_PopMatrix(void *p_) { a3d_root *r = RG(p_); if (!r->depth) return (ULONG)E_FAIL; r->depth--; return S_OK; }
 static HRESULT WINAPI geom_LoadIdentity(void *p_) { memcpy(TOP(RG(p_)), s_id, 64); return S_OK; }
 static HRESULT WINAPI geom_LoadMatrix(void *p_, float *m) { if (!m) return E_POINTER; memcpy(TOP(RG(p_)), m, 64); return S_OK; }
 static HRESULT WINAPI geom_GetMatrix(void *p_, float *m) { if (!m) return E_POINTER; memcpy(m, TOP(RG(p_)), 64); return S_OK; }
@@ -924,21 +955,20 @@ static HRESULT WINAPI geom_Vertex3f(void *p_, float x, float y, float z)
 }
 static HRESULT WINAPI geom_Vertex3fv(void *p_, float *v) { return v ? geom_Vertex3f(p_, v[0], v[1], v[2]) : E_POINTER; }
 static HRESULT WINAPI geom_Normal3f(void *p_, float x, float y, float z)
-{ (void)x; (void)y; (void)z; return RG(p_)->begin == 0xffffffffu ? ERR(E_OUTSIDE) : S_OK; }
+{ (void)p_; return x == 0.0f && y == 0.0f && z == 0.0f ? ERR(E_NORMAL) : S_OK; }
 static HRESULT WINAPI geom_Normal3fv(void *p_, float *v) { return v ? geom_Normal3f(p_, v[0], v[1], v[2]) : E_POINTER; }
 static HRESULT WINAPI geom_Tag(void *p_, DWORD t) { (void)p_; (void)t; return S_OK; }
 static HRESULT WINAPI geom_SetOpeningFactorf(void *p_, float v) { RG(p_)->opening = v; return S_OK; }
 static HRESULT WINAPI geom_SetOpeningFactorfv(void *p_, float *v) { return v ? geom_SetOpeningFactorf(p_, *v) : E_POINTER; }
 static HRESULT WINAPI geom_NewMaterial(void *p_, void **out) { (void)p_; return out ? mat_new(NULL, out) : E_POINTER; }
-static HRESULT WINAPI geom_BindMaterial(void *p_, void *m)
+static HRESULT WINAPI geom_BindMaterial(void *p_, void *m)     /* (its values as they are now, not the object; NULL is a fault in Aureal's) */
 {
     a3d_root *r = RG(p_);
-    if (m) mat_AddRef(m);
+    if (!m) return E_POINTER;
     ENTER(r);
-    a3d_material *old = r->mat;
-    r->mat = m;
+    memcpy(r->refl, M(m)->refl, sizeof(r->refl));
+    memcpy(r->trans, M(m)->trans, sizeof(r->trans));
     LEAVE(r);
-    if (old) mat_Release(old);
     return S_OK;
 }
 static HRESULT WINAPI geom_NewList(void *p_, void **out)
@@ -1010,9 +1040,8 @@ HRESULT rl_a3d_create(REFIID iid, void **out)
     r->ref = 1;
     InitializeCriticalSection(&r->cs);
     r->out_gain = r->units = r->doppler = r->dscale = r->eq = r->eq_curve = r->hf = r->gscale = r->dlscale = 1.0f;
-    r->max_delay = 0.3f; r->bias = 0.5f; r->bloat = 0.0f; r->coop = 1;
+    r->max_delay = 0.3f; r->bias = 0.5f; r->bloat = 1.0f; r->refl_every = 2; r->occl_every = 1; r->coop = 1;
     r->rmode = F_REFLECT | F_OCCLUDE;
-    r->begin = 0xffffffffu;
     r->lfront[2] = -1.0f; r->lup[1] = 1.0f;
     memcpy(r->stack[0], s_id, 64); memcpy(r->lmat, s_id, 64);
     HRESULT hr = root_qi(r, iid, out);
