@@ -71,6 +71,7 @@ static ULONG buf_release(rl_buffer *b, int k)
 
     LOG_CALL("Buffer[%d] destroyed", This->id);
     rl_device *dev = rl_buffer_lock(This);
+    rl_device_echo_drop(dev, This);
     if (This->in_play_list) rl_device_stop_voice(dev, This);
     list_remove_all(dev, This);
     if (!This->is_primary) {

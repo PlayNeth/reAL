@@ -26,7 +26,7 @@ if [ -z "$CC" ]; then
     fi
 fi
 
-SRCS="src/dllmain.c src/midihook.c src/waveout.c src/wavecore.c src/config.c src/log.c src/refused.c src/dsound.c src/buffer.c src/fx.c src/device.c src/mixcore.c src/spatial.c src/reverb.c src/virt.c src/alrv.c src/hrtf.c src/hrtf_builtin.c"
+SRCS="src/dllmain.c src/midihook.c src/waveout.c src/wavecore.c src/config.c src/log.c src/refused.c src/dsound.c src/buffer.c src/fx.c src/device.c src/mixcore.c src/echo.c src/spatial.c src/reverb.c src/virt.c src/alrv.c src/hrtf.c src/hrtf_builtin.c"
 # ported parameter code that reproduces ALchemy's float rounding, and A3D's, which is given a game's floats as they are
 # (NaN too): no -ffast-math
 EXACT_SRCS="src/speakers.c src/cmss3.c src/alrv_params.c src/eax.c src/eax4fx.c src/eax4dsp.c src/a3d.c"
@@ -276,6 +276,9 @@ if command -v cc >/dev/null 2>&1; then
     # the built-in HRTF set (hrtf=builtin)
     cc -O1 -g -std=gnu11 -Wall -o build/test_hrtf tests/test_hrtf.c src/hrtf.c src/hrtf_builtin.c -lm
     ./build/test_hrtf
+    # A3D's reflections (the HRTF set and the speakers they go to are compiled in)
+    cc -O1 -g -std=gnu11 -Wall -o build/test_echo tests/test_echo.c src/echo.c src/hrtf.c src/hrtf_builtin.c src/spatial.c src/speakers.c src/mixcore.c src/cmss3.c src/virt.c -lm
+    ./build/test_echo
     # SOFA files as HRTF sets: SOFA_TESTS=<libmysofa>/tests ./build.sh loads the SOFA files there
     mkdir -p build/native
     for f in src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhead.c src/sofa/hdf/gcol.c \

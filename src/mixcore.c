@@ -604,7 +604,7 @@ int rl_mix_no_idle;
 
 static int voice_inaudible(const rl_voice *v, float *const *sends, int mono)
 {
-    if (rl_mix_no_idle || v->xfade_left) return 0;
+    if (rl_mix_no_idle || v->xfade_left || v->tap) return 0;
     if (v->gain[0] != 0.0f || v->cur_gain[0] != 0.0f) return 0;
     if (!mono && (v->gain[1] != 0.0f || v->cur_gain[1] != 0.0f)) return 0;
     for (int k = 0; k < RL_SENDS; k++)          /* (as the mixer counts a send active) */
@@ -815,6 +815,10 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
             }
 #endif
             for (; i < n; i++) L[i] = R[i] = 0.5f * (L[i] + R[i]);
+        }
+        if (v->tap) {
+            for (uint32_t i = 0; i < n; i++) v->tap[i] = 0.5f * (L[i] + R[i]);
+            v->tap += n;
         }
         /* effect sends: the mono sum, through each send's HF filter */
         for (int j = 0; j < ns; j++) {

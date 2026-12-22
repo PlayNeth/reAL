@@ -7,7 +7,7 @@
  *
  * Answers as Aureal's a3dapi.dll 3.02 does on Windows 11 without its card (tests/a3dtest.c nocoop) in the root's
  * calls, the listener, the matrices and the geometry's, but for what says that there is a card: here there is one, with
- * reflections.  That DLL makes no source there, so the sources and the rules below are the re-a3d-api
+ * occlusion and reflections.  That DLL makes no source there, so the sources and the rules below are the re-a3d-api
  * reconstruction's, not measured.  Worked out once a frame, in Flush:
  *   distance   gain = min / (min + scale (d - min)), scale the root's times the source's; past max it holds, or is
  *              silent with A3D_MUTE
@@ -17,12 +17,13 @@
  *   occlusion  the line from the listener to the sound against the polygons: where one is in the way the gain and the
  *              high frequencies are its material's transmittance (the latter through the Eq's polynomial), reached over
  *              half a second, or at once for a sound that starts
+ *   reflections  each polygon that would show the sound as a mirror does gives one, up to 16: from where the image is,
+ *              its material's reflectance times the image's own distance gain and Eq, later by the way's extra length
+ *              (15 times a second at most; echo.c plays them)
  * What is set between two Flushes waits for the second, a Play too.
  *
  * Polygons stay from one Flush to the next until Clear.  A list records them once, to be called after each Clear (as
- * Unreal does, one for each surface of the level).
- *
- * Not yet: reflections.  The feature is reported (a game may leave A3D without it), and changes nothing. */
+ * Unreal does, one for each surface of the level). */
 #define COBJMACROS
 #include <math.h>
 #include <stdio.h>
@@ -48,7 +49,7 @@ enum { E_CREATEBUF = 10, E_NODATA = 15, E_STOP = 18, E_NEEDFMT = 19, E_NOTSOURCE
 enum { E_MEMORY = 1, E_BOXLATE = 67, E_LISTCLOSED = 72, E_LISTNOTBEGUN = 73 };
 enum { F_REFLECT = 2, F_DIRECT = 8, F_OCCLUDE = 0x40 };                 /* features */
 enum { RM_MONO = 1, RM_REFLECT = 4, RM_OCCLUDE = 8, RM_NATIVE = 0x20 }; /* a source's render mode */
-enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_WAITING = 0x1000 };
+enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_REFLECTION = 8, ST_WAITING = 0x1000 };
 enum { P_IDLE, P_PENDING, P_PLAYING };
 
 typedef struct a3d_root a3d_root;
@@ -59,10 +60,11 @@ typedef struct a3d_list a3d_list;
 enum { EL_MATERIAL, EL_LIST, EL_TRI = 3, EL_QUAD = 4 };
 #define EL_SUB 0x80000000u
 #define EL_NO_OCCLUDE 1
+#define EL_NO_REFLECT 2
 typedef struct {
     DWORD kind;
     union {
-        struct { float v[4][3], n[3], open; const float *open_at; DWORD flags; } p;    /* (open_at: read at each Flush) */
+        struct { float v[4][3], n[3], open; const float *open_at; DWORD flags, tag; } p;    /* (open_at: read at each Flush) */
         float mat[4];           /* reflectance, transmittance: gain and high frequencies */
         a3d_list *list;         /* (referenced) */
     };
@@ -90,6 +92,11 @@ struct a3d_source {
     a3d_list *occ_list;         /* the wall of the last time, looked at first (fixes=false) */
     UINT32 occ_at;
     float occ_mat[4];
+    rl_echo_to echo[RL_ECHOES]; /* the reflections it has, each in its place while its polygon gives one */
+    struct { DWORD tag; UINT32 at; } wall[RL_ECHOES];
+    UINT32 echo_id;
+    int echoes;
+    float heard[2];             /* the last walk's faintest and loudest (fixes=false) */
     DWORD set_rate;             /* what the buffer was last given */
     LONG set_vol, set_pan;
     BOOL by_ang;                /* the orientation was given as angles */
@@ -103,6 +110,7 @@ struct a3d_list {
     a3d_els els;
     UINT32 at;                  /* where in the root's recording it began */
     BOOL recording, begun, ended, failed, called;
+    UINT32 seen;                /* the last walk for reflections that came by (fixes=false) */
 };
 #define DEPTH 32
 struct a3d_root {
@@ -129,7 +137,8 @@ struct a3d_root {
     int per, nv;
     float v[4][3];              /* the polygon being given */
     const float *open_at;
-    DWORD pflags;
+    DWORD pflags, tag;
+    UINT32 walks;
     a3d_els geo, rec;           /* what is there, and what is being recorded into lists */
     int recording;
     a3d_list *lists;
@@ -180,6 +189,8 @@ static void unit(float *v)
     if (n > 0.0f) { v[0] /= n; v[1] /= n; v[2] /= n; }
 }
 
+typedef struct { float pos[3], vel[3], front[3], up[3], right[3]; } a3d_ears;
+
 /* ---------------------------------------------------------------- occlusion */
 
 static a3d_el *el_add(a3d_els *g, DWORD kind)
@@ -221,6 +232,20 @@ static BOOL hit(const float *l, const float *to, const a3d_el *e)
            ((e->kind & ~EL_SUB) == EL_QUAD && within(q, e->p.v[0], e->p.v[2], e->p.v[3], i, j, TRUE));
 }
 
+/* how far open the polygon at *i is where the line goes through it: its openings come after it.  *i on to the one hit */
+static float opening(const a3d_root *r, const float *l, const float *to, const a3d_els *g, UINT32 *i)
+{
+    float open = 0.0f;
+    for (UINT32 k = *i + 1; k < g->n && open <= 0.0f && (g->e[k].kind == (EL_SUB | EL_TRI) || g->e[k].kind == (EL_SUB | EL_QUAD)); k++) {
+        const a3d_el *o = &g->e[k];
+        if (!hit(l, to, o)) continue;
+        open = o->p.open_at ? *o->p.open_at : o->p.open;
+        if (r->version < 4) open = 1.0f - open;                 /* (IA3d3's is 1 for closed) */
+        open = open > 1.0f ? 1.0f : open;
+        *i = k;
+    }
+    return open;
+}
 /* A walk along the geometry.  Aureal's takes the first polygon in the way as given, not the nearest, and stops: with two
  * materials it depends on the order.  Behind an open part the walk goes on, and if nothing else is hit the opening's
  * factor is the gain: a door just opening lets less through than when closed.  With the fixes, of all that is in the way
@@ -239,16 +264,8 @@ static BOOL walk(a3d_walk *w, const a3d_els *g, UINT32 from, UINT32 end, a3d_lis
         if (!(what & W_OWN)) continue;
         if (e->kind == EL_MATERIAL) { memcpy(w->mat, e->mat, sizeof(w->mat)); continue; }
         if ((e->kind != EL_TRI && e->kind != EL_QUAD) || e->p.flags & EL_NO_OCCLUDE || !hit(w->l, w->to, e)) continue;
-        float open = 0.0f;                                      /* how far, where there is an opening */
         const UINT32 wall = i;
-        for (UINT32 k = i + 1; k < g->n && open <= 0.0f && (g->e[k].kind == (EL_SUB | EL_TRI) || g->e[k].kind == (EL_SUB | EL_QUAD)); k++) {
-            const a3d_el *o = &g->e[k];
-            if (!hit(w->l, w->to, o)) continue;
-            open = o->p.open_at ? *o->p.open_at : o->p.open;
-            if (w->r->version < 4) open = 1.0f - open;          /* (IA3d3's is 1 for closed) */
-            open = open > 1.0f ? 1.0f : open;
-            i = k;
-        }
+        float open = opening(w->r, w->l, w->to, g, &i);
         if (g_cfg.fixes) {
             open = open > 0.0f ? open : 0.0f;
             for (int k = 0; k < 2; k++) {
@@ -292,22 +309,16 @@ static void occlude(a3d_root *r, a3d_source *s, const float *l, const float *to)
 }
 /* the occlusion of this frame: the walk when it is due, and the way there.  due: 33 ms since the last ones.  (Aureal's
  * starts a sound that comes in between as if nothing were in the way, and takes the length of one frame for the rest) */
-static void source_occlude(a3d_root *r, a3d_source *s, const float *l, const float *to, BOOL due)
+static void source_occlude(a3d_root *r, a3d_source *s, const float *l, const float *to, BOOL due, UINT32 pass)
 {
     if (!(r->enabled & F_OCCLUDE) || !(s->render & RM_OCCLUDE)) {
         for (int k = 0; k < 2; k++) { s->occ[k] = s->occ_to[k] = 1.0f; s->occ_rate[k] = 0.0f; }
         s->occ_factor = 0.0f;
         return;
     }
-    if (s->play == P_IDLE) return;
-    if (due && s->play == P_PLAYING && !s->looping) {           /* (over: left as it is) */
-        DWORD st = 0;
-        IDirectSoundBuffer_GetStatus(s->buf, &st);
-        if (!(st & DSBSTATUS_PLAYING)) return;
-    }
     const float was[2] = { s->occ_to[0], s->occ_to[1] };
     const BOOL start = s->play == P_PENDING;
-    if ((due && ++s->traces % r->occl_every == 0) || (start && g_cfg.fixes)) occlude(r, s, l, to);
+    if ((due && (pass + 1) % r->occl_every == 0) || (start && g_cfg.fixes)) occlude(r, s, l, to);
     for (int k = 0; k < 2; k++) {
         if (start) { s->occ[k] = s->occ_to[k]; s->occ_rate[k] = 0.0f; continue; }
         if (s->occ_to[k] != was[k]) { s->occ_rate[k] = 2.0f * (s->occ_to[k] - s->occ[k]); s->occ_dt[k] = r->dt; }
@@ -316,6 +327,187 @@ static void source_occlude(a3d_root *r, a3d_source *s, const float *l, const flo
         if (s->occ_rate[k] > 0.0f ? s->occ[k] >= s->occ_to[k] : s->occ[k] <= s->occ_to[k]) { s->occ[k] = s->occ_to[k]; s->occ_rate[k] = 0.0f; }
     }
 }
+
+/* ---------------------------------------------------------------- reflections */
+
+/* how loud at a distance, and its high frequencies */
+static void distance(const a3d_root *r, const a3d_source *s, float d, float *gain, float *hf)
+{
+    const float k = r->dscale * s->dscale;
+    *gain = *hf = 1.0f;
+    if (!(d > s->dmin) || k == 0.0f) return;
+    if (d > s->dmax) {
+        if (s->dmode) { *gain = *hf = 0.0f; return; }
+        d = s->dmax > s->dmin ? s->dmax : s->dmin;              /* (a maximum below the minimum: no roll-off) */
+    }
+    *gain = s->dmin / ((d - s->dmin) * k + s->dmin);
+    *hf = 1.0f - (d - s->dmin) * k / (17.0f * s->dmin + d);
+}
+static float clamp01(float x) { return x > 0.0f ? x < 1.0f ? x : 1.0f : 0.0f; }     /* (NaN: 0) */
+
+/* A polygon sends back what reaches it as if the sound were behind it, as far away on the other side: a mirror image of
+ * it, heard when the line to it goes through the polygon.  The 16 most audible are played.
+ * Aureal's sorts them only roughly, into ten bins over the range of the last time, and past 16 takes them as given; it
+ * tells them apart by the game's Tag alone, so that of polygons with no Tag only one is heard; an open door sends back
+ * as much as a closed one; a sound that starts has none until the next walk, up to a fifteenth of a second; and they
+ * stay clear where the root's Eq makes all else dull (under water).  With the fixes none of that is so. */
+typedef struct { DWORD tag; UINT32 at; float p[3], d, gain, hf, heard; } a3d_image;
+#define BINS 10
+typedef struct {
+    a3d_root *r; a3d_source *s;
+    const float *l, *src;       /* the listener, and the sound */
+    float mat[4], tint[2];
+    UINT32 at;                  /* polygons gone by */
+    a3d_image im[BINS][RL_ECHOES];      /* (with the fixes: the first row, loudest first) */
+    int n[BINS];
+    float lo, scale, heard[2];
+} a3d_mirror;
+
+static void image_add(a3d_mirror *w, const a3d_image *m)
+{
+    if (g_cfg.fixes) {
+        a3d_image *a = w->im[0];
+        int n = w->n[0], k;
+        for (k = 0; k < n; k++) {                               /* (on the edge of two halves of a wall: one of them) */
+            const float d[3] = { a[k].p[0] - m->p[0], a[k].p[1] - m->p[1], a[k].p[2] - m->p[2] };
+            if (dot(d, d) > 0.000001f * m->d * m->d) continue;
+            if (a[k].heard >= m->heard) return;
+            memmove(a + k, a + k + 1, (n - k - 1) * sizeof(*a));
+            n--;
+            break;
+        }
+        for (k = n; k > 0 && a[k - 1].heard < m->heard; k--) { }
+        if (k < RL_ECHOES) {
+            if (n == RL_ECHOES) n--;
+            memmove(a + k + 1, a + k, (n - k) * sizeof(*a));
+            a[k] = *m;
+            n++;
+        }
+        w->n[0] = n;
+        return;
+    }
+    if (m->heard < w->heard[0]) w->heard[0] = m->heard;
+    else if (m->heard > w->heard[1]) w->heard[1] = m->heard;
+    int b = (int)((m->heard - w->lo) * w->scale);
+    b = b < 0 ? 0 : b >= BINS ? BINS - 1 : b;
+    if (w->n[b] < RL_ECHOES) w->im[b][w->n[b]++] = *m;
+}
+static void mirror(a3d_mirror *w, const a3d_els *g, int what)
+{
+    const a3d_root *r = w->r;
+    const a3d_source *s = w->s;
+    /* (PolygonBloatFactor: only whether a polygon counts is asked of an image nearer to it, or farther) */
+    const float far_ = r->bloat == 0.0f ? 1e38f : r->bloat <= 1.0f ? 2.0f / r->bloat : 1.0f / r->bloat + 1.0f;
+    for (UINT32 i = 0; i < g->n; i++) {
+        const a3d_el *e = &g->e[i];
+        if (e->kind == EL_LIST) {
+            if (!(what & W_LISTS) || (!g_cfg.fixes && e->list->seen == r->walks)) continue;
+            e->list->seen = r->walks;
+            mirror(w, &e->list->els, W_OWN);
+            continue;
+        }
+        if (!(what & W_OWN)) continue;
+        if (e->kind == EL_MATERIAL) { memcpy(w->mat, e->mat, sizeof(w->mat)); continue; }
+        if (e->kind != EL_TRI && e->kind != EL_QUAD) continue;
+        w->at++;
+        if (e->p.flags & EL_NO_REFLECT) continue;
+        const float *n = e->p.n, *v = e->p.v[0], h = (w->src[0] - v[0]) * n[0] + (w->src[1] - v[1]) * n[1] + (w->src[2] - v[2]) * n[2];
+        float to[3], back = w->mat[0];
+        a3d_image m = { .tag = e->p.tag, .at = w->at };
+        for (int k = 0; k < 3; k++) {
+            m.p[k] = w->src[k] - 2.0f * h * n[k] - w->l[k];
+            to[k] = w->src[k] - far_ * h * n[k] - w->l[k];
+        }
+        if (!hit(w->l, to, e)) continue;
+        if (g_cfg.fixes) back *= 1.0f - clamp01(opening(r, w->l, to, g, &i));
+        m.d = sqrtf(dot(m.p, m.p));
+        float dg, dh;
+        distance(r, s, m.d, &dg, &dh);
+        m.gain = clamp01(s->rgain * r->gscale * r->out_gain * back * dg * s->gain * w->tint[0]);
+        m.hf = clamp01(w->mat[1] * dh * s->eq_curve * w->tint[1] * (g_cfg.fixes ? r->eq_curve : 1.0f));
+        m.heard = 0.5f * m.gain + 0.5f * m.hf;
+        if (g_cfg.fixes && !(m.gain > 0.00001f)) continue;
+        image_add(w, &m);
+    }
+}
+static void echoes_off(a3d_source *s)
+{
+    for (int k = 0; k < RL_ECHOES; k++) s->echo[k].on = 0;
+    s->echoes = 0;
+}
+/* the reflections of a sound at l + to, d away */
+static void reflect(a3d_root *r, a3d_source *s, const a3d_ears *l, const float *to, float d)
+{
+    static a3d_mirror w;                                        /* (large; one at a time, under the lock) */
+    const float src[3] = { l->pos[0] + to[0], l->pos[1] + to[1], l->pos[2] + to[2] };
+    memset(w.n, 0, sizeof(w.n));
+    w.r = r; w.s = s; w.l = l->pos; w.src = src; w.at = 0;
+    for (int k = 0; k < 2; k++) w.tint[k] = s->occ[k] * 0.65f + 0.35f;  /* (less behind a wall, though not by that wall) */
+    r->walks++;
+    if (g_cfg.fixes) {
+        memcpy(w.mat, r->first, sizeof(w.mat));
+        mirror(&w, &r->geo, W_OWN | W_LISTS);
+    } else {
+        w.heard[0] = 1.0f; w.heard[1] = 0.0f;
+        w.lo = s->heard[0];
+        w.scale = s->heard[1] > s->heard[0] ? BINS / (s->heard[1] - s->heard[0]) : BINS;
+        memcpy(w.mat, r->walked, sizeof(w.mat));
+        mirror(&w, &r->geo, W_OWN);
+        mirror(&w, &r->geo, W_LISTS);
+        memcpy(r->walked, w.mat, sizeof(w.mat));
+        if (w.heard[1] > w.heard[0]) memcpy(s->heard, w.heard, sizeof(s->heard));
+    }
+
+    /* those that were there keep their places; the others take what is free */
+    const a3d_image *take[RL_ECHOES], *in[RL_ECHOES] = { NULL };
+    int n = 0;
+    for (int b = BINS - 1; b >= 0; b--) for (int k = 0; k < w.n[b] && n < RL_ECHOES; k++) {
+        const a3d_image *m = &w.im[b][k];
+        int j;
+        if (!g_cfg.fixes) {
+            for (j = 0; j < RL_ECHOES && s->wall[j].tag != m->tag; j++) { }
+            if (j < RL_ECHOES && in[j]) continue;
+            if (j < RL_ECHOES) in[j] = m;
+        }
+        take[n++] = m;
+    }
+    if (g_cfg.fixes)                                            /* the same polygon, then the same Tag */
+        for (int pass = 0; pass < 2; pass++) for (int k = 0; k < n; k++) for (int j = 0; j < RL_ECHOES && take[k]; j++)
+            if (!in[j] && s->echo[j].on && s->wall[j].tag == take[k]->tag && (pass ? take[k]->tag != 0 : s->wall[j].at == take[k]->at)) {
+                in[j] = take[k];
+                take[k] = NULL;
+            }
+    if (!g_cfg.fixes) for (int k = 0; k < n; k++) for (int j = 0; j < RL_ECHOES; j++) if (in[j] == take[k]) { take[k] = NULL; break; }
+    BOOL new[RL_ECHOES] = { FALSE };
+    for (int k = 0, j = 0; k < n; k++) {
+        if (!take[k]) continue;
+        while (j < RL_ECHOES && in[j]) j++;
+        if (j == RL_ECHOES) break;
+        in[j] = take[k];
+        new[j] = TRUE;
+    }
+    s->echoes = n;
+    LOG_TRACE("A3D: %d reflections", n);
+    for (int j = 0; j < RL_ECHOES; j++) {
+        rl_echo_to *t = &s->echo[j];
+        const a3d_image *m = in[j];
+        if (!m) { t->on = 0; s->wall[j].tag = 0; s->wall[j].at = 0; continue; }
+        if (new[j] || !t->on) t->id = ++s->echo_id;
+        s->wall[j].tag = m->tag; s->wall[j].at = m->at;
+        const float x = dot(m->p, l->right), y = dot(m->p, l->up), z = dot(m->p, l->front);
+        const float a = atan2f(x, z) * 57.29578f, late = s->rdelay * r->dlscale * (m->d - d) / (340.5f * r->units);
+        t->az = a < 0.0f ? a + 360.0f : a;
+        t->el = atan2f(y, sqrtf(x * x + z * z)) * 57.29578f;
+        t->dist = m->d / r->units;
+        t->delay = late > 0.0f ? late < r->max_delay ? late : r->max_delay : 0.0f;
+        t->gain = m->gain;
+        t->alpha = 1.0f - m->hf < 0.99f ? 1.0f - m->hf : 0.99f;
+        t->on = 1;
+        LOG_TRACE("A3D: reflection %d%s: tag %lu, %.2f away at %.1f %.1f, %.2f ms late, gain %.4f, damping %.4f", j, new[j] ? " new" : "",
+                  (unsigned long)m->tag, m->d, t->az, t->el, t->delay * 1000.0f, t->gain, t->alpha);
+    }
+}
+
 static LONGLONG now_us(void)
 {
     static LONGLONG f;
@@ -327,7 +519,6 @@ static LONGLONG now_us(void)
 
 /* ---------------------------------------------------------------- a frame */
 
-typedef struct { float pos[3], vel[3], front[3], up[3], right[3]; } a3d_ears;
 /* everything of a source worked out and given to its buffer.  Root locked */
 static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL due)
 {
@@ -346,23 +537,25 @@ static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL du
     float to[3] = { pos[0] - lp[0], pos[1] - lp[1], pos[2] - lp[2] };
     const float d = sqrtf(dot(to, to));
     float dist = 1.0f, deq = 1.0f, cone = 1.0f, dop = 1.0f, occ[2] = { 1.0f, 1.0f };
+    BOOL set_echoes = FALSE;
     if (!(s->render & RM_NATIVE)) {
         float way[3];                                           /* (the polygons are not relative to the head) */
         for (int k = 0; k < 3; k++) way[k] = rel ? l->right[k] * to[0] + l->up[k] * to[1] + l->front[k] * to[2] * zs : to[k];
-        source_occlude(r, s, l->pos, way, due);
-    }
+        BOOL on = s->play != P_IDLE;
+        if (due && s->play == P_PLAYING && !s->looping) {       /* (over: left as it is) */
+            DWORD st = 0;
+            IDirectSoundBuffer_GetStatus(s->buf, &st);
+            on = (st & DSBSTATUS_PLAYING) != 0;
+        }
+        const UINT32 pass = s->traces;
+        if (due && on) s->traces++;
+        if (on || !(r->enabled & F_OCCLUDE) || !(s->render & RM_OCCLUDE)) source_occlude(r, s, l->pos, way, due && on, pass);
+        if (!(r->enabled & F_REFLECT) || !(s->render & RM_REFLECT)) { set_echoes = s->echoes != 0; echoes_off(s); }
+        else if (on && ((due && pass % r->refl_every == 0) || (s->play == P_PENDING && g_cfg.fixes))) { reflect(r, s, l, way, d); set_echoes = TRUE; }
+    } else if (s->echoes) { echoes_off(s); set_echoes = TRUE; }
     if (!flat) {
         occ[0] = s->occ[0]; occ[1] = s->occ[1];
-        const float k = r->dscale * s->dscale;
-        if (d > s->dmin && k != 0.0f) {
-            float x = d;
-            const float far_ = s->dmax > s->dmin ? s->dmax : s->dmin;    /* (a maximum below the minimum: no roll-off) */
-            if (x > s->dmax) { if (s->dmode) dist = deq = 0.0f; x = far_; }
-            if (dist != 0.0f) {
-                dist = s->dmin / ((x - s->dmin) * k + s->dmin);
-                deq = 1.0f - (x - s->dmin) * k / (17.0f * s->dmin + x);
-            }
-        }
+        distance(r, s, d, &dist, &deq);
         if (s->cone_gain < 1.0f && d > 0.0f) {                  /* (the angles are half ones: 0 to 180) */
             const float n = sqrtf(dot(front, front));
             float c = n > 0.0f ? -dot(front, to) / (n * d) : 1.0f;
@@ -412,6 +605,9 @@ static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL du
     if (b) {
         rl_device *dev = rl_buffer_lock(b);
         b->a3d_alpha = alpha;
+        /* (a sound played again once over: what still sounds of the last time goes on by itself) */
+        if (s->play == P_PENDING && !b->voice.playing && g_cfg.fixes) rl_device_echo_drop(dev, b);
+        if (set_echoes || s->play == P_PENDING) rl_device_echo_set(dev, b, s->echo);
         if (!s->b3d) rl_buffer_update_gains(b);                 /* (the others at the commit) */
         LeaveCriticalSection(&dev->lock);
     }
@@ -471,9 +667,9 @@ static void frame(a3d_root *r)
         int k = 0;
         for (a3d_source *s = r->sources; s && k < 4; s = s->next)
             if (s->play && ++k)
-                rl_log(2, "A3D:   source at %.2f %.2f %.2f%s gain %.3f pitch %.3f eq %.2f min %.2f max %.0f scale %.2f -> %ld mB, %lu Hz, damping %.2f, through walls %.2f %.2f",
+                rl_log(2, "A3D:   source at %.2f %.2f %.2f%s gain %.3f pitch %.3f eq %.2f min %.2f max %.0f scale %.2f -> %ld mB, %lu Hz, damping %.2f, through walls %.2f %.2f, %d reflections",
                        s->pos[0], s->pos[1], s->pos[2], s->transform ? " (head)" : "", s->gain, s->pitch, s->eq, s->dmin, s->dmax,
-                       s->dscale * r->dscale, (long)s->set_vol, (unsigned long)s->set_rate, s->alpha, s->occ[0], s->occ[1]);
+                       s->dscale * r->dscale, (long)s->set_vol, (unsigned long)s->set_rate, s->alpha, s->occ[0], s->occ[1], s->echoes);
         r->said = now ? now : 1;
         r->frames = 0;
     }
@@ -486,8 +682,17 @@ static void frame(a3d_root *r)
 #define SE(x) do { HRESULT h_ = (x); LEAVE(); return h_; } while (0)
 #define NATIVE_OK (s->render & RM_NATIVE ? ERR(E_NATIVE) : S_OK)
 
+static void source_quiet(a3d_source *s)     /* its reflections, before the sound is stopped */
+{
+    rl_buffer *b = rl_buffer_from_iface(s->buf);
+    if (!b) return;
+    rl_device *dev = rl_buffer_lock(b);
+    rl_device_echo_drop(dev, b);
+    LeaveCriticalSection(&dev->lock);
+}
 static void source_free_data(a3d_source *s)
 {
+    source_quiet(s);
     if (s->buf) IDirectSoundBuffer_Stop(s->buf);
     if (s->b3d) IDirectSound3DBuffer_Release(s->b3d);
     if (s->buf) IDirectSoundBuffer_Release(s->buf);
@@ -648,6 +853,7 @@ static HRESULT WINAPI src_Stop(void *p_)
     SB;
     if (!s->buf) SE(ERR(E_NODATA));
     s->play = P_IDLE;
+    source_quiet(s);
     SE(FAILED(IDirectSoundBuffer_Stop(s->buf)) ? ERR(E_STOP) : S_OK);
 }
 static HRESULT WINAPI src_SetWavePosition(void *p_, DWORD at)
@@ -697,6 +903,12 @@ static HRESULT WINAPI src_GetStatus(void *p_, LPDWORD st)
         DWORD d = 0;
         IDirectSoundBuffer_GetStatus(s->buf, &d);
         if (d & DSBSTATUS_PLAYING) *st = ST_PLAYING | (d & DSBSTATUS_LOOPING ? ST_LOOPING : 0);
+        rl_buffer *b = rl_buffer_from_iface(s->buf);
+        if (b) {                                                /* (they may outlast the sound) */
+            rl_device *dev = rl_buffer_lock(b);
+            if (b->echo && rl_echo_ringing(b->echo)) *st |= ST_REFLECTION;
+            LeaveCriticalSection(&dev->lock);
+        }
     }
     SE(S_OK);
 }
@@ -1138,6 +1350,7 @@ static HRESULT WINAPI root_DuplicateSource(void *p_, void *from, void **out)
         s->ref = 1; s->next = next; s->play = P_IDLE; s->buf = NULL; s->b3d = NULL; s->set_vol = 1; s->set_rate = 0; s->set_pan = 1;
         s->occ[0] = s->occ[1] = s->occ_to[0] = s->occ_to[1] = 1.0f;
         s->occ_rate[0] = s->occ_rate[1] = s->occ_factor = 0.0f; s->occ_list = NULL; s->traces = 0;
+        echoes_off(s); memset(s->wall, 0, sizeof(s->wall)); s->heard[0] = s->heard[1] = 0.0f;
         hr = IDirectSound_DuplicateSoundBuffer(r->ds, o->buf, &s->buf);
         rl_buffer *b = SUCCEEDED(hr) ? rl_buffer_from_iface(s->buf) : NULL;
         if (b) b->is_a3d = TRUE;
@@ -1281,6 +1494,7 @@ static HRESULT WINAPI geom_Vertex3f(void *p_, float x, float y, float z)
     r->nv = 0;
     if (g_cfg.fixes) r->pflags = 0;             /* (Aureal's: once off, off for the rest of the block) */
     if (!(r->rmode & F_OCCLUDE)) r->pflags |= EL_NO_OCCLUDE;
+    if (!(r->rmode & F_REFLECT)) r->pflags |= EL_NO_REFLECT;
     a3d_el *e = el_add(r->recording ? &r->rec : &r->geo, r->begin);
     if (!e) SE(ERR(E_MEMORY));
     memcpy(e->p.v, r->v, sizeof(r->v));
@@ -1288,14 +1502,14 @@ static HRESULT WINAPI geom_Vertex3f(void *p_, float x, float y, float z)
     const float b[3] = { r->v[2][0] - r->v[0][0], r->v[2][1] - r->v[0][1], r->v[2][2] - r->v[0][2] };
     cross(b, a, e->p.n);                        /* (Normal's is not used) */
     unit(e->p.n);
-    e->p.open = r->opening; e->p.open_at = r->open_at; e->p.flags = r->pflags;
+    e->p.open = r->opening; e->p.open_at = r->open_at; e->p.flags = r->pflags; e->p.tag = r->tag;
     SE(S_OK);
 }
 static HRESULT WINAPI geom_Vertex3fv(void *p_, float *v) { return v ? geom_Vertex3f(p_, v[0], v[1], v[2]) : E_POINTER; }
 static HRESULT WINAPI geom_Normal3f(void *p_, float x, float y, float z)
 { (void)p_; return x == 0.0f && y == 0.0f && z == 0.0f ? ERR(E_NORMAL) : S_OK; }
 static HRESULT WINAPI geom_Normal3fv(void *p_, float *v) { return v ? geom_Normal3f(p_, v[0], v[1], v[2]) : E_POINTER; }
-static HRESULT WINAPI geom_Tag(void *p_, DWORD t) { (void)p_; (void)t; return S_OK; }
+static HRESULT WINAPI geom_Tag(void *p_, DWORD t) { RG(p_)->tag = t; return S_OK; }      /* (for the polygons after it: which is which, to the reflections) */
 static HRESULT WINAPI geom_SetOpeningFactorf(void *p_, float v) { RG(p_)->opening = v; RG(p_)->open_at = NULL; return S_OK; }
 static HRESULT WINAPI geom_SetOpeningFactorfv(void *p_, float *v)      /* (the game's own float, read as it is at each Flush) */
 { if (!v) return E_POINTER; RG(p_)->open_at = v; return S_OK; }

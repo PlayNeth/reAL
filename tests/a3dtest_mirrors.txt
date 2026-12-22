@@ -1,0 +1,181 @@
+== fixes=true
+-- nothing
+-- a wall ahead
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
+-- in two triangles, on their common edge
+  0: tag 0, 16.00 away at 0.0 0.0, 35.24 ms late, gain 0.0625, damping 0.4545
+-- too small a wall
+-- past its edge
+-- bloat 4
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
+-- bloat 0.5
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
+-- a wall between
+-- a wall beside
+  0: tag 0, 19.42 away at 281.9 0.0, 42.34 ms late, gain 0.0515, damping 0.5057
+-- one in the way, one beside
+  0: tag 0, 19.42 away at 281.9 0.0, 42.34 ms late, gain 0.0180, damping 0.8270
+-- half of it back
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0307, damping 0.6325
+-- with the scales
+  0: tag 0, 16.28 away at 10.6 0.0, 563.11 ms late, gain 0.0138, damping 0.6325
+-- no later than 0.3 s
+  0: tag 0, 16.28 away at 10.6 0.0, 300.00 ms late, gain 0.0138, damping 0.6325
+-- a polygon only to block
+-- a door in it, open by 0.75
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0077, damping 0.6325
+-- a room
+  0: tag 102, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  1: tag 103, 7.81 away at 36.9 50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  2: tag 101, 17.46 away at 76.8 0.0, 36.61 ms late, gain 0.0286, damping 0.6451
+  3: tag 100, 23.35 away at 279.9 0.0, 53.88 ms late, gain 0.0214, damping 0.6969
+  4: tag 105, 26.17 away at 6.6 0.0, 62.18 ms late, gain 0.0191, damping 0.7167
+  5: tag 104, 34.13 away at 175.0 0.0, 85.56 ms late, gain 0.0146, damping 0.7608
+-- without tags
+  0: tag 0, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  1: tag 0, 7.81 away at 36.9 50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  2: tag 0, 17.46 away at 76.8 0.0, 36.61 ms late, gain 0.0286, damping 0.6451
+  3: tag 0, 23.35 away at 279.9 0.0, 53.88 ms late, gain 0.0214, damping 0.6969
+  4: tag 0, 26.17 away at 6.6 0.0, 62.18 ms late, gain 0.0191, damping 0.7167
+  5: tag 0, 34.13 away at 175.0 0.0, 85.56 ms late, gain 0.0146, damping 0.7608
+-- given the other way round: each in its place
+  0: tag 102, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  1: tag 103, 7.81 away at 36.9 50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  2: tag 101, 17.46 away at 76.8 0.0, 36.61 ms late, gain 0.0286, damping 0.6451
+  3: tag 100, 23.35 away at 279.9 0.0, 53.88 ms late, gain 0.0214, damping 0.6969
+  4: tag 105, 26.17 away at 6.6 0.0, 62.18 ms late, gain 0.0191, damping 0.7167
+  5: tag 104, 34.13 away at 175.0 0.0, 85.56 ms late, gain 0.0146, damping 0.7608
+-- 20 walls, the farthest first
+  0: tag 219, 40.11 away at 4.3 0.0, 103.12 ms late, gain 0.0125, damping 0.7859
+  1: tag 218, 44.10 away at 3.9 0.0, 114.84 ms late, gain 0.0113, damping 0.7998
+  2: tag 217, 48.09 away at 3.6 0.0, 126.56 ms late, gain 0.0104, damping 0.8121
+  3: tag 216, 52.09 away at 3.3 0.0, 138.29 ms late, gain 0.0096, damping 0.8230
+  4: tag 215, 56.08 away at 3.1 0.0, 150.02 ms late, gain 0.0089, damping 0.8326
+  5: tag 214, 60.07 away at 2.9 0.0, 161.75 ms late, gain 0.0083, damping 0.8413
+  6: tag 213, 64.07 away at 2.7 0.0, 173.48 ms late, gain 0.0078, damping 0.8491
+  7: tag 212, 68.07 away at 2.5 0.0, 185.22 ms late, gain 0.0073, damping 0.8562
+  8: tag 211, 72.06 away at 2.4 0.0, 196.95 ms late, gain 0.0069, damping 0.8627
+  9: tag 210, 76.06 away at 2.3 0.0, 208.69 ms late, gain 0.0066, damping 0.8686
+  10: tag 209, 80.06 away at 2.1 0.0, 220.43 ms late, gain 0.0062, damping 0.8740
+  11: tag 208, 84.05 away at 2.0 0.0, 232.17 ms late, gain 0.0059, damping 0.8790
+  12: tag 207, 88.05 away at 2.0 0.0, 243.91 ms late, gain 0.0057, damping 0.8836
+  13: tag 206, 92.05 away at 1.9 0.0, 255.65 ms late, gain 0.0054, damping 0.8878
+  14: tag 205, 96.05 away at 1.8 0.0, 267.39 ms late, gain 0.0052, damping 0.8918
+  15: tag 204, 100.04 away at 1.7 0.0, 279.13 ms late, gain 0.0050, damping 0.8955
+-- a list called twice
+  0: tag 5, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0307, damping 0.6325
+-- relative to a head that looks to the right
+  0: tag 102, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  1: tag 103, 7.81 away at 36.9 50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  2: tag 101, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0307, damping 0.6325
+  3: tag 100, 24.19 away at 172.9 0.0, 56.35 ms late, gain 0.0207, damping 0.7031
+  4: tag 104, 27.29 away at 81.6 0.0, 65.48 ms late, gain 0.0183, damping 0.7239
+  5: tag 105, 33.24 away at 276.9 0.0, 82.94 ms late, gain 0.0150, damping 0.7566
+-- where the head is
+  0: tag 102, 6.00 away at 0.0 -90.0, 17.62 ms late, gain 0.0833, damping 0.4683
+  1: tag 103, 6.00 away at 0.0 90.0, 17.62 ms late, gain 0.0833, damping 0.4683
+  2: tag 101, 20.00 away at 0.0 0.0, 58.74 ms late, gain 0.0250, damping 0.6695
+  3: tag 100, 20.00 away at 180.0 0.0, 58.74 ms late, gain 0.0250, damping 0.6695
+  4: tag 104, 30.00 away at 90.0 0.0, 88.11 ms late, gain 0.0167, damping 0.7398
+  5: tag 105, 30.00 away at 270.0 0.0, 88.11 ms late, gain 0.0167, damping 0.7398
+-- not heard past 15
+  0: tag 102, 6.00 away at 0.0 -90.0, 17.62 ms late, gain 0.0833, damping 0.4683
+  1: tag 103, 6.00 away at 0.0 90.0, 17.62 ms late, gain 0.0833, damping 0.4683
+-- off for the source
+-- off
+-- a dull root, a dull source
+  0: tag 0, 16.28 away at 280.6 0.0, 33.12 ms late, gain 0.0307, damping 0.8906
+made 00000000
+status 9, 8, 0
+released 0
+done
+== fixes=false
+-- nothing
+-- a wall ahead
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
+-- in two triangles, on their common edge
+  0: tag 0, 16.00 away at 0.0 0.0, 35.24 ms late, gain 0.0625, damping 0.4545
+-- too small a wall
+-- past its edge
+-- bloat 4
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
+-- bloat 0.5
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0614, damping 0.4591
+-- a wall between
+-- a wall beside
+  0: tag 0, 19.42 away at 281.9 0.0, 42.34 ms late, gain 0.0515, damping 0.5057
+-- one in the way, one beside
+  0: tag 0, 19.42 away at 281.9 0.0, 42.34 ms late, gain 0.0180, damping 0.8270
+-- half of it back
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0307, damping 0.6325
+-- with the scales
+  0: tag 0, 16.28 away at 10.6 0.0, 563.11 ms late, gain 0.0138, damping 0.6325
+-- no later than 0.3 s
+  0: tag 0, 16.28 away at 10.6 0.0, 300.00 ms late, gain 0.0138, damping 0.6325
+-- a polygon only to block
+-- a door in it, open by 0.75
+  0: tag 0, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0307, damping 0.6325
+-- a room
+  0: tag 102, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  1: tag 103, 7.81 away at 36.9 50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  2: tag 100, 23.35 away at 279.9 0.0, 53.88 ms late, gain 0.0214, damping 0.6969
+  3: tag 101, 17.46 away at 76.8 0.0, 36.61 ms late, gain 0.0286, damping 0.6451
+  4: tag 104, 34.13 away at 175.0 0.0, 85.56 ms late, gain 0.0146, damping 0.7608
+  5: tag 105, 26.17 away at 6.6 0.0, 62.18 ms late, gain 0.0191, damping 0.7167
+-- without tags
+  0: tag 0, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+-- given the other way round: each in its place
+  0: tag 102, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  1: tag 103, 7.81 away at 36.9 50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  2: tag 101, 17.46 away at 76.8 0.0, 36.61 ms late, gain 0.0286, damping 0.6451
+  3: tag 100, 23.35 away at 279.9 0.0, 53.88 ms late, gain 0.0214, damping 0.6969
+  4: tag 105, 26.17 away at 6.6 0.0, 62.18 ms late, gain 0.0191, damping 0.7167
+  5: tag 104, 34.13 away at 175.0 0.0, 85.56 ms late, gain 0.0146, damping 0.7608
+-- 20 walls, the farthest first
+  0: tag 219, 40.11 away at 4.3 0.0, 103.12 ms late, gain 0.0125, damping 0.7859
+  1: tag 218, 44.10 away at 3.9 0.0, 114.84 ms late, gain 0.0113, damping 0.7998
+  2: tag 217, 48.09 away at 3.6 0.0, 126.56 ms late, gain 0.0104, damping 0.8121
+  3: tag 216, 52.09 away at 3.3 0.0, 138.29 ms late, gain 0.0096, damping 0.8230
+  4: tag 204, 100.04 away at 1.7 0.0, 279.13 ms late, gain 0.0050, damping 0.8955
+  5: tag 205, 96.05 away at 1.8 0.0, 267.39 ms late, gain 0.0052, damping 0.8918
+  6: tag 206, 92.05 away at 1.9 0.0, 255.65 ms late, gain 0.0054, damping 0.8878
+  7: tag 207, 88.05 away at 2.0 0.0, 243.91 ms late, gain 0.0057, damping 0.8836
+  8: tag 208, 84.05 away at 2.0 0.0, 232.17 ms late, gain 0.0059, damping 0.8790
+  9: tag 209, 80.06 away at 2.1 0.0, 220.43 ms late, gain 0.0062, damping 0.8740
+  10: tag 210, 76.06 away at 2.3 0.0, 208.69 ms late, gain 0.0066, damping 0.8686
+  11: tag 211, 72.06 away at 2.4 0.0, 196.95 ms late, gain 0.0069, damping 0.8627
+  12: tag 212, 68.07 away at 2.5 0.0, 185.22 ms late, gain 0.0073, damping 0.8562
+  13: tag 213, 64.07 away at 2.7 0.0, 173.48 ms late, gain 0.0078, damping 0.8491
+  14: tag 214, 60.07 away at 2.9 0.0, 161.75 ms late, gain 0.0083, damping 0.8413
+  15: tag 215, 56.08 away at 3.1 0.0, 150.02 ms late, gain 0.0089, damping 0.8326
+-- a list called twice
+  0: tag 5, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0307, damping 0.6325
+-- relative to a head that looks to the right
+  0: tag 100, 24.19 away at 172.9 0.0, 56.35 ms late, gain 0.0207, damping 0.7031
+  1: tag 101, 16.28 away at 10.6 0.0, 33.12 ms late, gain 0.0307, damping 0.6325
+  2: tag 102, 7.81 away at 36.9 -50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  3: tag 103, 7.81 away at 36.9 50.2, 8.25 ms late, gain 0.0640, damping 0.5071
+  4: tag 104, 27.29 away at 81.6 0.0, 65.48 ms late, gain 0.0183, damping 0.7239
+  5: tag 105, 33.24 away at 276.9 0.0, 82.94 ms late, gain 0.0150, damping 0.7566
+-- where the head is
+  0: tag 100, 20.00 away at 180.0 0.0, 58.74 ms late, gain 0.0250, damping 0.6695
+  1: tag 101, 20.00 away at 0.0 0.0, 58.74 ms late, gain 0.0250, damping 0.6695
+  2: tag 102, 6.00 away at 0.0 -90.0, 17.62 ms late, gain 0.0833, damping 0.4683
+  3: tag 103, 6.00 away at 0.0 90.0, 17.62 ms late, gain 0.0833, damping 0.4683
+  4: tag 104, 30.00 away at 90.0 0.0, 88.11 ms late, gain 0.0167, damping 0.7398
+  5: tag 105, 30.00 away at 270.0 0.0, 88.11 ms late, gain 0.0167, damping 0.7398
+-- not heard past 15
+  0: tag 100, 20.00 away at 180.0 0.0, 58.74 ms late, gain 0.0000, damping 0.9900
+  1: tag 101, 20.00 away at 0.0 0.0, 58.74 ms late, gain 0.0000, damping 0.9900
+  2: tag 102, 6.00 away at 0.0 -90.0, 17.62 ms late, gain 0.0833, damping 0.4683
+  3: tag 103, 6.00 away at 0.0 90.0, 17.62 ms late, gain 0.0833, damping 0.4683
+  4: tag 104, 30.00 away at 90.0 0.0, 88.11 ms late, gain 0.0000, damping 0.9900
+  5: tag 105, 30.00 away at 270.0 0.0, 88.11 ms late, gain 0.0000, damping 0.9900
+-- off for the source
+-- off
+-- a dull root, a dull source
+  6: tag 0, 16.28 away at 280.6 0.0, 33.12 ms late, gain 0.0307, damping 0.7679
+made 00000000
+status 9, 8, 0
+released 0
+done

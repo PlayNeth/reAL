@@ -219,6 +219,50 @@ static void apply_reverb(rl_device *dev)
 
 /* ---------------------------------------------------------------- mixing */
 
+/* echoes (echo.c).  They go into the mix with the sources, before the limiter, and into no EAX effect */
+static BOOL echo_begin(rl_device *dev, UINT32 frames)
+{
+    rl_echo_out *o = &dev->echo_out;
+    const rl_hrtf_set *set = dev->hrtf.dirs ? &dev->hrtf : NULL;
+    if (dev->echo_stale || !o->n || o->rate != dev->out_rate || o->lay.mask != dev->layout.mask || o->set != (dev->layout.n == 2 ? set : NULL)) {
+        if (!dev->layout.n || !dev->out_rate || !rl_echo_out_init(o, set, &dev->layout, dev->out_rate)) return FALSE;
+        dev->echo_stale = FALSE;
+    }
+    return rl_echo_begin(o, frames);
+}
+static void echo_mix(rl_device *dev)
+{
+    rl_echo_out *o = &dev->echo_out;
+    for (rl_echo **q = &dev->echoes, *e; (e = *q); ) {
+        if (!e->fed) rl_echo_feed(e, o, NULL);
+        e->fed = 0;
+        rl_echo_run(e, o);
+        if (e->left && !rl_echo_ringing(e)) { *q = e->next; rl_echo_free(e); }
+        else q = &e->next;
+    }
+    rl_echo_end(o, dev->mixbuf);
+}
+void rl_device_echo_set(rl_device *dev, rl_buffer *b, const rl_echo_to to[RL_ECHOES])
+{
+    if (!b->echo) {
+        int any = 0;
+        for (int k = 0; k < RL_ECHOES; k++) any |= to[k].on;
+        if (!any || !(b->echo = rl_echo_new())) return;
+        b->echo->next = dev->echoes;
+        dev->echoes = b->echo;
+    }
+    rl_echo_set(b->echo, to);
+}
+void rl_device_echo_drop(rl_device *dev, rl_buffer *b)
+{
+    static const rl_echo_to none[RL_ECHOES];
+    (void)dev;
+    if (!b->echo) return;
+    if (b->voice.playing || !g_cfg.fixes) rl_echo_set(b->echo, none);
+    b->echo->left = 1;
+    b->echo = NULL;
+}
+
 static void mix(rl_device *dev, UINT32 frames)
 {
     if (frames > dev->mixbuf_frames) {
@@ -229,7 +273,7 @@ static void mix(rl_device *dev, UINT32 frames)
         dev->mixbuf_frames = frames * 2;
         dev->mixbuf = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * RL_MAXOUT * sizeof(float));
         dev->postbuf = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * RL_MAXOUT * sizeof(float));
-        dev->sendbuf = HeapAlloc(GetProcessHeap(), 0, RL_SENDS * dev->mixbuf_frames * sizeof(float));
+        dev->sendbuf = HeapAlloc(GetProcessHeap(), 0, (RL_SENDS + 1) * dev->mixbuf_frames * sizeof(float));
         dev->fxtmp = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * 2 * sizeof(float));
         if (!dev->mixbuf || !dev->postbuf || !dev->sendbuf || !dev->fxtmp) {
             HeapFree(GetProcessHeap(), 0, dev->mixbuf);
@@ -240,6 +284,7 @@ static void mix(rl_device *dev, UINT32 frames)
             dev->mixbuf_frames = 0;
             return;
         }
+        dev->echo_in = dev->sendbuf + RL_SENDS * dev->mixbuf_frames;
     }
     const UINT32 nch = dev->layout.n ? dev->layout.n : 2;
     memset(dev->mixbuf, 0, frames * nch * sizeof(float));
@@ -290,6 +335,7 @@ static void mix(rl_device *dev, UINT32 frames)
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     BOOL post = FALSE;                  /* something went into postbuf */
+    const BOOL echo = dev->echoes && echo_begin(dev, frames);
     rl_buffer *b = dev->playing;
     while (b) {
         rl_buffer *next = b->next_playing;
@@ -300,7 +346,13 @@ static void mix(rl_device *dev, UINT32 frames)
             if (!post) { memset(dev->postbuf, 0, frames * nch * sizeof(float)); post = TRUE; }
             to = dev->postbuf;
         }
-        if (rl_voice_mix_n(&b->voice, to, nch, nbus ? bus : NULL, frames, dev->out_rate, rl_signal_event))
+        if (echo && b->echo && b->voice.playing) {
+            memset(dev->echo_in, 0, frames * sizeof(float));
+            b->voice.tap = dev->echo_in;
+        }
+        const BOOL over = rl_voice_mix_n(&b->voice, to, nch, nbus ? bus : NULL, frames, dev->out_rate, rl_signal_event);
+        if (b->voice.tap) { b->voice.tap = NULL; rl_echo_feed(b->echo, &dev->echo_out, dev->echo_in); }
+        if (over)
             rl_device_stop_voice(dev, b);
         else if (!b->voice.playing && !b->voice.cmss_tail)
             rl_device_stop_voice(dev, b);
@@ -311,6 +363,7 @@ static void mix(rl_device *dev, UINT32 frames)
         }
         b = next;
     }
+    if (echo) echo_mix(dev);
     float master = rl_db100_to_gain(dev->primary_volume);
     LeaveCriticalSection(&dev->lock);
 
@@ -545,6 +598,7 @@ static void set_hrtf(rl_device *dev, rl_hrtf_set *set)
     EnterCriticalSection(&dev->lock);
     rl_hrtf_free(&dev->hrtf);
     dev->hrtf = *set;
+    dev->echo_stale = TRUE;
     for (rl_buffer *b = dev->all; b; b = b->next_all) rl_buffer_update_gains(b);
     LeaveCriticalSection(&dev->lock);
 }
@@ -873,6 +927,8 @@ static void device_free(rl_device *dev)
     rl_reverb_free(&dev->reverb);
     for (int k = 0; k < 3; k++) if (dev->xreverb[k]) { rl_reverb_free(dev->xreverb[k]); HeapFree(GetProcessHeap(), 0, dev->xreverb[k]); }
     for (int k = 0; k < 4; k++) eax4fx_unit_free(dev->fxunit[k]);
+    for (rl_echo *e = dev->echoes, *next; e; e = next) { next = e->next; rl_echo_free(e); }
+    rl_echo_out_free(&dev->echo_out);
     rl_hrtf_free(&dev->hrtf);
     HeapFree(GetProcessHeap(), 0, dev);
 }

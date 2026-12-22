@@ -10,6 +10,7 @@
 #include <dsound.h>
 #include <stddef.h>
 #include "mixcore.h"
+#include "echo.h"
 #include "limiter.h"
 #include "outconv.h"
 #include "spatial.h"
@@ -159,6 +160,12 @@ typedef struct rl_device {
 
     /* HRTF (loaded from reAL_hrtf.bin once the output rate is known) */
     rl_hrtf_set hrtf;
+
+    /* A3D's reflections (echo.c) */
+    rl_echo    *echoes;           /* the sources' that have any, and those still sounding after their sound */
+    rl_echo_out echo_out;         /* where they go (mixer thread) */
+    BOOL        echo_stale;       /* the output they go to has changed */
+    float      *echo_in;          /* mixbuf_frames: what a source plays (in sendbuf's block, after the buses) */
 } rl_device;
 
 /* the output rate a game's primary format asks for with outrate=game: 44100 or 48000 as it is, any other the
@@ -172,6 +179,10 @@ HRESULT     rl_device_acquire(rl_device **out);
 void        rl_device_release(rl_device *dev);
 void        rl_device_start_voice(rl_device *dev, rl_buffer *b);   /* lock held */
 void        rl_device_stop_voice(rl_device *dev, rl_buffer *b);    /* lock held */
+void        rl_device_echo_set(rl_device *dev, rl_buffer *b, const rl_echo_to to[RL_ECHOES]);      /* lock held */
+/* the buffer stops, plays something else or goes (lock held): its echoes stop with it, but those of a sound already
+ * over, which with the fixes go on to their end by themselves */
+void        rl_device_echo_drop(rl_device *dev, rl_buffer *b);
 void        rl_device_commit_3d(rl_device *dev);                    /* lock held: apply deferred 3D */
 void        rl_device_commit_3d_buffers(rl_device *dev);            /* ... but the sink buffers' own */
 void        rl_device_addref(rl_device *dev);
@@ -260,6 +271,7 @@ struct rl_buffer {
     BOOL          listener_ok;      /* the primary: made with CTRL3D (its listener is given only then) */
     BOOL          is_a3d;           /* an A3D source's (a3d.c): a3d_alpha damps its high frequencies, not EAX */
     float         a3d_alpha;        /* the feedback of a one-pole low-pass at 48 kHz, 0 (none) to 0.99 */
+    rl_echo      *echo;             /* its echoes, once it has had any (the device's: rl_device_echo_drop) */
     BOOL          eax_commit_one;   /* recompute at the next mix (rl_device.eax_commit_some) */
 };
 

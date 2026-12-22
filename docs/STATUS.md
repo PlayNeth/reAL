@@ -1654,6 +1654,18 @@ The tests now run with the fixes off (test_fx, test_eax, test_eax4 ran with them
 that avoided the fixed cases); the fixes' own checks stay with them on.  With the fixes on, 2.4.0 gives what 2.3.1
 gave on all of it except those two port errors.
 
+**Aureal A3D 2.0** (`src/a3d.c`, `src/echo.c`; `a3d=true`, off by default): the COM object games ask for, its sources
+played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) use it.
+- What it is made from: the answers of Aureal's a3dapi.dll 3.02 on Windows 11 without its card (`tests/a3dtest_aureal.txt`
+  and `a3dtest_aureal_lists.txt`, measured), which makes no source there; the rules for sources, occlusion and
+  reflections are from the re-a3d-api reconstruction, not measured. Aureal's faults are kept with `fixes=false`.
+- Reflections: each polygon the sound is mirrored in, up to 16 a source, looked for every other 33 ms pass. How a card
+  plays one is not known, so that part is reAL's own: delay lines with a one-pole low-pass each, crossfaded over 20 ms
+  when anything changes; with an HRTF, into 61 fixed directions that are convolved once for all sources.
+  32 sources of 16 reflections take 8% of a core here, 14% with an HRTF (`build/test_echo bench`).
+- `tests/a3d.sh` under Wine: the answers, walls, reflections (read from the log at `log=3`), Galaxy's order of calls,
+  and sources released on other threads. `tests/test_echo.c`: the echoes against each worked out one by one.
+
 ## Remaining, in the agreed order
 
 1. ~~Surround / CMSS~~: speakers beyond stereo, CMSS-3D on quad/5.1/7.1, stereo speakers and headphones.

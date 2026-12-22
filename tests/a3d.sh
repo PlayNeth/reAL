@@ -10,6 +10,7 @@
 #   sources   the rest, which that DLL does not do there, as it was when last looked at (tests/a3dtest_real.txt)
 #   walls     lists of polygons and what gets through walls, with the fixes and without (tests/a3dtest_walls.txt)
 #             (the lists' answers as that DLL's too: tests/a3dtest_aureal_lists.txt)
+#   mirrors   what walls send back, with the fixes and without, from reAL's log (tests/a3dtest_mirrors.txt)
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
 #   late      DirectSound found by name through COM, as on Windows, and no winmm.dll: A3D not offered at all
@@ -35,6 +36,19 @@ for v in true false; do
 done > "$T/w"
 sed -n '/== fixes=false/,$p' "$T/w" | sed -n '/^-- lists/,/^-- walls/p' | grep -v '^-- walls' > "$T/l"
 diff "$T/w" "$here/a3dtest_walls.txt" && diff "$T/l" "$here/a3dtest_aureal_lists.txt"; say walls $?
+for v in true false; do
+    put mir$v "a3d=true\nlog=3\nfixes=$v\n"
+    run mir$v reflect > "$T/m"
+    echo "== fixes=$v"
+    # the reflections the last walk before each mark left, under what a3dtest.exe called it
+    tr -d '\r' < "$T/mir$v/reAL.log" | awk '
+        NR == FNR { if ($1 + 0) { k = $1; sub(/^[0-9]+ /, ""); name[k] = $0 } else rest = rest $0 "\n"; next }
+        /A3D: [0-9]+ reflections$/ { n = 0 }
+        /A3D: reflection / { sub(/.*A3D: reflection /, ""); sub(/ new:/, ":"); b[n++] = $0 }
+        /Compat\(4711, / { sub(/.*4711, /, ""); sub(/\).*/, ""); print "-- " name[$0]; for (i = 0; i < n; i++) print "  " b[i]; n = 0 }
+        END { printf "%s", rest }' "$T/m" -
+done > "$T/w"
+diff "$T/w" "$here/a3dtest_mirrors.txt"; say mirrors $?
 put off 'log=0\n[other.exe]\na3d=true\n'
 run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'

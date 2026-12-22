@@ -30,6 +30,10 @@ $HOST_CC $SAN -o "$OUT/test_idle" tests/test_idle.c src/mixcore.c src/speakers.c
 $HOST_CC $SAN -o "$OUT/test_hrtf" tests/test_hrtf.c src/hrtf.c src/hrtf_builtin.c -lm
 "$OUT/test_hrtf"
 
+$HOST_CC $SAN -o "$OUT/test_echo" tests/test_echo.c src/echo.c src/hrtf.c src/hrtf_builtin.c src/spatial.c src/speakers.c \
+    src/mixcore.c src/cmss3.c src/virt.c -lm
+"$OUT/test_echo"
+
 $HOST_CC $SAN_WRAP -o "$OUT/test_inflate" tests/test_inflate.c src/sofa/inflate.c
 "$OUT/test_inflate"
 

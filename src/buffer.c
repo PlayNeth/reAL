@@ -806,6 +806,7 @@ void rl_buffers_orphan(rl_device *dev, rl_dsound *owner)
             b->voice.playing = 0;
         } else {
             b->dead = TRUE;
+            rl_device_echo_drop(dev, b);
             if (b->voice.playing) playing++;
             b->voice.playing = 0;
             n++;

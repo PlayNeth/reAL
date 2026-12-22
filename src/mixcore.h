@@ -58,6 +58,10 @@ typedef struct rl_voice {
     rl_hrtf_voice     *hrtf;
     const rl_hrtf_set *hrtf_set;
 
+    /* what the voice plays, before its level and damping, for its echoes (echo.h): given for one mix, in mono, zeroed
+     * beforehand, and moved on by what is written.  A voice nobody can hear is played in full then */
+    float   *tap;
+
     /* more than two speakers (rl_voice_mix_n).  route_on: the voice's left/right pair (or its HRTF output) and its
      * mono sum spread over the output channels, gain[] then carrying no panning.  A source of more than two
      * channels goes through mc[source channel][output channel] (ALchemy's channel converter) instead, its
