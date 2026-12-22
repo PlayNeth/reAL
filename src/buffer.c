@@ -64,6 +64,14 @@ static BOOL writeprimary(const rl_buffer *b) { return b->owner && b->owner->coop
  * object's (Windows 7: tests/primtest.c lost) */
 static BOOL device_writeprimary(const rl_device *dev) { return dev->wp_owners > 0; }
 
+/* resampler= for a sound of this rate: bright is for those of 11 kHz and below, the others have a treble of their own */
+static int resampler_for(DWORD rate)
+{
+    const int k = g_cfg.resampler != RL_INTERP_BRIGHT || rate <= 12000 ? g_cfg.resampler : RL_INTERP_SINC;
+    rl_mix_prepare_interp(k);           /* (its table, here rather than on the mixer thread) */
+    return k;
+}
+
 /* a float that is neither infinite nor NaN, by its exponent bits: the build's fast math takes every float as finite
  * and folds isfinite() away (the empty asm hides where u came from) */
 static BOOL is_finite(float f)
@@ -102,7 +110,7 @@ static void prim_format(rl_buffer *b)
     }
     b->fmt = f;
     b->voice.data = b->shared->data;
-    b->voice.interp = g_cfg.resampler;
+    b->voice.interp = resampler_for(f.Format.nSamplesPerSec);
     b->voice.channels = f.Format.nChannels;
     b->voice.block = f.Format.nBlockAlign;
     b->voice.sfmt = sf;
@@ -674,7 +682,7 @@ HRESULT rl_buffer_create(rl_device *dev, rl_dsound *owner, LPCDSBUFFERDESC desc,
     }
 
     b->voice.data = data;
-    b->voice.interp = g_cfg.resampler;
+    b->voice.interp = resampler_for(b->fmt.Format.nSamplesPerSec);
     b->voice.size = bytes;
     b->voice.channels = b->fmt.Format.nChannels;
     b->voice.block = (uint16_t)block;

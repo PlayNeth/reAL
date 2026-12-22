@@ -130,10 +130,10 @@ static inline void read_at(const rl_voice *v, uint64_t pos, uint32_t nframes, fl
  * (DefaultSrcQuality 3), which converts its MIDI synth's 22050 Hz: 60 taps a phase, flat to 10 kHz and -3 dB at
  * 10.5 kHz there.  Fitted to that filter's response (within 0.3 dB down to -68 dB), not taken from it; its own
  * kernel is for upsampling, so a source played faster than the output rate uses RL_INTERP_SINC's */
-static const struct { int w; double fc, beta; } s_kern[2] = { { 16, 0.93, 7.5 }, { 30, 0.9675, 11.0 } };
+static const struct { int w; double fc, beta; } s_kern[3] = { { 16, 0.93, 7.5 }, { 30, 0.9675, 11.0 }, { 16, 0.93, 7.5 } };
 
 typedef struct sinc_tab { int half, taps; float s; float w[]; } sinc_tab;
-static sinc_tab *s_tabs[2][SINC_LEVELS];
+static sinc_tab *s_tabs[3][SINC_LEVELS];
 
 #define bessel_i0 rl_bessel_i0
 
@@ -144,6 +144,30 @@ static float level_scale(int j)
     return j == SINC_LEVELS - 1 || s < 0.25f ? 0.25f : s;
 }
 
+/* RL_INTERP_BRIGHT's kernel is RL_INTERP_SINC's and what that takes out of linear interpolation's triangle: the triangle
+ * less itself through the sinc. One value
+ * for each phase of each tap; NULL without memory */
+#define BR_N (2 * 16 * SINC_PHASES)
+static double *bright_add(double fc, double beta, int W)
+{
+    double *g = malloc(sizeof(double) * 2 * (BR_N + 1)), *add = g ? g + BR_N + 1 : NULL, sum = 0;
+    if (!g) return NULL;
+    const double i0b = bessel_i0(beta);
+    for (int n = 0; n <= BR_N; n++) {
+        const double x = (double)(n - BR_N / 2) / SINC_PHASES, r = fabs(x) / W, px = M_PI * fc * x;
+        g[n] = r < 1.0 ? (fabs(px) < 1e-12 ? 1.0 : sin(px) / px) * bessel_i0(beta * sqrt(1.0 - r * r)) / i0b : 0.0;
+        sum += g[n];
+    }
+    for (int n = 0; n <= BR_N; n++) {
+        double a = 0;
+        for (int u = 1 - SINC_PHASES; u < SINC_PHASES; u++)
+            if (n - u >= 0 && n - u <= BR_N) a += (1.0 - fabs((double)u) / SINC_PHASES) * g[n - u];
+        const double x = fabs((double)(n - BR_N / 2) / SINC_PHASES);
+        add[n] = (x < 1.0 ? 1.0 - x : 0.0) - a / sum;
+    }
+    memmove(g, add, sizeof(double) * (BR_N + 1));
+    return g;
+}
 static const sinc_tab *sinc_get(int k, int j)
 {
     sinc_tab *t = __atomic_load_n(&s_tabs[k][j], __ATOMIC_ACQUIRE);
@@ -157,6 +181,8 @@ static const sinc_tab *sinc_get(int k, int j)
     t = malloc(sizeof(*t) + sizeof(float) * (size_t)(SINC_PHASES + 1) * taps);
     if (!t) return NULL;
     t->half = half; t->taps = taps; t->s = (float)s;
+    double *add = k == 2 ? bright_add(FC, BETA, W) : NULL;
+    if (k == 2 && !add) { free(t); return NULL; }
     for (int p = 0; p <= SINC_PHASES; p++) {
         double frac = (double)p / SINC_PHASES, sum = 0;
         float *row = t->w + (size_t)p * taps;
@@ -169,7 +195,9 @@ static const sinc_tab *sinc_get(int k, int j)
             row[i + half - 1] = (float)h; sum += h;
         }
         for (int i = 0; i < taps; i++) row[i] = (float)(row[i] / sum);
+        if (add) for (int i = 1 - half; i <= half; i++) row[i + half - 1] += (float)add[i * SINC_PHASES - p + BR_N / 2];
     }
+    free(add);
     sinc_tab *expect = NULL;
     if (!__atomic_compare_exchange_n(&s_tabs[k][j], &expect, t, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
         free(t);                                         /* another thread built it first */
@@ -186,6 +214,7 @@ void rl_mix_prepare(void)
 void rl_mix_prepare_interp(int interp)
 {
     if (interp == RL_INTERP_SINC_XP) sinc_get(1, 0);
+    if (interp == RL_INTERP_BRIGHT) sinc_get(2, 0);
 }
 
 /* the table for a resampler (RL_INTERP_SINC*) at a step (source frames per output frame, 32.32) */
@@ -196,7 +225,7 @@ static const sinc_tab *sinc_for_step(int interp, uint64_t step)
         float need = (float)(4294967296.0 / (double)step);
         while (j < SINC_LEVELS - 1 && level_scale(j) > need) j++;
     }
-    return sinc_get(interp == RL_INTERP_SINC_XP && j == 0, j);
+    return sinc_get(j ? 0 : interp == RL_INTERP_SINC_XP ? 1 : interp == RL_INTERP_BRIGHT ? 2 : 0, j);
 }
 
 typedef int16_t __attribute__((may_alias)) s16a;

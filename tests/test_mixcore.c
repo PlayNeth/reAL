@@ -356,6 +356,23 @@ static void test_resampler_quality(void)
     CHECK(xr[4] < -10 && xr[4] > -17);              /* (kmixer: -15 at 11025) */
     CHECK(ximg < -90 && xalias < -70);
 
+    /* RL_INTERP_BRIGHT, resampler=bright: an 11025 Hz sound's own tones as sinc's, their images as linear's; pitched up
+     * past the output rate, sinc's */
+    static const double bf[] = { 500, 3000, 4000, 4500 };
+    for (int k = 0; k < 4; k++) {
+        double lv[3][2];
+        static const int m3[3] = { RL_INTERP_LINEAR, RL_INTERP_SINC, RL_INTERP_BRIGHT };
+        for (int m = 0; m < 3; m++) {
+            rs_play(m3[m], bf[k], 11025, 1.0f, 48000, y, n);
+            lv[m][0] = tone_db(y, n, bf[k], 48000) + 6.02;
+            lv[m][1] = tone_db(y, n, 11025 - bf[k], 48000) + 6.02;
+        }
+        printf("     resampler (bright): %.0f Hz@11k %.2f dB (sinc %.2f), its image %.1f dB (linear %.1f)\n", bf[k], lv[2][0], lv[1][0], lv[2][1], lv[0][1]);
+        CHECK(fabs(lv[2][0] - lv[1][0]) < 0.4 && fabs(lv[2][1] - lv[0][1]) < 1.0);
+    }
+    rs_play(RL_INTERP_BRIGHT, 18000, 44100, 2.0f, 48000, y, n);
+    CHECK(tone_db(y, n, 12000, 48000) + 6.02 < -70);
+
     /* DC passes exactly at any phase; same-rate playback is a bit-exact copy */
     for (int i = 0; i < 1000; i++) rs_src[i] = 0.25f;
     rl_voice v; memset(&v, 0, sizeof(v));

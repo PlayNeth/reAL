@@ -30,7 +30,8 @@ maxvoicecount=128
 disabledirectmusic=false
 
 ; resampling of buffers that play at a different rate than the output: sinc (default, clean) or
-; linear (what ALchemy does: duller top end, audible aliasing on low-rate sounds). The midi=true synth's
+; linear (what ALchemy does: duller top end, audible aliasing on low-rate sounds). bright is sinc, but sounds of
+; 11 kHz and below, which can seem dull with it, get linear's false treble above their own. The midi=true synth's
 ; music is always resampled with sinc.
 resampler=sinc
 

@@ -1654,6 +1654,10 @@ The tests now run with the fixes off (test_fx, test_eax, test_eax4 ran with them
 that avoided the fixed cases); the fixes' own checks stay with them on.  With the fixes on, 2.4.0 gives what 2.3.1
 gave on all of it except those two port errors.
 
+**`resampler=bright`** (`RL_INTERP_BRIGHT`): the sinc kernel plus what it takes out of linear interpolation's. A sound of
+11 kHz keeps its own tones as with sinc, and has linear's images above 5.5 kHz (-14 dB for a 4 kHz tone), which its
+players may miss (Nerf Arena Blast). Sounds above 12 kHz use sinc. `tests/test_mixcore.c` checks both halves.
+
 **Aureal A3D 2.0** (`src/a3d.c`, `src/echo.c`; `a3d=true`, off by default): the COM object games ask for, its sources
 played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) use it.
 - What it is made from: the answers of Aureal's a3dapi.dll 3.02 on Windows 11 without its card (`tests/a3dtest_aureal.txt`

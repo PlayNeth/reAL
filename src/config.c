@@ -104,7 +104,8 @@ static void apply(const char *key, const char *val)
     else if (!_stricmp(key, "waveout"))    g_cfg.waveout = !_stricmp(val, "pcm") ? 2 : is_true(val);
     else if (!_stricmp(key, "gmdls"))      lstrcpynA(g_cfg.gm_dls, val, MAX_PATH);
     else if (!_stricmp(key, "resampler"))
-        g_cfg.resampler = (!_stricmp(val, "linear") || !_stricmp(val, "alchemy")) ? RL_INTERP_LINEAR : RL_INTERP_SINC;
+        g_cfg.resampler = (!_stricmp(val, "linear") || !_stricmp(val, "alchemy")) ? RL_INTERP_LINEAR :
+                          !_stricmp(val, "bright") ? RL_INTERP_BRIGHT : RL_INTERP_SINC;
     else if (!_stricmp(key, "speakers")) {
         g_cfg.headphones = -1;
         if (!_stricmp(val, "headphones") || !_stricmp(val, "headphone")) { g_cfg.speakers = RL_LAYOUT_STEREO; g_cfg.headphones = 1; }
@@ -251,7 +252,7 @@ void rl_config_load(void)
              " log=%d",
              g_cfg.enabled, g_cfg.latency_ms, outrate, g_cfg.max_voices, g_cfg.disable_dmusic,
              !g_cfg.hrtf_mode ? "off" : g_cfg.hrtf_mode == 2 ? "builtin" : g_cfg.hrtf_path[0] ? g_cfg.hrtf_path : "auto",
-             g_cfg.resampler == RL_INTERP_SINC ? "sinc" : "linear",
+             g_cfg.resampler == RL_INTERP_SINC ? "sinc" : g_cfg.resampler == RL_INTERP_BRIGHT ? "bright" : "linear",
              !g_cfg.midi ? "" : g_cfg.midi_xp ? " (midi: XP's)" : g_cfg.resampler != RL_INTERP_SINC ? " (midi: sinc)" : "",
              g_cfg.log_level);
     LOG_INFO("  fixes=%d outbits=%s dither=%d", g_cfg.fixes, g_cfg.out_bits == 16 ? "16" : "device", g_cfg.dither);

@@ -162,7 +162,7 @@ reAL fixes what ALchemy gets wrong:
 
 - **Cleaner sound:**
   - no ~11 kHz cut on the output;
-  - a windowed-sinc resampler instead of linear interpolation. A 9 kHz tone in a 22 kHz sound loses 5 dB and gets a mirror image only 6.5 dB below it with linear; with sinc it loses 0.1 dB and the image is 85 dB down. `resampler=linear` gives ALchemy's. Games with 11 kHz sounds (Nerf Arena Blast) seem duller with sinc, as those sounds have nothing above 5.5 kHz and linear's images are gone: set `resampler=linear` for such a game to have them back.
+  - a windowed-sinc resampler instead of linear interpolation. A 9 kHz tone in a 22 kHz sound loses 5 dB and gets a mirror image only 6.5 dB below it with linear; with sinc it loses 0.1 dB and the image is 85 dB down. `resampler=linear` gives ALchemy's. Games with 11 kHz sounds (Nerf Arena Blast) seem duller with sinc, as those sounds have nothing above 5.5 kHz and linear's images are gone: set `resampler=bright` for such a game to have them back (sinc up to 5.5 kHz and linear's images above it, for sounds of 11 kHz and below), or `linear`.
 - **EAX fixes:**
   - EAX 3 reverb panned hard right goes to the right speakers (ALchemy swaps two of its slots, so it lands in the front speaker);
   - setting EAX 3 air absorption back to 0 takes effect;
@@ -208,7 +208,7 @@ Keys in `[default]` apply to every game, and a `[game.exe]` section overrides th
 | `speakers` | `auto` (Windows' setup), `stereo`, `headphones`, `quad`, `5.1` or `7.1`. |
 | `cmss`, `cmssintensity` | CMSS-3D upmixing of stereo sounds, and its rear level (`-100` to `99`, `0` is ALchemy's default). |
 | `hrtf` | `auto` (default: a `reAL_hrtf.bin` or `reAL_hrtf.sofa` if there is one, otherwise panning), `builtin` (the MIT KEMAR set), a path to a SOFA file or a `reAL_hrtf.bin` (a Linux path works under Wine), or `off`. |
-| `resampler` | `sinc` (default) or `linear` (ALchemy's). The `midi=true` synth's music is always resampled with `sinc`, as Windows' audio engine does with its MIDI synth: ALchemy never played it. |
+| `resampler` | `sinc` (default), `bright` (sinc, but sounds of 11 kHz and below get linear's false treble above their own) or `linear` (ALchemy's). The `midi=true` synth's music is always resampled with `sinc`, as Windows' audio engine does with its MIDI synth: ALchemy never played it. |
 | `fixes` | `false` behaves as ALchemy. |
 | `outbits` | `16`: reAL's output stream is 16-bit, converted by reAL with dither (as any 16-bit output is by default), where it is normally float and the sound server converts. For a sound card that runs at 16 bits under Wine (PulseAudio's default): quiet sounds and the tails of fades keep their shape. `dither=false` turns the dither off. |
 | `latency` | WASAPI buffer length in ms; `0` uses ALchemy's `buffers` × `duration` / 2. |
