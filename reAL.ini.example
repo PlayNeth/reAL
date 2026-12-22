@@ -121,6 +121,11 @@ logeax=false
 ; the system has an ACM codec for) are decoded and play the same way; waveout=pcm leaves them to the system's
 ; winmm. waveout=false leaves all of waveOut to Windows' (or Wine's) winmm; MIDI is still reAL's with midi=true.
 ;waveout=false
+; Aureal A3D 2.0 (experimental, off by default): with a3d=true reAL answers the games that ask Windows for A3D
+; (Unreal's Galaxy sound), and plays their A3D sounds through its own mixer. Better set for one game than for all:
+; a game with both A3D and EAX may take A3D and leave EAX alone. Positions, distance, Eq and Doppler for now, no
+; occlusion or reflections yet.
+;a3d=true
 
 ; per-game examples
 [EverQuest2.exe]

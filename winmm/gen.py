@@ -13,8 +13,7 @@ import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROUTED = ('waveOut', 'midiOut', 'midiStream', 'mciSendCommand', 'mciSendString', 'mixerOpen', 'mixerGetID',
-          'mixerGetLineInfo', 'mixerGetLineControls', 'mixerGetControlDetails', 'mixerSetControlDetails',
-          'mixerGetNumDevs', 'auxGetNumDevs')     # (these two only so that reAL is loaded early: Unreal's first)
+          'mixerGetLineInfo', 'mixerGetLineControls', 'mixerGetControlDetails', 'mixerSetControlDetails')
 # stdcall argument bytes of the exports Wine's winmm lacks
 ARGS = {'NotifyCallbackData': 20, 'WOW32DriverCallback': 28, 'WOW32ResolveMultiMediaHandle': 24, 'WOWAppExit': 4,
         'mmDrvInstall': 16}

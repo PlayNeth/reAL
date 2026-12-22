@@ -120,6 +120,7 @@ static struct gameset { const WCHAR *key, *label, *options; HWND ctl; } s_gset[]
     { L"midisynth", L"MIDI sounds as Windows'", L"vista\0xp\0", NULL },
     { L"midireverb", L"Reverb on MIDI music", L"true\0false\0", NULL },
     { L"waveout",   L"waveOut through reAL", L"true\0pcm\0false\0", NULL },
+    { L"a3d",       L"Aureal A3D (experimental)", L"true\0false\0", NULL },
     { L"speakers",  L"Speakers", L"auto\0stereo\0headphones\0quad\0" L"5.1\0" L"7.1\0", NULL },
     { L"hrtf",      L"HRTF (headphones)", L"auto\0builtin\0off\0", NULL },
     { L"resampler", L"Resampler", L"sinc\0linear\0", NULL },
@@ -131,7 +132,7 @@ static struct gameset { const WCHAR *key, *label, *options; HWND ctl; } s_gset[]
     { L"enabled",   L"reAL enabled", L"true\0false\0", NULL },
 };
 #define NGSET (int)(sizeof(s_gset) / sizeof(*s_gset))
-#define GROWS 5         /* the Games page's rows: three columns of them, the last place the save button's */
+#define GROWS 6         /* the Games page's rows: three columns of them, the last place the save button's */
 _Static_assert(NGSET <= 3 * GROWS - 1, "the Games page has no room for another setting");
 
 /* (always ended, whatever the length) */
@@ -984,24 +985,24 @@ static void create(void)
 
     /* Games: the list, installing, and the picked game's own settings */
     s_mk_page = PAGE_GAMES;
-    s_list = make(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 12, TOP, 776, 132, ID_LIST);
+    s_list = make(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 12, TOP, 776, 102, ID_LIST);
     ListView_SetExtendedListViewStyle(s_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
     static const struct { const WCHAR *t; int w; } col[3] = { { L"Game", 150 }, { L"reAL", 270 }, { L"Folder", 326 } };
     for (int i = 0; i < 3; i++) {
         LVCOLUMNW c = { .mask = LVCF_TEXT | LVCF_WIDTH, .pszText = (WCHAR *)col[i].t, .cx = S(col[i].w) };
         ListView_InsertColumn(s_list, i, &c);
     }
-    make(L"BUTTON", L"Add game...", WS_TABSTOP, 12, 254, 96, 28, ID_ADD);
-    make(L"BUTTON", L"Remove from list", WS_TABSTOP, 114, 254, 120, 28, ID_REMOVE);
-    make(L"BUTTON", L"Install reAL", WS_TABSTOP, 256, 254, 100, 28, ID_INSTALL);
-    make(L"BUTTON", L"Uninstall", WS_TABSTOP, 362, 254, 84, 28, ID_UNINSTALL);
+    make(L"BUTTON", L"Add game...", WS_TABSTOP, 12, 224, 96, 28, ID_ADD);
+    make(L"BUTTON", L"Remove from list", WS_TABSTOP, 114, 224, 120, 28, ID_REMOVE);
+    make(L"BUTTON", L"Install reAL", WS_TABSTOP, 256, 224, 100, 28, ID_INSTALL);
+    make(L"BUTTON", L"Uninstall", WS_TABSTOP, 362, 224, 84, 28, ID_UNINSTALL);
     /* (reAL's winmm.dll also brings reAL into a MIDI game that never loads dsound.dll: its first winmm call does) */
     static const WCHAR winmm_label[] = L"with winmm.dll (waveOut and MIDI games)";
-    make(L"BUTTON", winmm_label, WS_TABSTOP | BS_AUTOCHECKBOX, 458, 258, text_width(winmm_label) + 28, 20, ID_WINMM);
-    s_gamebox = make(L"BUTTON", L"", BS_GROUPBOX, 12, 292, 776, 222, ID_GROUP);
+    make(L"BUTTON", winmm_label, WS_TABSTOP | BS_AUTOCHECKBOX, 458, 228, text_width(winmm_label) + 28, 20, ID_WINMM);
+    s_gamebox = make(L"BUTTON", L"", BS_GROUPBOX, 12, 262, 776, 252, ID_GROUP);
     s_mk_when = 2;
     make(L"STATIC", L"Add a game and pick it in the list. What it needs otherwise than the other games shows here; the settings for "
-         L"all games are on the other pages.", SS_LEFT, 28, 318, 744, 36, -1);
+         L"all games are on the other pages.", SS_LEFT, 28, 288, 744, 36, -1);
     s_mk_when = 1;
     {
         /* (each column as wide as its labels and its widest choice need in the system's font, what is left over shared
@@ -1026,7 +1027,7 @@ static void create(void)
         }
         for (int i = 0; i < NGSET; i++) {
             /* (GROWS to a column, and "Save for this game" takes the last column's empty foot) */
-            const int c = i / GROWS, x = gx[c], y = 316 + (i % GROWS) * ROW;
+            const int c = i / GROWS, x = gx[c], y = 286 + (i % GROWS) * ROW;
             make(L"STATIC", s_gset[i].label, SS_LEFT, x, y + 4, lw[c], 18, -1);
             if (!s_gset[i].options) {
                 s_gset[i].ctl = make(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, x + lw[c], y, fw[c], 23, ID_GAME0 + i);
@@ -1038,8 +1039,8 @@ static void create(void)
             fill(s_gset[i].ctl, s_gset[i].options);
         }
         const int sw = text_width(L"Save for this game") + 24 > 130 ? text_width(L"Save for this game") + 24 : 130;
-        make(L"BUTTON", L"Save for this game", WS_TABSTOP, 776 - sw, 316 + (GROWS - 1) * ROW - 2, sw, 28, ID_SAVEGAME);
-        s_gnotes = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 316 + GROWS * ROW + 4, 744, 36, -1);
+        make(L"BUTTON", L"Save for this game", WS_TABSTOP, 776 - sw, 286 + (GROWS - 1) * ROW - 2, sw, 28, ID_SAVEGAME);
+        s_gnotes = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 286 + GROWS * ROW + 4, 744, 36, -1);
     }
 
     /* Sound, reDM, reAL: the settings for every game, a row each in two columns (the checkboxes after the rest), as
