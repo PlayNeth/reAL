@@ -4,6 +4,7 @@
  *   a3dtest.exe [a3dapi.dll] [nocoop] > out.txt    without a name, through COM and the dsound.dll next to it (a3d=on);
  *                                              nocoop leaves SetCooperativeLevel out after Init
  *   a3dtest.exe galaxy                         whether A3D is there from the start, with winmm.dll next to it or not
+ *   a3dtest.exe stress [rounds]                sources released on other threads while A3D runs and closes
  *   a3dtest.exe play [seconds]                 a sound around the listener, as Unreal's Galaxy sets its own up
  *
  * What is not a return value or a getter is read through GetAudibility, a quarter of each ear's gain and half the
@@ -474,6 +475,47 @@ static void galaxy(void)
     ExitProcess(found[0] != found[1]);
 }
 
+/* sources released on another thread while this one flushes and closes, as Unreal's timer thread does */
+static void *volatile s_give[64];
+static volatile LONG s_stop;
+static DWORD WINAPI releaser(void *x)
+{
+    DWORD st;
+    (void)x;
+    while (!s_stop) for (int k = 0; k < 64; k++) {
+        void *s = InterlockedExchangePointer((void *volatile *)&s_give[k], NULL);
+        if (s) { call_raw(s, SRC_GetStatus, 1, (arg[]){ P(&st) }); call_raw(s, SRC_Release, 0, NULL); }
+    }
+    return 0;
+}
+static void stress(int rounds)
+{
+    HANDLE t[2] = { CreateThread(NULL, 0, releaser, NULL, 0, NULL), CreateThread(NULL, 0, releaser, NULL, 0, NULL) };
+    int made = 0;
+    for (int k = 0; k < rounds; k++) {
+        void *r = NULL, *s;
+        if (FAILED(open_a3d(NULL, &I_A3d4, &r)) || !r) { printf("not made\n"); ExitProcess(1); }
+        call_raw(r, ROOT_Init, 3, (arg[]){ P(NULL), D(0xc2), D(0) });
+        for (int j = 0; j < 40; j++) {
+            if (FAILED((HRESULT)call_raw(r, ROOT_NewSource, 2, (arg[]){ D(0), P(&s) }))) continue;
+            call_raw(s, SRC_SetWaveFormat, 1, (arg[]){ P(&g_f) });
+            call_raw(s, SRC_AllocateWaveData, 1, (arg[]){ D(2000) });
+            call_raw(s, SRC_Play, 1, (arg[]){ D(1) });
+            if (j < 36) call_raw(r, ROOT_Flush, 0, NULL);
+            void *old = InterlockedExchangePointer((void *volatile *)&s_give[j], s);
+            if (old) call_raw(old, SRC_Release, 0, NULL);
+            made++;
+        }
+        call_raw(r, ROOT_Release, 0, NULL);     /* (with the last of them still to be released) */
+    }
+    Sleep(200);
+    s_stop = 1;
+    WaitForMultipleObjects(2, t, TRUE, 5000);
+    printf("stress: %d roots, %d sources\nok\n", rounds, made);
+    fflush(stdout);
+    ExitProcess(0);
+}
+
 int main(int argc, char **argv)
 {
     const BOOL gal = argc > 1 && !strcmp(argv[1], "galaxy");
@@ -490,6 +532,7 @@ int main(int argc, char **argv)
     CloseHandle(CreateThread(NULL, 0, window, ready, 0, NULL));
     if (WaitForSingleObject(ready, 30000)) printf("the window took too long\n");
     if (gal) galaxy();
+    if (argc > 1 && !strcmp(argv[1], "stress")) stress(argc > 2 ? atoi(argv[2]) : 300);
     HRESULT hr = open_a3d(dll, &I_A3d4, &g_root);
     printf("made %08lx\n", hr);
     if (FAILED(hr) || !g_root) return 1;

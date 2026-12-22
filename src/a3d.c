@@ -38,7 +38,7 @@ G(IID_A3dList,      0xc398e564, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0x
 G(IID_A3dMaterial,  0xc398e565, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
 
 #define ERR(n) ((HRESULT)(0x80040000u | (n)))
-enum { E_CREATEBUF = 10, E_NODATA = 15, E_PLAY = 17, E_STOP = 18, E_NEEDFMT = 19, E_NOTSOURCE = 21, E_OUTSIDE = 26, E_NOBEGIN = 28,
+enum { E_CREATEBUF = 10, E_NODATA = 15, E_STOP = 18, E_NEEDFMT = 19, E_NOTSOURCE = 21, E_OUTSIDE = 26, E_NOBEGIN = 28,
        E_BADBEGIN = 29, E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75, E_NORMAL = 27 };
 enum { F_REFLECT = 2, F_DIRECT = 8, F_OCCLUDE = 0x40 };                 /* features */
 enum { RM_MONO = 1, RM_REFLECT = 4, RM_OCCLUDE = 8, RM_NATIVE = 0x20 }; /* a source's render mode */
@@ -65,8 +65,8 @@ struct a3d_source {
     float mat[16];              /* where BindSource put it */
     float audibility, alpha;
     DWORD set_rate;             /* what the buffer was last given */
-    LONG set_vol;
-    BOOL placed, by_ang;        /* by_ang: the orientation was given as angles */
+    LONG set_vol, set_pan;
+    BOOL by_ang;                /* the orientation was given as angles */
 };
 typedef struct a3d_material { const void *vtbl; LONG ref; float refl[2], trans[2]; char name[64]; } a3d_material;
 typedef struct a3d_list { const void *vtbl; LONG ref; } a3d_list;
@@ -74,13 +74,12 @@ typedef struct a3d_list { const void *vtbl; LONG ref; } a3d_list;
 struct a3d_root {
     const void *vtbl, *vtbl_lst, *vtbl_geom;
     LONG ref;
-    CRITICAL_SECTION cs;
     IDirectSound *ds;
     IDirectSoundBuffer *primary;
     IDirectSound3DListener *lst;
     a3d_source *sources;
     int version;                /* the newest interface asked for: 3 or 4 */
-    DWORD features, coop, cs_hand, max_refl_src;
+    DWORD features, coop, cs_hand;
     BOOL cs_set;
     float out_gain, units, doppler, dscale, eq, eq_curve, max_delay, bias, hf;
     DWORD fallback;
@@ -100,8 +99,13 @@ struct a3d_root {
 };
 
 static const float s_id[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-#define ENTER(r) EnterCriticalSection(&(r)->cs)
-#define LEAVE(r) LeaveCriticalSection(&(r)->cs)
+/* One lock for all of A3D, never deleted: a source may be released on another thread (Unreal's timer does) while its
+ * root goes.  Taken before the device's */
+static CRITICAL_SECTION s_cs;
+static INIT_ONCE s_once = INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK init_lock(INIT_ONCE *o, void *p, void **c) { (void)o; (void)p; (void)c; InitializeCriticalSection(&s_cs); return TRUE; }
+#define ENTER() EnterCriticalSection(&s_cs)
+#define LEAVE() LeaveCriticalSection(&s_cs)
 
 /* the Eq's curve, SetEq's of the root and of a source */
 static float eq_curve(float e)
@@ -146,7 +150,8 @@ static void source_update(a3d_root *r, a3d_source *s, const float *lpos, const f
         const float k = r->dscale * s->dscale;
         if (d > s->dmin && k != 0.0f) {
             float x = d;
-            if (x > s->dmax) { if (s->dmode) dist = deq = 0.0f; x = s->dmax; }
+            const float far_ = s->dmax > s->dmin ? s->dmax : s->dmin;    /* (a maximum below the minimum: no roll-off) */
+            if (x > s->dmax) { if (s->dmode) dist = deq = 0.0f; x = far_; }
             if (dist != 0.0f) {
                 dist = s->dmin / ((x - s->dmin) * k + s->dmin);
                 deq = 1.0f - (x - s->dmin) * k / (17.0f * s->dmin + x);
@@ -180,10 +185,18 @@ static void source_update(a3d_root *r, a3d_source *s, const float *lpos, const f
     s->alpha = alpha;
     s->audibility = gain * 0.5f + (1.0f - alpha) * 0.5f;
 
-    LONG vol = gain > 0.00001f ? (LONG)lrintf(2000.0f * log10f(gain)) : DSBVOLUME_MIN;
+    float level = gain;
+    LONG pan = 0;
+    if (s->render & RM_NATIVE) {                                /* two channels straight through: a level for each */
+        const float l = s->pan[0], r2 = s->pan[1], top = l > r2 ? l : r2;
+        level *= top;
+        if (l != r2) pan = l <= 0.0001f * top ? 10000 : r2 <= 0.0001f * top ? -10000 : (LONG)lrintf(2000.0f * log10f(r2 / l));
+    }
+    const LONG vol = !(level > 0.00001f) ? DSBVOLUME_MIN : level >= 1.0f ? 0 : (LONG)lrintf(2000.0f * log10f(level));
     float hz = (float)s->fmt.nSamplesPerSec * s->pitch * dop;
-    const DWORD rate = hz < 100.0f || !(hz == hz) ? 100 : hz > 200000.0f ? 200000 : (DWORD)lrintf(hz);
+    const DWORD rate = !(hz >= 100.0f) ? 100 : hz > 200000.0f ? 200000 : (DWORD)lrintf(hz);
     if (vol != s->set_vol) { IDirectSoundBuffer_SetVolume(s->buf, vol); s->set_vol = vol; }
+    if (pan != s->set_pan) { IDirectSoundBuffer_SetPan(s->buf, pan); s->set_pan = pan; }
     if (rate != s->set_rate) { IDirectSoundBuffer_SetFrequency(s->buf, rate); s->set_rate = rate; }
     if (s->b3d) {
         IDirectSound3DBuffer_SetMode(s->b3d, flat ? DS3DMODE_DISABLE : rel ? DS3DMODE_HEADRELATIVE : DS3DMODE_NORMAL, DS3D_DEFERRED);
@@ -193,11 +206,9 @@ static void source_update(a3d_root *r, a3d_source *s, const float *lpos, const f
     if (b) {
         rl_device *dev = rl_buffer_lock(b);
         b->a3d_alpha = alpha;
-        b->is_a3d = TRUE;
         if (!s->b3d) rl_buffer_update_gains(b);                 /* (the others at the commit) */
         LeaveCriticalSection(&dev->lock);
     }
-    s->placed = TRUE;
 }
 
 static void source_start(a3d_source *s)
@@ -231,7 +242,7 @@ static void frame(a3d_root *r)
     r->frames++;
     const DWORD now = GetTickCount();
     if (g_cfg.log_level >= 2 && (!r->said || now - r->said >= 5000)) {
-        rl_log(2, "A3D: %u frames, %d sources (%d playing), %u polygons in the last; listener %.2f %.2f %.2f", r->frames, n, on,
+        rl_log(2, "A3D: %u frames, %d sources (%d started), %u polygons in the last; listener %.2f %.2f %.2f", r->frames, n, on,
                r->last_polys, pos[0], pos[1], pos[2]);
         int k = 0;
         for (a3d_source *s = r->sources; s && k < 4; s = s->next)
@@ -246,9 +257,9 @@ static void frame(a3d_root *r)
 
 /* ---------------------------------------------------------------- sources */
 #define S(p) ((a3d_source *)(p))
-/* a source's method: s, and its root's lock where there is one */
-#define SB a3d_source *s = S(p_); a3d_root *r = s->root; if (r) ENTER(r)
-#define SE(x) do { HRESULT h_ = (x); if (r) LEAVE(r); return h_; } while (0)
+/* a source's method, under the lock: s and its root (NULL once that is gone) */
+#define SB a3d_source *s = S(p_); ENTER(); a3d_root *r = s->root; (void)r
+#define SE(x) do { HRESULT h_ = (x); LEAVE(); return h_; } while (0)
 #define NATIVE_OK (s->render & RM_NATIVE ? ERR(E_NATIVE) : S_OK)
 
 static void source_free_data(a3d_source *s)
@@ -274,13 +285,10 @@ static ULONG WINAPI src_Release(void *p_)
     a3d_source *s = S(p_);
     const LONG n = InterlockedDecrement(&s->ref);
     if (n > 0) return n;
-    a3d_root *r = s->root;
-    if (r) {
-        ENTER(r);
-        for (a3d_source **q = &r->sources; *q; q = &(*q)->next) if (*q == s) { *q = s->next; break; }
-        LEAVE(r);
-    }
+    ENTER();
+    if (s->root) for (a3d_source **q = &s->root->sources; *q; q = &(*q)->next) if (*q == s) { *q = s->next; break; }
     source_free_data(s);
+    LEAVE();
     HeapFree(GetProcessHeap(), 0, s);
     return 0;
 }
@@ -288,7 +296,7 @@ static HRESULT src_alloc(a3d_root *r, a3d_source *s, INT bytes)
 {
     if (bytes < 1) return E_INVALIDARG;
     if (!s->has_fmt || !s->fmt.nSamplesPerSec) return ERR(E_NEEDFMT);
-    if (!r) return ERR(E_BEFOREINIT);
+    if (!r || !r->ds) return ERR(E_BEFOREINIT);
     source_free_data(s);
     DSBUFFERDESC d;
     memset(&d, 0, sizeof(d));
@@ -301,7 +309,9 @@ static HRESULT src_alloc(a3d_root *r, a3d_source *s, INT bytes)
     s->size = (DWORD)bytes;
     if (FAILED(IDirectSound_CreateSoundBuffer(r->ds, &d, &s->buf, NULL))) { s->buf = NULL; return ERR(E_CREATEBUF); }
     if (d.dwFlags & DSBCAPS_CTRL3D) IDirectSoundBuffer_QueryInterface(s->buf, &IID_IDirectSound3DBuffer, (void **)&s->b3d);
-    s->set_vol = 1; s->set_rate = 0; s->placed = FALSE;
+    s->set_vol = 1; s->set_rate = 0; s->set_pan = 0;
+    rl_buffer *b = rl_buffer_from_iface(s->buf);
+    if (b) b->is_a3d = TRUE;                    /* (not playing yet: nobody reads it) */
     return S_OK;
 }
 /* a WAVE file in memory: its format and its data */
@@ -310,24 +320,26 @@ static HRESULT src_load(a3d_root *r, a3d_source *s, const BYTE *p, DWORD n)
     if (!p || n < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WAVE", 4)) return ERR(14);
     const BYTE *data = NULL;
     DWORD len = 0;
-    BOOL fmt = FALSE;
+    WAVEFORMATEX fmt;
+    memset(&fmt, 0, sizeof(fmt));
     for (DWORD at = 12; n - at >= 8; ) {
         DWORD c;
         memcpy(&c, p + at + 4, 4);
         const DWORD room = n - at - 8, use = c < room ? c : room;
         if (!memcmp(p + at, "fmt ", 4) && use >= 16) {
-            memset(&s->fmt, 0, sizeof(s->fmt));
-            memcpy(&s->fmt, p + at + 8, 16);
-            s->has_fmt = fmt = TRUE;
+            memcpy(&fmt, p + at + 8, 16);
         } else if (!memcmp(p + at, "data", 4)) { data = p + at + 8; len = use; }
         if (use >= room) break;
-        at += 8 + use + (use & 1);
-        if (at > n) break;
+        at += 8 + use + (use & 1);      /* (at most n: use < room) */
     }
-    if (!fmt || !data || !len || s->fmt.wFormatTag != WAVE_FORMAT_PCM || !s->fmt.nBlockAlign) return ERR(14);
-    len -= len % s->fmt.nBlockAlign;
+    if (!data || !fmt.nBlockAlign || fmt.wFormatTag != WAVE_FORMAT_PCM) return ERR(14);
+    len -= len % fmt.nBlockAlign;
+    if (!len) return ERR(14);
+    const WAVEFORMATEX old = s->fmt;            /* (kept if the new one is refused) */
+    const BOOL had = s->has_fmt;
+    s->fmt = fmt; s->has_fmt = TRUE;
     HRESULT hr = src_alloc(r, s, (INT)len);
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr)) { if (s->buf) { s->fmt = old; s->has_fmt = had; } return hr; }
     void *q; DWORD m;
     hr = IDirectSoundBuffer_Lock(s->buf, 0, len, &q, &m, NULL, NULL, 0);
     if (FAILED(hr)) return ERR(12);
@@ -345,7 +357,7 @@ static HRESULT WINAPI src_LoadWaveFile(void *p_, LPSTR name)
     BYTE *m = n && n < 0x10000000u ? HeapAlloc(GetProcessHeap(), 0, n) : NULL;
     HRESULT hr = m && ReadFile(f, m, n, &got, NULL) ? S_OK : ERR(9);
     CloseHandle(f);
-    if (SUCCEEDED(hr)) { SB; hr = src_load(r, s, m, got); if (r) LEAVE(r); }
+    if (SUCCEEDED(hr)) { SB; hr = src_load(r, s, m, got); LEAVE(); }
     if (m) HeapFree(GetProcessHeap(), 0, m);
     return hr;
 }
@@ -383,7 +395,7 @@ static HRESULT WINAPI src_Lock(void *p_, DWORD at, DWORD n, LPVOID *p1, LPDWORD 
     if (!p1 || !n1) return E_POINTER;
     SB;
     if (!s->buf) SE(ERR(E_NODATA));
-    if (n > s->size) SE(E_INVALIDARG);
+    if (n > s->size && !(g_cfg.fixes && fl & DSBLOCK_ENTIREBUFFER)) SE(E_INVALIDARG);   /* (Aureal's asks it of a length it does not use) */
     if (fl & DSBLOCK_ENTIREBUFFER) { at = 0; n = s->size; fl &= ~DSBLOCK_ENTIREBUFFER; }
     SE(IDirectSoundBuffer_Lock(s->buf, at, n, p1, n1, p2, n2, fl));
 }
@@ -429,20 +441,26 @@ static HRESULT WINAPI src_GetWavePosition(void *p_, LPDWORD at)
     SE(IDirectSoundBuffer_GetCurrentPosition(s->buf, at, NULL));
 }
 static HRESULT WINAPI src_Rewind(void *p_) { return src_SetWavePosition(p_, 0); }
+/* bytes to a frame: as reAL plays it, whatever nBlockAlign says */
+static DWORD frame_bytes(const a3d_source *s)
+{
+    const DWORD n = s->fmt.wFormatTag == WAVE_FORMAT_PCM ? (DWORD)s->fmt.nChannels * (s->fmt.wBitsPerSample / 8) : s->fmt.nBlockAlign;
+    return n ? n : 1;
+}
 static HRESULT WINAPI src_SetWaveTime(void *p_, float t)
 {
     a3d_source *s = S(p_);
     if (!(t >= 0.0f)) return E_INVALIDARG;
-    if (!s->buf || !s->fmt.nBlockAlign) return ERR(E_NODATA);
+    if (!s->buf) return ERR(E_NODATA);
     const double at = (double)t * s->fmt.nSamplesPerSec;
-    return at * s->fmt.nBlockAlign >= s->size ? E_INVALIDARG : src_SetWavePosition(p_, (DWORD)at * s->fmt.nBlockAlign);
+    return at * frame_bytes(s) >= s->size ? E_INVALIDARG : src_SetWavePosition(p_, (DWORD)at * frame_bytes(s));
 }
 static HRESULT WINAPI src_GetWaveTime(void *p_, float *t)
 {
     DWORD at = 0;
     if (!t) return E_POINTER;
     HRESULT hr = src_GetWavePosition(p_, &at);
-    if (SUCCEEDED(hr)) *t = (float)((double)(at / S(p_)->fmt.nBlockAlign) / S(p_)->fmt.nSamplesPerSec);
+    if (SUCCEEDED(hr)) *t = (float)((double)(at / frame_bytes(S(p_))) / S(p_)->fmt.nSamplesPerSec);
     return hr;
 }
 static HRESULT WINAPI src_GetStatus(void *p_, LPDWORD st)
@@ -662,22 +680,18 @@ static const void *const list_vtbl[] = {
 #define RG(p) ((a3d_root *)((char *)(p) - offsetof(a3d_root, vtbl_geom)))
 static void root_close(a3d_root *r)
 {
-    ENTER(r);
+    ENTER();
     for (a3d_source *s = r->sources, *n; s; s = n) {        /* (sources the game still holds: without a buffer) */
         n = s->next;
         source_free_data(s);
         s->root = NULL; s->next = NULL;
     }
     r->sources = NULL;
-    if (r->lst) {                   /* (the device's, which the game's DirectSound may go on using: as it was) */
-        IDirectSound3DListener_SetRolloffFactor(r->lst, 1.0f, DS3D_IMMEDIATE);
-        IDirectSound3DListener_SetDopplerFactor(r->lst, 1.0f, DS3D_IMMEDIATE);
-        IDirectSound3DListener_Release(r->lst);
-    }
+    if (r->lst) IDirectSound3DListener_Release(r->lst);
     if (r->primary) IDirectSoundBuffer_Release(r->primary);
     if (r->ds) IDirectSound_Release(r->ds);
     r->lst = NULL; r->primary = NULL; r->ds = NULL;
-    LEAVE(r);
+    LEAVE();
 }
 static ULONG root_release(a3d_root *r)
 {
@@ -685,7 +699,6 @@ static ULONG root_release(a3d_root *r)
     if (n > 0) return n;
     LOG_INFO("A3D: closed");
     root_close(r);
-    DeleteCriticalSection(&r->cs);
     HeapFree(GetProcessHeap(), 0, r);
     return 0;
 }
@@ -744,18 +757,18 @@ static HRESULT WINAPI root_GetHardwareCaps(void *p_, caps_hw *c)
 static HRESULT WINAPI root_Clear(void *p_)
 {
     a3d_root *r = R(p_);
-    ENTER(r);
+    ENTER();
     r->polys = 0;
-    LEAVE(r);
+    LEAVE();
     return S_OK;
 }
 static HRESULT WINAPI root_Flush(void *p_)
 {
     a3d_root *r = R(p_);
-    ENTER(r);
+    ENTER();
     r->last_polys = r->polys;
     if (r->ds) frame(r);
-    LEAVE(r);
+    LEAVE();
     return S_OK;
 }
 static HRESULT WINAPI root_Compat(void *p_, DWORD a, DWORD b) { (void)p_; LOG_CALL("A3D: Compat(%lu, %lu)", a, b); return S_OK; }
@@ -765,8 +778,8 @@ static HRESULT WINAPI root_Init(void *p_, GUID *dev, DWORD features, DWORD prefs
     (void)dev;
     HRESULT hr;
     LOG_INFO("A3D: Init, features %#lx, preferences %#lx", features, prefs);
-    ENTER(r);
-    if (r->ds) { LEAVE(r); return S_OK; }
+    ENTER();
+    if (r->ds) { LEAVE(); return S_OK; }
     hr = rl_dsound_create(&IID_IDirectSound, (void **)&r->ds, FALSE);
     if (SUCCEEDED(hr)) hr = IDirectSound_Initialize(r->ds, NULL);
     if (SUCCEEDED(hr)) {
@@ -778,16 +791,13 @@ static HRESULT WINAPI root_Init(void *p_, GUID *dev, DWORD features, DWORD prefs
         hr = IDirectSound_CreateSoundBuffer(r->ds, &d, &r->primary, NULL);
     }
     if (SUCCEEDED(hr)) hr = IDirectSoundBuffer_QueryInterface(r->primary, &IID_IDirectSound3DListener, (void **)&r->lst);
-    if (SUCCEEDED(hr)) {                /* (distance and Doppler are A3D's own, worked out here) */
-        IDirectSound3DListener_SetRolloffFactor(r->lst, 0.0f, DS3D_IMMEDIATE);
-        IDirectSound3DListener_SetDopplerFactor(r->lst, 0.0f, DS3D_IMMEDIATE);
-        r->features = features;
-    } else {
+    if (SUCCEEDED(hr)) r->features = features;
+    else {
         LOG_INFO("A3D: no output (%08lx)", hr);
         root_close(r);
         hr = ERR(23);
     }
-    LEAVE(r);
+    LEAVE();
     return hr;
 }
 static HRESULT WINAPI root_IsFeatureAvailable(void *p_, DWORD f)
@@ -817,10 +827,10 @@ static HRESULT WINAPI root_NewSource(void *p_, DWORD type, void **out)
     set3(s->up, 0.0f, 1.0f, 0.0f);
     memcpy(s->mat, s_id, sizeof(s_id));
     s->root = r;
-    ENTER(r);
+    ENTER();
     s->next = r->sources;
     r->sources = s;
-    LEAVE(r);
+    LEAVE();
     return S_OK;
 }
 static HRESULT WINAPI root_DuplicateSource(void *p_, void *from, void **out)
@@ -828,28 +838,32 @@ static HRESULT WINAPI root_DuplicateSource(void *p_, void *from, void **out)
     a3d_root *r = R(p_);
     if (!from || !out) return E_POINTER;
     a3d_source *o = S(from), *q;
-    ENTER(r);
+    ENTER();
     for (q = r->sources; q && q != o; q = q->next) { }
-    if (!q) { LEAVE(r); return ERR(E_NOTSOURCE); }
-    if (!o->buf) { LEAVE(r); return ERR(E_NODATA); }
+    if (!q) { LEAVE(); return ERR(E_NOTSOURCE); }
+    if (!o->buf) { LEAVE(); return ERR(E_NODATA); }
     HRESULT hr = root_NewSource(p_, o->type, out);
     if (SUCCEEDED(hr)) {
         a3d_source *s = *out, *next = s->next;
         *s = *o;
-        s->ref = 1; s->next = next; s->play = P_IDLE; s->buf = NULL; s->b3d = NULL; s->placed = FALSE; s->set_vol = 1; s->set_rate = 0;
+        s->ref = 1; s->next = next; s->play = P_IDLE; s->buf = NULL; s->b3d = NULL; s->set_vol = 1; s->set_rate = 0; s->set_pan = 1;
         hr = IDirectSound_DuplicateSoundBuffer(r->ds, o->buf, &s->buf);
+        rl_buffer *b = SUCCEEDED(hr) ? rl_buffer_from_iface(s->buf) : NULL;
+        if (b) b->is_a3d = TRUE;
         if (SUCCEEDED(hr)) { if (o->b3d) IDirectSoundBuffer_QueryInterface(s->buf, &IID_IDirectSound3DBuffer, (void **)&s->b3d); }
         else { src_Release(s); *out = NULL; hr = ERR(22); }
     }
-    LEAVE(r);
+    LEAVE();
     return hr;
 }
 static HRESULT WINAPI root_SetCooperativeLevel(void *p_, HWND w, DWORD l)
 {
     READY;
     if (!w || (l != 1 && l != 3)) return E_INVALIDARG;
-    IDirectSound_SetCooperativeLevel(R(p_)->ds, w, l);
+    ENTER();
+    if (R(p_)->ds) IDirectSound_SetCooperativeLevel(R(p_)->ds, w, l);
     R(p_)->coop = l;
+    LEAVE();
     return S_OK;
 }
 static HRESULT WINAPI root_GetCooperativeLevel(void *p_, LPDWORD l) { if (!l) return E_POINTER; READY; *l = R(p_)->coop; return S_OK; }
@@ -982,10 +996,10 @@ static HRESULT WINAPI geom_BindMaterial(void *p_, void *m)     /* (its values as
 {
     a3d_root *r = RG(p_);
     if (!m) return E_POINTER;
-    ENTER(r);
+    ENTER();
     memcpy(r->refl, M(m)->refl, sizeof(r->refl));
     memcpy(r->trans, M(m)->trans, sizeof(r->trans));
-    LEAVE(r);
+    LEAVE();
     return S_OK;
 }
 static HRESULT WINAPI geom_NewList(void *p_, void **out)
@@ -998,9 +1012,9 @@ static HRESULT WINAPI geom_NewList(void *p_, void **out)
     l->vtbl = &list_vtbl; l->ref = 1;
     return S_OK;
 }
-static HRESULT WINAPI geom_BindListener(void *p_) { a3d_root *r = RG(p_); ENTER(r); memcpy(r->lmat, TOP(r), 64); LEAVE(r); return S_OK; }
+static HRESULT WINAPI geom_BindListener(void *p_) { a3d_root *r = RG(p_); ENTER(); memcpy(r->lmat, TOP(r), 64); LEAVE(); return S_OK; }
 static HRESULT WINAPI geom_BindSource(void *p_, void *q)
-{ a3d_root *r = RG(p_); if (!q) return E_POINTER; ENTER(r); memcpy(S(q)->mat, TOP(r), 64); LEAVE(r); return S_OK; }
+{ a3d_root *r = RG(p_); if (!q) return E_POINTER; ENTER(); memcpy(S(q)->mat, TOP(r), 64); LEAVE(); return S_OK; }
 static HRESULT WINAPI geom_NewEnvironment(void *p_, void **out) { (void)p_; if (out) *out = NULL; return ERR(E_UNIMPL); }
 static HRESULT WINAPI geom_BindEnvironment(void *p_, void *e) { (void)p_; (void)e; return ERR(E_UNIMPL); }
 
@@ -1055,7 +1069,7 @@ HRESULT rl_a3d_create(REFIID iid, void **out)
     if (!r) return E_OUTOFMEMORY;
     r->vtbl = &root_vtbl; r->vtbl_lst = &lst_vtbl; r->vtbl_geom = &geom_vtbl;
     r->ref = 1;
-    InitializeCriticalSection(&r->cs);
+    InitOnceExecuteOnce(&s_once, init_lock, NULL, NULL);
     r->out_gain = r->units = r->doppler = r->dscale = r->eq = r->eq_curve = r->hf = r->gscale = r->dlscale = 1.0f;
     r->max_delay = 0.3f; r->bias = 0.5f; r->bloat = 1.0f; r->refl_every = 2; r->occl_every = 1; r->coop = 1;
     r->rmode = F_REFLECT | F_OCCLUDE;

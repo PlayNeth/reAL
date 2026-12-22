@@ -201,6 +201,8 @@ rm -f build/eaxtest.lib build/eaxtest.pdb
 $CC -O1 -o build/streamtest.exe tests/streamtest.c -lwinmm -ldsound
 # waveOut through reAL's winmm.dll (put winmm.dll and dsound.dll next to it)
 $CC -O1 -o build/wotest.exe tests/wotest.c -lwinmm
+# A3D (tests/a3d.sh)
+$CC -O1 -Wno-format -o build/a3dtest.exe tests/a3dtest.c -lole32 -luuid -luser32 -lwinmm
 # the primary's status, the MIDI volume's sides, the mixer calls with a waveOut handle
 $CC -O1 -o build/voltest.exe tests/voltest.c -ldsound -lwinmm -lm
 # compressed formats through waveOut (the same; `split` cuts the buffers anywhere)

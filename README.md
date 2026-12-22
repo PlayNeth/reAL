@@ -66,7 +66,7 @@ Put `dsound.dll` next to the game's exe. Don't replace the one in `System32` or 
 
 `reALcfg.exe` from the release does the installing for you, on Windows and under Wine. Keep it in a folder with reAL's `dsound.dll` and `winmm.dll`: those are the ones it installs.
 
-- **Games:** add a game's exe to the list, then *Install reAL* copies `dsound.dll` into its folder (and `winmm.dll`, with the box ticked, for [waveOut games](#waveout-games) and for a MIDI game that never loads `dsound.dll`); *Uninstall* takes them out again. A `dsound.dll` (or `winmm.dll`) the game had of its own is set aside as `dsound.dll.reAL-backup` and put back. Under Wine it also sets the game's DLL overrides, and removes those it set; an override that was there already is left as it is. The list says which reAL each game has, and the one beside the configurator where that differs (*Install reAL* puts that one in). Below it are the settings a game may need otherwise than the rest (Buffers, Duration and the output buffer among them); they go into the `reAL.ini` in the game's folder. Under them, read-only, is what reAL also takes for that game from elsewhere: a `[game.exe]` section of the other ini files, keys of its `reAL.ini` outside `[default]`, and ALchemy's `dsound.ini` beside reAL's DLL. 64-bit games are refused: reAL is 32-bit, as ALchemy is.
+- **Games:** add a game's exe to the list, then *Install reAL* copies `dsound.dll` into its folder (and `winmm.dll`, with the box ticked, for [waveOut games](#waveout-games) for a MIDI game that never loads `dsound.dll`, and for one that uses A3D); *Uninstall* takes them out again. A `dsound.dll` (or `winmm.dll`) the game had of its own is set aside as `dsound.dll.reAL-backup` and put back. Under Wine it also sets the game's DLL overrides, and removes those it set; an override that was there already is left as it is. The list says which reAL each game has, and the one beside the configurator where that differs (*Install reAL* puts that one in). Below it are the settings a game may need otherwise than the rest (Buffers, Duration and the output buffer among them); they go into the `reAL.ini` in the game's folder. Under them, read-only, is what reAL also takes for that game from elsewhere: a `[game.exe]` section of the other ini files, keys of its `reAL.ini` outside `[default]`, and ALchemy's `dsound.ini` beside reAL's DLL. 64-bit games are refused: reAL is 32-bit, as ALchemy is.
 - **Sound, reDM, reAL:** all of reAL's [settings](#settings), for every game. They are kept in `%APPDATA%\reAL\reAL.ini`, with only what differs from what holds without that file written (reAL's defaults, or `C:\windows\reAL.ini` where that sets something). A number or rate reAL would not take as typed (out of its range, or not a number) is pointed out and nothing is saved.
 - **reAL** also has the two registrations that are the Windows user's and not one game's: DirectSound made through COM pointed at reAL (what `tools/dsound-com-redirect.reg` does by hand; Windows only), and `reDM.dll` registered as DirectMusic's server (see [DirectMusic](#directmusic-redm); Windows asks for administrator rights for this one). Both point at the DLLs beside the configurator: undo them before moving or deleting that folder, and register `reDM.dll` again after putting a newer reAL there.
 
@@ -222,7 +222,7 @@ Keys in `[default]` apply to every game, and a `[game.exe]` section overrides th
 | File | |
 |---|---|
 | `dsound.dll` | reAL itself. |
-| `winmm.dll` | Only for [waveOut games](#waveout-games): next to the game's exe, it loads reAL and passes it the game's waveOut calls. |
+| `winmm.dll` | For [waveOut games](#waveout-games) and those that use A3D (`a3d=true`): next to the game's exe, it loads reAL, in time for A3D, and passes it the game's waveOut calls. |
 | `reAL.ini` | Settings (see [Settings](#settings)). |
 | `dsound.ini` | ALchemy's settings file, if you have one next to the DLL. |
 | `reAL.log` | Next to the game's exe, with `log=1` or more; `logfile=` puts it elsewhere. Send it with any bug report. |
@@ -305,6 +305,7 @@ src/        the DLL (C11, Win32 COM by hand)
   hrtf_sofa.c, sofa/                    SOFA files (libmysofa's reader, BSD licence)
   waveout.c, wavecore.c                 waveOut through reAL (with winmm/, the winmm.dll proxy)
   fx.c, dsfx.c, i3dl2.c                 DirectSound effects (SetFX)
+  a3d.c                Aureal A3D 2.0 over reAL's own buffers (`a3d=true`)
   refused.c            the log of refused calls
   music/               reDM: engine (dm*.c), synth (msynth.c), DLS / SoundFont, COM layer (dmcom*.c)
 config/     reALcfg, the configurator (one C file, plain Win32)

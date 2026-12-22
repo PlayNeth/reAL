@@ -1,0 +1,48 @@
+#!/bin/sh
+# A3D 2.0 (src/a3d.c) under Wine: build/a3dtest.exe with this build's dsound.dll and winmm.dll.
+#
+#   WINEPREFIX=... [BUILD=build] sh tests/a3d.sh
+#
+# WINEPREFIX a prefix to use as it is (only read, but for the last check, which makes a copy).  Needs a sound output
+# and a display (a window is made).  Checks:
+#   aureal    with fixes=false, answer for answer what Aureal's a3dapi.dll 3.02 gave on Windows 11 without its card
+#             (tests/a3dtest_aureal.txt), but for what says that there is a card, and a fault of Aureal's
+#   sources   the rest, which that DLL does not do there, as it was when last looked at (tests/a3dtest_real.txt)
+#   off       without a3d=true, or with it for another game: no A3D
+#   galaxy    Unreal's order: A3D found the first time it looks, and heard
+#   late      DirectSound found by name through COM, as on Windows, and no winmm.dll: A3D not offered at all
+#   stress    sources released on other threads while A3D flushes and closes
+here=$(cd "$(dirname "$0")" && pwd)
+B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
+[ -n "$WINEPREFIX" ] || { echo "WINEPREFIX is not set"; exit 2; }
+T=$(mktemp -d); bad=0
+export WINEDEBUG=-all WINEDLLOVERRIDES="dsound,winmm=n,b"
+run() { (cd "$T/$1" && shift && timeout 120 wine a3dtest.exe "$@" </dev/null 2>/dev/null | tr -d '\r' | sed 's/-0\.0000/0.0000/g'); }
+put() { mkdir -p "$T/$1"; cp "$B/a3dtest.exe" "$B/dsound.dll" "$T/$1/"; [ "$3" = no ] || cp "$B/winmm.dll" "$T/$1/"; printf "$2" > "$T/$1/reAL.ini"; }
+say() { if [ "$2" = 0 ]; then echo "ok    a3d $1"; else echo "FAIL  a3d $1"; bad=1; fi; }
+measured() { sed '/^-- a source/,/^-- matrices/d' "$1" | grep -v 'listener moved\|source too\|head-rel\|BindSource P(s)\|^  SRC_\|^ROOT_GetOutputMode P(&a)\|^  reflections\|^  hardware caps\|^GEOM_Enable D(2)\|^  on:'; }
+
+put cmp 'a3d=true\nfixes=false\n'
+run cmp nocoop > "$T/out.txt"
+measured "$T/out.txt" > "$T/a"; measured "$here/a3dtest_aureal.txt" > "$T/b"
+diff "$T/a" "$T/b"; say aureal $?
+diff "$T/out.txt" "$here/a3dtest_real.txt"; say sources $?
+put off 'log=0\n[other.exe]\na3d=true\n'
+run off galaxy | grep -q 'open: A3D no'; say off $?
+put gal '[A3DTEST.exe]\na3d = on\n'
+run gal galaxy > "$T/g"; grep -q 'the sound plays' "$T/g" && grep -qx ok "$T/g"; say galaxy $?
+put st 'a3d=true\n'
+run st stress 300 | grep -qx ok; say stress $?
+cp -a "$WINEPREFIX" "$T/pfx" && (
+    export WINEPREFIX="$T/pfx"
+    for v in '' 'Wow6432Node\'; do
+        wine reg add "HKLM\\Software\\Classes\\${v}CLSID\\{47D4D946-62E8-11CF-93BC-444553540000}\\InprocServer32" /ve /d dsound.dll /f </dev/null >/dev/null 2>&1
+    done
+    put late 'a3d=true\n' no
+    run late galaxy > "$T/g"
+    wineserver -k 2>/dev/null
+    grep -q 'open: A3D no' "$T/g" && grep -qx ok "$T/g")
+say late $?
+rm -rf "$T"
+[ $bad = 0 ] && echo "a3d: all passed" || echo "a3d: FAILED"
+exit $bad

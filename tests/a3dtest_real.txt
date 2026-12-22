@@ -1,0 +1,326 @@
+made 00000000
+-- before Init
+ROOT_NewSource D(0), P(&s): 8004003f
+ROOT_SetCooperativeLevel P(g_w), D(1): 8004003f
+ROOT_GetOutputMode P(&a), P(&b), P(&c): 8004003f
+ROOT_IsFeatureAvailable D(2): 00000000
+-- Init
+ROOT_Init P(NULL), D(0xc2), D(0): 00000000
+ROOT_SetCooperativeLevel P(NULL), D(1): 80070057
+ROOT_SetCooperativeLevel P(g_w), D(7): 80070057
+  ROOT_GetCooperativeLevel: 00000000 1
+ROOT_GetOutputMode P(NULL), P(&b), P(&c): 80004003
+  ROOT_GetCoordinateSystem: 00000000 0
+ROOT_SetCoordinateSystem D(2): 80070057
+ROOT_SetCoordinateSystem D(1): 00000000
+ROOT_SetCoordinateSystem D(0): 8004004b
+  ROOT_GetCoordinateSystem: 00000000 1
+  reflections 1, occlusions 1, reverb 0
+  ROOT_GetMaxReflectionDelayTime: 00000000 0.3000
+  ROOT_GetOutputGain: 00000000 1.0000
+  ROOT_GetUnitsPerMeter: 00000000 1.0000
+  ROOT_GetDopplerScale: 00000000 1.0000
+  ROOT_GetDistanceModelScale: 00000000 1.0000
+  ROOT_GetEq: 00000000 1.0000
+ROOT_SetMaxReflectionDelayTime F(-1): 80070057
+ROOT_SetMaxReflectionDelayTime F(7): 00000000
+ROOT_SetOutputGain F(1.5f): 80070057
+ROOT_SetEq F(1.5f): 80070057
+ROOT_SetUnitsPerMeter F(0): 80070057
+ROOT_SetDopplerScale F(-1): 80070057
+ROOT_SetDistanceModelScale F(-1): 80070057
+  software caps 00000000: 28 14 48 0 0 2 1770 186a0 40 40
+  hardware caps 00000000: 24 4a 0 0 2 64 30d40 80 80
+-- interfaces
+  IA3d4 00000000
+  IA3dListener 00000000
+  IA3dGeom 00000000
+  IUnknown 00000000
+  IDispatch 80004002
+-- listener
+  LST_GetPosition3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetVelocity3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.0000 0.0000 -1.0000 0.0000 1.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 180.0000 0.0000 0.0000
+LST_SetOrientationAngles3f F(ang[k][0]), F(ang[k][1]), F(ang[k][2]): 00000000
+  LST_GetOrientation6f: 00000000 0.5000 0.0000 0.8660 0.0000 1.0000 0.0000
+LST_SetOrientationAngles3f F(ang[k][0]), F(ang[k][1]), F(ang[k][2]): 00000000
+  LST_GetOrientation6f: 00000000 0.0000 -0.5000 0.8660 0.0000 0.8660 0.5000
+LST_SetOrientationAngles3f F(ang[k][0]), F(ang[k][1]), F(ang[k][2]): 00000000
+  LST_GetOrientation6f: 00000000 0.0000 0.0000 1.0000 -0.5000 0.8660 0.0000
+LST_SetOrientationAngles3f F(ang[k][0]), F(ang[k][1]), F(ang[k][2]): 00000000
+  LST_GetOrientation6f: 00000000 0.2620 -0.6428 0.7198 -0.7039 0.3830 0.5982
+LST_SetOrientationAngles3f F(ang[k][0]), F(ang[k][1]), F(ang[k][2]): 00000000
+  LST_GetOrientation6f: 00000000 -0.9513 -0.2588 -0.1677 -0.2388 0.9623 -0.1306
+LST_SetOrientation6f F(0), F(0), F(1), F(0), F(1), F(0): 00000000
+  LST_GetOrientation6f: 00000000 0.0000 0.0000 1.0000 0.0000 1.0000 0.0000
+-- a source
+ROOT_NewSource D(99), P(&s): 80070057
+ROOT_NewSource D(0), P(NULL): 80004003
+ROOT_NewSource D(0), P(&s): 00000000
+  SRC_GetType: 00000000 0
+  SRC_GetRenderMode: 00000000 c
+  SRC_GetTransformMode: 00000000 0
+  SRC_GetStatus: 00000000 0
+  SRC_GetGain: 00000000 1.0000
+  SRC_GetPitch: 00000000 1.0000
+  SRC_GetDopplerScale: 00000000 1.0000
+  SRC_GetDistanceModelScale: 00000000 1.0000
+  SRC_GetEq: 00000000 1.0000
+  SRC_GetPriority: 00000000 0.5000
+  SRC_GetReflectionDelayScale: 00000000 1.0000
+  SRC_GetReflectionGainScale: 00000000 1.0000
+  SRC_GetPosition3f: 00000000 0.0000 0.0000 0.0000
+  SRC_GetVelocity3f: 00000000 0.0000 0.0000 0.0000
+  SRC_GetOrientation6f: 00000000 0.0000 0.0000 -1.0000 0.0000 1.0000 0.0000
+  SRC_GetCone: 00000000 0.0000 0.0000 1.0000
+  min max: 00000000 1.0000 5000.0000 0
+SRC_Play D(0): 8004000f
+SRC_Stop : 8004000f
+SRC_Rewind : 8004000f
+SRC_FreeWaveData : 8004000f
+SRC_Lock D(0), D(4), P(&p), P(&n), P(NULL), P(NULL), D(0): 8004000f
+SRC_AllocateWaveData D(1000): 80040013
+SRC_SetWaveFormat P(NULL): 80004003
+SRC_SetWaveFormat P(&g_f): 00000000
+SRC_AllocateWaveData D(0): 80070057
+SRC_AllocateWaveData D(88200): 00000000
+SRC_SetWaveFormat P(&g_f): 80040044
+  size 15888
+SRC_Lock D(0), D(99999), P(&p), P(&n), P(NULL), P(NULL), D(0): 80070057
+SRC_Lock D(0), D(0), P(&p), P(&n), P(NULL), P(NULL), D(2): 00000000
+  locked 88200
+SRC_Unlock P(p), D(n), P(NULL), D(0): 00000000
+SRC_SetGain F(1.1f): 80070057
+SRC_SetGain F(-1): 80070057
+SRC_SetPitch F(0.2f): 80070057
+SRC_SetPitch F(4.1f): 80070057
+SRC_SetPitch F(0.25f): 00000000
+SRC_SetPitch F(1): 00000000
+SRC_SetEq F(2): 80070057
+SRC_SetDopplerScale F(-1): 80070057
+SRC_SetDistanceModelScale F(-1): 80070057
+SRC_SetCone F(90), F(45), F(0): 80070057
+SRC_SetCone F(0), F(270), F(0): 80070057
+SRC_SetTransformMode D(2): 80070057
+SRC_SetPriority F(2): 80070057
+SRC_SetMinMaxDistance F(5), F(2), D(0): 00000000
+SRC_Play D(5): 80070057
+SRC_Play D(1): 00000000
+  SRC_GetStatus: 00000000 1000
+ROOT_Flush : 00000000
+  SRC_GetStatus: 00000000 5
+SRC_Stop : 00000000
+  SRC_GetStatus: 00000000 0
+SRC_Play D(0): 00000000
+ROOT_Flush : 00000000
+  SRC_GetStatus: 00000000 1
+SRC_SetWavePosition D(1000): 00000000
+SRC_SetWavePosition D(99999): 80070057
+ROOT_DuplicateSource P(s), P(NULL): 80004003
+ROOT_DuplicateSource P(s), P(&d): 00000000
+  SRC_GetStatus: 00000000 0
+  duplicate freed 0
+SRC_FreeWaveData : 00000000
+SRC_Play D(0): 8004000f
+  freed 0
+-- distance, Eq and gain
+  model 0 at 0.02: gain 1.0000, high 1.0000
+  model 0 at 0.5: gain 1.0000, high 1.0000
+  model 0 at 1: gain 1.0000, high 1.0000
+  model 0 at 1.5: gain 0.6667, high 0.9730
+  model 0 at 2: gain 0.5000, high 0.9474
+  model 0 at 5: gain 0.2000, high 0.8182
+  model 0 at 10: gain 0.1000, high 0.6667
+  model 0 at 50: gain 0.0200, high 0.2687
+  model 0 at 100: gain 0.0100, high 0.1538
+  model 0 at 1000: gain 0.0010, high 0.0177
+  model 0 at 6000: gain 0.0002, high 0.0100
+  model 1 at 0.02: gain 1.0000, high 1.0000
+  model 1 at 0.5: gain 1.0000, high 1.0000
+  model 1 at 1: gain 1.0000, high 1.0000
+  model 1 at 1.5: gain 1.0000, high 1.0000
+  model 1 at 2: gain 1.0000, high 1.0000
+  model 1 at 5: gain 0.0870, high 0.4615
+  model 1 at 10: gain 0.0345, high 0.0100
+  model 1 at 50: gain 0.0059, high 0.0100
+  model 1 at 100: gain 0.0029, high 0.0100
+  model 1 at 1000: gain 0.0003, high 0.0100
+  model 1 at 6000: gain 0.0001, high 0.0100
+  model 2 at 0.02: gain 1.0000, high 1.0000
+  model 2 at 0.5: gain 1.0000, high 1.0000
+  model 2 at 1: gain 1.0000, high 1.0000
+  model 2 at 1.5: gain 1.0000, high 1.0000
+  model 2 at 2: gain 1.0000, high 1.0000
+  model 2 at 5: gain 0.4000, high 0.9231
+  model 2 at 10: gain 0.2000, high 0.8182
+  model 2 at 50: gain 0.0400, high 0.4286
+  model 2 at 100: gain 0.0400, high 0.4286
+  model 2 at 1000: gain 0.0400, high 0.4286
+  model 2 at 6000: gain 0.0400, high 0.4286
+  model 3 at 0.02: gain 1.0000, high 1.0000
+  model 3 at 0.5: gain 1.0000, high 1.0000
+  model 3 at 1: gain 1.0000, high 1.0000
+  model 3 at 1.5: gain 1.0000, high 1.0000
+  model 3 at 2: gain 1.0000, high 1.0000
+  model 3 at 5: gain 0.4000, high 0.9231
+  model 3 at 10: gain 0.2000, high 0.8182
+  model 3 at 50: gain 0.0400, high 0.4286
+  model 3 at 100: gain 0.0000, high 0.0100
+  model 3 at 1000: gain 0.0000, high 0.0100
+  model 3 at 6000: gain 0.0000, high 0.0100
+  model 4 at 0.02: gain 1.0000, high 1.0000
+  model 4 at 0.5: gain 1.0000, high 1.0000
+  model 4 at 1: gain 1.0000, high 1.0000
+  model 4 at 1.5: gain 1.0000, high 1.0000
+  model 4 at 2: gain 1.0000, high 1.0000
+  model 4 at 5: gain 0.7273, high 0.9795
+  model 4 at 10: gain 0.3077, high 0.8846
+  model 4 at 50: gain 0.0548, high 0.4153
+  model 4 at 100: gain 0.0270, high 0.1429
+  model 4 at 1000: gain 0.0027, high 0.0100
+  model 4 at 6000: gain 0.0027, high 0.0100
+  model 5 at 0.02: gain 1.0000, high 1.0000
+  model 5 at 0.5: gain 1.0000, high 1.0000
+  model 5 at 1: gain 1.0000, high 1.0000
+  model 5 at 1.5: gain 1.0000, high 1.0000
+  model 5 at 2: gain 1.0000, high 1.0000
+  model 5 at 5: gain 1.0000, high 1.0000
+  model 5 at 10: gain 1.0000, high 1.0000
+  model 5 at 50: gain 1.0000, high 1.0000
+  model 5 at 100: gain 1.0000, high 1.0000
+  model 5 at 1000: gain 1.0000, high 1.0000
+  model 5 at 6000: gain 1.0000, high 1.0000
+  Eq 0.0: 0.0100, the root's 0.5: 0.0100
+  Eq 0.1: 0.2367, the root's 0.5: 0.1116
+  Eq 0.2: 0.3202, the root's 0.5: 0.1509
+  Eq 0.3: 0.3617, the root's 0.5: 0.1705
+  Eq 0.4: 0.4086, the root's 0.5: 0.1926
+  Eq 0.5: 0.4713, the root's 0.5: 0.2221
+  Eq 0.6: 0.5464, the root's 0.5: 0.2575
+  Eq 0.7: 0.6317, the root's 0.5: 0.2977
+  Eq 0.8: 0.7323, the root's 0.5: 0.3451
+  Eq 0.9: 0.8569, the root's 0.5: 0.4038
+  Eq 1.0: 1.0000, the root's 0.5: 0.4713
+  gain 0.5, output 0.5: 0.2500
+  cone, 0 degrees off: 1.0000
+  cone, 15 degrees off: 1.0000
+  cone, 30 degrees off: 1.0000
+  cone, 45 degrees off: 0.9531
+  cone, 60 degrees off: 0.8125
+  cone, 75 degrees off: 0.6719
+  cone, 90 degrees off: 0.5312
+  cone, 105 degrees off: 0.3906
+  cone, 120 degrees off: 0.2500
+  cone, 135 degrees off: 0.2500
+  cone, 150 degrees off: 0.2500
+  cone, 165 degrees off: 0.2500
+  cone, 180 degrees off: 0.2500
+-- matrices
+GEOM_LoadMatrix P(mt): 00000000
+GEOM_BindListener : 00000000
+  listener moved 10: 0.7649
+GEOM_BindSource P(s): 00000000
+  the source too: 2.0000
+GEOM_LoadIdentity : 00000000
+GEOM_BindListener : 00000000
+  head-relative: 2.0000
+GEOM_BindSource P(s): 00000000
+GEOM_BindSource P(NULL): 80004003
+GEOM_Translate3f F(1), F(2), F(3): 00000000
+  moved: 1.0001 0.0001 0.0001 0.0001 0.0001 1.0001 0.0001 0.0001 0.0001 0.0001 1.0001 0.0001 1.0001 2.0001 3.0001 1.0001
+GEOM_Rotate3f F(30), F(0), F(1), F(0): 00000000
+  turned: 0.8661 0.0001 -0.4999 0.0001 0.0001 1.0001 0.0001 0.0001 0.5001 0.0001 0.8661 0.0001 1.0001 2.0001 3.0001 1.0001
+GEOM_Scale3f F(2), F(3), F(4): 00000000
+  scaled: 1.7322 0.0001 -0.9999 0.0001 0.0001 3.0001 0.0001 0.0001 2.0001 0.0001 3.4642 0.0001 1.0001 2.0001 3.0001 1.0001
+GEOM_MultMatrix P(mt): 00000000
+  multiplied: 2.0001 0.0001 3.4642 0.0001 0.0001 3.0001 0.0001 0.0001 -1.7320 0.0001 1.0001 0.0001 18.3206 2.0001 -6.9999 1.0001
+  popped: 1.7322 0.0001 -0.9999 0.0001 0.0001 3.0001 0.0001 0.0001 2.0001 0.0001 3.4642 0.0001 1.0001 2.0001 3.0001 1.0001
+-- geometry
+  GEOM_GetOcclusionMode: 80040037 dead
+  GEOM_GetReflectionMode: 80040037 dead
+  GEOM_GetRenderMode: 00000000 42
+  GEOM_GetReflectionUpdateInterval: 00000000 2
+  GEOM_GetOcclusionUpdateInterval: 00000000 1
+  GEOM_GetReflectionGainScale: 00000000 1.0000
+  GEOM_GetReflectionDelayScale: 00000000 1.0000
+  GEOM_GetPolygonBloatFactor: 00000000 1.0000
+  on: 0 0
+GEOM_Enable D(0x40): 00000000
+GEOM_Enable D(2): 00000000
+GEOM_Enable D(0x100): 8004003e
+  on: 1 1
+GEOM_SetReflectionGainScale F(-1): 80070057
+GEOM_SetReflectionDelayScale F(8.5f): 00000000
+GEOM_SetPolygonBloatFactor F(-1): 80070057
+GEOM_Vertex3f F(0), F(0), F(0): 00000000
+GEOM_End : 00000000
+GEOM_Begin D(9): 8004001d
+GEOM_NewMaterial P(&m): 00000000
+  MAT_GetReflectance: 00000000 1.0000 0.0000
+  MAT_GetTransmittance: 00000000 0.0000 0.0000
+MAT_SetTransmittance F(0.2f), F(0.75f): 00000000
+MAT_SetReflectance F(2), F(0): 80070057
+MAT_SetReflectance F(0.85f), F(0.85f): 00000000
+  MAT_GetTransmittance: 00000000 0.2000 0.7500
+GEOM_BindMaterial P(m): 00000000
+  material 0
+GEOM_Begin D(4): 00000000
+GEOM_End : 00000000
+ROOT_Flush : 00000000
+released 0
+-- orientation, right-handed
+  SRC_GetOrientation6f: 00000000 0.0000 0.0000 -1.0000 0.0000 1.0000 0.0000
+  SRC_GetOrientationAngles3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.0000 0.0000 -1.0000 0.0000 1.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.0000 0.0000 -1.0000 0.0000 1.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientation6f: 00000000 -0.5000 0.0000 -0.8660 0.0000 1.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 30.0000 0.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.0000 0.5000 -0.8660 0.0000 0.8660 0.5000
+  LST_GetOrientationAngles3f: 00000000 0.0000 30.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.0000 0.0000 -1.0000 -0.5000 0.8660 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 30.0000
+  LST_GetOrientation6f: 00000000 -0.2620 0.6428 -0.7198 -0.7039 0.3830 0.5982
+  LST_GetOrientationAngles3f: 00000000 20.0000 40.0000 60.0000
+  LST_GetOrientation6f: 00000000 0.9513 0.2588 0.1677 -0.2388 0.9623 -0.1306
+  LST_GetOrientationAngles3f: 00000000 -100.0000 15.0000 5.0000
+  LST_GetOrientation6f: 00000000 0.3214 -0.3420 0.8830 0.1170 0.9397 0.3214
+  LST_GetOrientationAngles3f: 00000000 200.0000 -20.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 180.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 180.0000 36.8699 0.0000
+  LST_GetOrientationAngles3f: 00000000 216.8699 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 180.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 180.0000 0.0000 0.0000
+-- orientation, left-handed
+  SRC_GetOrientation6f: 00000000 0.0000 0.0000 -1.0000 0.0000 1.0000 0.0000
+  SRC_GetOrientationAngles3f: 00000000 180.0000 0.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.0000 0.0000 -1.0000 0.0000 1.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 180.0000 0.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.0000 0.0000 1.0000 0.0000 1.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.5000 0.0000 0.8660 0.0000 1.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 30.0000 0.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.0000 -0.5000 0.8660 0.0000 0.8660 0.5000
+  LST_GetOrientationAngles3f: 00000000 0.0000 30.0000 0.0000
+  LST_GetOrientation6f: 00000000 0.0000 0.0000 1.0000 -0.5000 0.8660 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 30.0000
+  LST_GetOrientation6f: 00000000 0.2620 -0.6428 0.7198 -0.7039 0.3830 0.5982
+  LST_GetOrientationAngles3f: 00000000 20.0000 40.0000 60.0000
+  LST_GetOrientation6f: 00000000 -0.9513 -0.2588 -0.1677 -0.2388 0.9623 -0.1306
+  LST_GetOrientationAngles3f: 00000000 -100.0000 15.0000 5.0000
+  LST_GetOrientation6f: 00000000 -0.3214 0.3420 -0.8830 0.1170 0.9397 0.3214
+  LST_GetOrientationAngles3f: 00000000 200.0000 -20.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 360.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 180.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 0.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 360.0000 36.8699 0.0000
+  LST_GetOrientationAngles3f: 00000000 36.8699 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 360.0000 0.0000 0.0000
+  LST_GetOrientationAngles3f: 00000000 360.0000 0.0000 0.0000
+done

@@ -131,7 +131,13 @@ static void update_gains(rl_buffer *b)
     BOOL use_hrtf = spatial && b->hrtf && dev->hrtf.dirs;
     rl_geom geo;
     float pan[2];
-    if (is3d) rl_spatial_geometry(&dev->listener, &b->src3d, &geo);    /* (read only for a 3D buffer) */
+    /* an A3D source (a3d.c) has its distance, damping and Doppler worked out already: the listener's factors, which are
+     * the game's DirectSound3D's, and EAX are not for it */
+    rl_listener3d plain;
+    const rl_listener3d *lis = &dev->listener;
+    if (b->is_a3d) { plain = dev->listener; plain.rolloff_factor = plain.doppler_factor = 0.0f; lis = &plain; }
+    const BOOL eax = is3d && dev->eax_used && !b->is_a3d;
+    if (is3d) rl_spatial_geometry(lis, &b->src3d, &geo);    /* (read only for a 3D buffer) */
     else memset(&geo, 0, sizeof(geo));
     if (spatial) { pan[0] = geo.pan[0]; pan[1] = geo.pan[1]; }
     else rl_pan_gains(b->is_primary ? 0 : b->pan, pan);
@@ -151,7 +157,7 @@ static void update_gains(rl_buffer *b)
     float lp_a = 1.0f, send_lp_a = 1.0f;
     BOOL eax4 = FALSE;
     float eax4_dop = 1.0f, eax4_df = 1.0f;
-    if (is3d && dev->eax_used && (dev->eax_version == 2 || dev->eax_version == 3)) {
+    if (eax && (dev->eax_version == 2 || dev->eax_version == 3)) {
         /* ALchemy's EAX 2 / 3 source model (fns 0x1004a8a0 / 0x1004c890 and the voice update 0x10040ee0) */
         eax_geom eg = { geo.x, geo.cone_factor, b->src3d.cone_inside, b->src3d.cone_outside,
                         b->src3d.cone_outside_volume, dev->listener.distance_factor, dev->listener.rolloff_factor };
@@ -174,7 +180,7 @@ static void update_gains(rl_buffer *b)
         lp_a = eax_lp_coef(o.direct_hf, f);
         send_lp_a = eax_lp_coef(o.room_hf, f);
         send = geo.muted ? 0.0f : base * o.room;
-    } else if (is3d && dev->eax_used && dev->eax_version == 4) {
+    } else if (eax && dev->eax_version == 4) {
         /* ALchemy's EAX 4 source model (fn 0x1004e7e0, voice update 0x10040ee0 case 4): a direct path and
          * one send per FX slot, every HF filter at the context's (or primary reverb's) HF reference */
         eax_geom eg = { geo.x, geo.cone_factor, b->src3d.cone_inside, b->src3d.cone_outside,
@@ -195,14 +201,14 @@ static void update_gains(rl_buffer *b)
         eax4 = TRUE;
         eax4_dop = o.doppler_factor;
         eax4_df = o.distance_factor;
-    } else if (is3d && dev->eax_used) {
+    } else if (eax) {
         /* EAX 1.0: EAX_REVERBMIX_USEDISTANCE (-1) currently means full send */
         float mix = b->eax1_mix < 0.0f ? 1.0f : b->eax1_mix;
         send = base * direct * mix;
     }
     /* Doppler: EAX 3 adds the buffer's own factor to the listener's (ALchemy caps the sum at 10) */
-    float dop = dev->listener.doppler_factor;
-    if (is3d && dev->eax_used && dev->eax_version == 3) {
+    float dop = lis->doppler_factor;
+    if (eax && dev->eax_version == 3) {
         dop += b->eax3.doppler;
         if (dop > 10.0f) dop = 10.0f;
     }
@@ -212,7 +218,7 @@ static void update_gains(rl_buffer *b)
         l.distance_factor = eax4_df;
         b->voice.pitch = spatial ? rl_spatial_doppler(&l, &b->src3d, eax4_dop) : 1.0f;
     } else {
-        b->voice.pitch = spatial ? rl_spatial_doppler(&dev->listener, &b->src3d, dop) : 1.0f;
+        b->voice.pitch = spatial ? rl_spatial_doppler(lis, &b->src3d, dop) : 1.0f;
     }
     /* (a fix: an overflowing Doppler shift, from speeds near the float range, never reaches the resampler) */
     if (g_cfg.fixes && (!is_finite(b->voice.pitch) || b->voice.pitch <= 0.0f)) b->voice.pitch = 1.0f;
@@ -229,7 +235,6 @@ static void update_gains(rl_buffer *b)
     if (b->is_a3d) {            /* (A3D's cards run at 48 kHz: the same cut-off at the output's rate) */
         const float rate = dev->out_rate ? (float)dev->out_rate : 48000.0f;
         lp_a = b->a3d_alpha > 0.0f ? 1.0f - powf(b->a3d_alpha, 48000.0f / rate) : 1.0f;
-        send = 0.0f;
     }
     b->voice.lp_a = lp_a;
     if (!eax4) {
@@ -467,6 +472,7 @@ rl_buffer *rl_buffer_from_iface(IDirectSoundBuffer *i)
 
 static void zombify(rl_buffer *b)
 {
+    if (b->is_a3d) { HeapFree(GetProcessHeap(), 0, b); return; }        /* (only a3d.c ever had its interfaces) */
     b->IDirectSoundBuffer8_iface.lpVtbl = (void *)z_dsb;
     b->IDirectSound3DBuffer_iface.lpVtbl = (void *)z_b3d;
     b->IDirectSoundNotify_iface.lpVtbl = (void *)z_ntf;

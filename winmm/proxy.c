@@ -87,52 +87,70 @@ static int in_loader(void)
     return lock && lock->OwningThread == (HANDLE)(ULONG_PTR)GetCurrentThreadId();
 }
 
-/* a line a3d= with a true value in the file, in whatever section: reAL itself reads whose it is.  (w or a: its name) */
-static int says_a3d(const WCHAR *w, const char *a)
+/* a3d= in one of the files, by the rules of src/config.c's load_stream: *on as its last line that holds for this
+ * program has it.  which: 0 all of those, 1 the ones for every program, 2 those of [exe].  (w or a: the file) */
+static void read_a3d(const WCHAR *w, const char *a, const char *exe, int which, int *on)
 {
     static char buf[65536];             /* (reAL.ini.example, the longest there is, has 8 KB; under the loader's lock) */
     HANDLE f = w ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL)
                  : CreateFileA(a, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     DWORD n = 0;
-    if (f == INVALID_HANDLE_VALUE) return 0;
+    if (f == INVALID_HANDLE_VALUE) return;
     if (!ReadFile(f, buf, sizeof(buf) - 1, &n, NULL)) n = 0;
     CloseHandle(f);
     buf[n] = 0;
-    for (char *p = buf; *p; ) {
+    int active = which != 2;
+    for (char *p = buf, *next; *p; p = next) {
+        char *e = p;
+        while (*e && *e != '\n' && *e != '\r') e++;
+        next = *e ? e + 1 : e;
+        *e = 0;
         while (*p == ' ' || *p == '\t') p++;
-        if ((p[0] | 0x20) == 'a' && p[1] == '3' && (p[2] | 0x20) == 'd') {
-            p += 3;
-            while (*p == ' ' || *p == '\t') p++;
-            if (*p == '=') {
-                do p++; while (*p == ' ' || *p == '\t');
-                const char c = *p | 0x20, d = *p ? p[1] | 0x20 : 0;
-                if (*p == '1' || c == 't' || c == 'y' || (c == 'o' && d == 'n')) return 1;
-            }
+        if (*p == '[') {
+            char *q = ++p;
+            while (*q && *q != ']') q++;
+            *q = 0;
+            active = (which != 2 && !lstrcmpiA(p, "default")) || (which != 1 && *exe && !lstrcmpiA(p, exe));
+            continue;
         }
-        while (*p && *p != '\n' && *p != '\r') p++;
-        while (*p == '\n' || *p == '\r') p++;
+        if (!active || (p[0] | 0x20) != 'a' || p[1] != '3' || (p[2] | 0x20) != 'd') continue;
+        p += 3;
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p++ != '=') continue;
+        while (*p == ' ' || *p == '\t') p++;
+        while (e > p && (e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
+        *on = !lstrcmpiA(p, "true") || !lstrcmpiA(p, "1") || !lstrcmpiA(p, "yes") || !lstrcmpiA(p, "on");
     }
-    return 0;
 }
 
-/* A3D is on in one of the files reAL reads (src/config.c), for some game */
+/* A3D is on for this program: src/config.c's files, in its order */
 static int wants_early(void)
 {
-    static WCHAR w[MAX_PATH + 32];
-    char *a = (char *)w;
-    DWORD n = GetEnvironmentVariableA("REAL_INI", a, MAX_PATH);
-    if (n && n < MAX_PATH && says_a3d(NULL, a)) return 1;
-    n = GetWindowsDirectoryA(a, MAX_PATH);
-    if (n && n < MAX_PATH) { lstrcpyA(a + n, "\\reAL.ini"); if (says_a3d(NULL, a)) return 1; }
-    n = GetEnvironmentVariableW(L"APPDATA", w, MAX_PATH);
-    if (n && n < MAX_PATH) { lstrcpyW(w + n, L"\\reAL\\reAL.ini"); if (says_a3d(w, NULL)) return 1; }
-    n = GetModuleFileNameW(NULL, w, MAX_PATH);
+    static WCHAR user[MAX_PATH + 32], w[MAX_PATH + 32];
+    static char machine[MAX_PATH + 32], exe[MAX_PATH];
+    int on = 0;
+    DWORD n = GetModuleFileNameA(NULL, exe, MAX_PATH);
     if (!n || n >= MAX_PATH) return 0;
-    while (n && w[n - 1] != L'\\') n--;
-    lstrcpyW(w + n, L"reAL.ini");
-    if (says_a3d(w, NULL)) return 1;
-    lstrcpyW(w + n, L"dsound.ini");
-    return says_a3d(w, NULL);
+    while (n && exe[n - 1] != '\\') n--;
+    const char *name = exe + n;
+    n = GetWindowsDirectoryA(machine, MAX_PATH);
+    if (n && n < MAX_PATH) lstrcpyA(machine + n, "\\reAL.ini"); else machine[0] = 0;
+    n = GetEnvironmentVariableW(L"APPDATA", user, MAX_PATH);
+    if (n && n < MAX_PATH) lstrcpyW(user + n, L"\\reAL\\reAL.ini"); else user[0] = 0;
+    for (int which = 1; which <= 2; which++) {
+        if (machine[0]) read_a3d(NULL, machine, name, which, &on);
+        if (user[0]) read_a3d(user, NULL, name, which, &on);
+    }
+    for (int k = 0; k < 2; k++) {       /* beside the DLLs (reAL's is taken to be with this one), then the program's */
+        n = GetModuleFileNameW(k ? NULL : s_self, w, MAX_PATH);
+        if (!n || n >= MAX_PATH) continue;
+        while (n && w[n - 1] != L'\\') n--;
+        lstrcpyW(w + n, k ? L"reAL.ini" : L"dsound.ini");
+        read_a3d(w, NULL, name, 0, &on);
+    }
+    n = GetEnvironmentVariableW(L"REAL_INI", w, MAX_PATH);
+    if (n && n < MAX_PATH) read_a3d(w, NULL, name, 0, &on);
+    return on;
 }
 
 /* reAL loaded, and each export it may take pointed at reAL's function or the system's */
