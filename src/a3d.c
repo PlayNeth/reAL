@@ -39,7 +39,7 @@ G(IID_A3dMaterial,  0xc398e565, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0x
 
 #define ERR(n) ((HRESULT)(0x80040000u | (n)))
 enum { E_CREATEBUF = 10, E_NODATA = 15, E_PLAY = 17, E_STOP = 18, E_NEEDFMT = 19, E_NOTSOURCE = 21, E_OUTSIDE = 26, E_NOBEGIN = 28,
-       E_BADBEGIN = 29, E_UNIMPL = 55, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75, E_NORMAL = 27 };
+       E_BADBEGIN = 29, E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75, E_NORMAL = 27 };
 enum { F_REFLECT = 2, F_DIRECT = 8, F_OCCLUDE = 0x40 };                 /* features */
 enum { RM_MONO = 1, RM_REFLECT = 4, RM_OCCLUDE = 8, RM_NATIVE = 0x20 }; /* a source's render mode */
 enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_WAITING = 0x1000 };
@@ -79,6 +79,7 @@ struct a3d_root {
     IDirectSoundBuffer *primary;
     IDirectSound3DListener *lst;
     a3d_source *sources;
+    int version;                /* the newest interface asked for: 3 or 4 */
     DWORD features, coop, cs_hand, max_refl_src;
     BOOL cs_set;
     float out_gain, units, doppler, dscale, eq, eq_curve, max_delay, bias, hf;
@@ -169,7 +170,11 @@ static void source_update(a3d_root *r, a3d_source *s, const float *lpos, const f
             if (c != vs) dop = (c - vl) / (c - vs);
         }
     }
-    float alpha = 1.0f - s->eq_curve * r->eq_curve * deq;
+    /* inside the head: both ears alike, wherever it is.  (Aureal's leaves the root's Eq out there: a sound of the
+     * listener's own stays clear under water, where the rest is dull) */
+    const BOOL inside = d < 0.071f && !(s->render & RM_NATIVE);
+    if (inside) { memcpy(pos, lp, 12); deq = 1.0f; }
+    float alpha = 1.0f - s->eq_curve * (inside && !g_cfg.fixes ? 1.0f : r->eq_curve) * deq;
     alpha = alpha > 0.99f ? 0.99f : alpha < 0.0f ? 0.0f : alpha;
     const float gain = s->gain * dist * cone * r->out_gain;
     s->alpha = alpha;
@@ -664,7 +669,11 @@ static void root_close(a3d_root *r)
         s->root = NULL; s->next = NULL;
     }
     r->sources = NULL;
-    if (r->lst) IDirectSound3DListener_Release(r->lst);
+    if (r->lst) {                   /* (the device's, which the game's DirectSound may go on using: as it was) */
+        IDirectSound3DListener_SetRolloffFactor(r->lst, 1.0f, DS3D_IMMEDIATE);
+        IDirectSound3DListener_SetDopplerFactor(r->lst, 1.0f, DS3D_IMMEDIATE);
+        IDirectSound3DListener_Release(r->lst);
+    }
     if (r->primary) IDirectSoundBuffer_Release(r->primary);
     if (r->ds) IDirectSound_Release(r->ds);
     r->lst = NULL; r->primary = NULL; r->ds = NULL;
@@ -684,7 +693,9 @@ static HRESULT root_qi(a3d_root *r, REFIID iid, void **out)
 {
     char gb[64];
     if (!out) return E_POINTER;
-    if (IsEqualIID(iid, &IID_IUnknown) || IsEqualIID(iid, &IID_A3d4) || IsEqualIID(iid, &IID_A3d3)) *out = &r->vtbl;
+    if (IsEqualIID(iid, &IID_A3d4)) { r->version = 4; *out = &r->vtbl; }
+    else if (IsEqualIID(iid, &IID_A3d3)) { if (r->version < 3) r->version = 3; *out = &r->vtbl; }   /* (the first methods of IA3d4) */
+    else if (IsEqualIID(iid, &IID_IUnknown)) *out = &r->vtbl;
     else if (IsEqualIID(iid, &IID_A3dListener)) *out = &r->vtbl_lst;
     else if (IsEqualIID(iid, &IID_A3dGeom)) *out = &r->vtbl_geom;
     else {
@@ -779,7 +790,13 @@ static HRESULT WINAPI root_Init(void *p_, GUID *dev, DWORD features, DWORD prefs
     LEAVE(r);
     return hr;
 }
-static HRESULT WINAPI root_IsFeatureAvailable(void *p_, DWORD f) { return (f & R(p_)->features & (F_REFLECT | F_OCCLUDE)) != 0; }
+static HRESULT WINAPI root_IsFeatureAvailable(void *p_, DWORD f)
+{
+    const a3d_root *r = R(p_);
+    const BOOL has = (f & r->features & (F_REFLECT | F_OCCLUDE)) != 0;
+    if (r->version > 3) return has;                             /* (a BOOL from IA3d4 on) */
+    return has ? S_OK : f & r->features ? ERR(E_NOTSUP) : ERR(E_NOTREQ);
+}
 static HRESULT WINAPI root_NewSource(void *p_, DWORD type, void **out)
 {
     a3d_root *r = R(p_);
