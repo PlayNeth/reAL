@@ -127,6 +127,8 @@ logeax=false
 ; (walls muffling what is behind them) and reflections (echoes off the walls). It needs reAL's winmm.dll next to the game too:
 ; Unreal looks for A3D before it plays anything, and reAL must be loaded by then.
 ;a3d=true
+; how loud A3D's reflections are, in per cent (0 to 200; 100 as A3D has them, 0 none)
+;a3dreflections=100
 
 ; per-game examples
 [EverQuest2.exe]

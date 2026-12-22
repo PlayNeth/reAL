@@ -349,8 +349,8 @@ static float clamp01(float x) { return x > 0.0f ? x < 1.0f ? x : 1.0f : 0.0f; } 
  * tells them apart by the game's Tag alone, so that of polygons with no Tag only one is heard; an open door sends back
  * as much as a closed one; a sound that starts has none until the next walk, up to a fifteenth of a second; and they
  * stay clear where the root's Eq makes all else dull (under water).  With the fixes none of that is so.
- * (Its cards were also told to mute one that is new until the next walk.  What they did then is not known: here it fades
- * in at once, either way.) */
+ * One that is new is silent until the next walk: the echo of a shot's first instant is heard from a wall far away, but
+ * not from one near by, where it would only slap.  With the fixes it is always the time between two walks. */
 typedef struct { DWORD tag; UINT32 at; float p[3], d, gain, hf, heard; } a3d_image;
 #define BINS 10
 typedef struct {
@@ -498,11 +498,12 @@ static void reflect(a3d_root *r, a3d_source *s, const a3d_ears *l, const float *
         t->el = atan2f(y, sqrtf(x * x + z * z)) * 57.29578f;
         t->dist = m->d / r->units;
         t->delay = late > 0.0f ? late < r->max_delay ? late : r->max_delay : 0.0f;
-        t->gain = m->gain;
+        t->gain = new[j] && !g_cfg.fixes ? 0.0f : m->gain * (float)g_cfg.a3d_reflections * 0.01f;
+        t->hold = g_cfg.fixes ? 0.066f : 0.0f;
         t->alpha = 1.0f - m->hf < 0.99f ? 1.0f - m->hf : 0.99f;
         t->on = 1;
         LOG_TRACE("A3D: reflection %d%s: tag %lu, %.2f away at %.1f %.1f, %.2f ms late, gain %.4f, damping %.4f", j, new[j] ? " new" : "",
-                  (unsigned long)m->tag, m->d, t->az, t->el, t->delay * 1000.0f, t->gain, t->alpha);
+                  (unsigned long)m->tag, m->d, t->az, t->el, t->delay * 1000.0f, m->gain, t->alpha);
     }
 }
 

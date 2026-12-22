@@ -1,8 +1,8 @@
 /* reAL - echoes (echo.h).
  *
  * A source keeps what it played (its ring), and each echo reads it further back.  An echo does not glide from one place
- * to the next: the two are crossfaded.  A3D's delays can be scaled (Unreal's are 8.5 times the real ones), and a delay
- * gliding along with a player who runs would bend the pitch by half.
+ * to the next: the two are crossfaded.  A3D's delays can be scaled as a game likes, and one that glides along with a
+ * player who runs bends the pitch by as much.
  *
  * With an HRTF an echo goes to the nearest of 61 directions, at most 7.5 degrees off to the sides at ear level. */
 #include "echo.h"
@@ -110,11 +110,14 @@ void rl_echo_set(rl_echo *e, const rl_echo_to to[RL_ECHOES])
     }
 }
 
-/* an echo as this output plays it */
-static void ray_make(rl_echo_ray *r, const rl_echo_to *t, const rl_echo_out *o)
+static uint32_t fade_len(const rl_echo_out *o) { return o->rate / 50 ? o->rate / 50 : 1; }
+
+/* an echo as this output plays it; new: not one that goes on from before */
+static void ray_make(rl_echo_ray *r, const rl_echo_to *t, const rl_echo_out *o, int new)
 {
     memset(r, 0, sizeof(*r));
     r->a = 1.0f;
+    if (new && t->hold > 0.0f) r->hold = (uint32_t)lrintf((t->hold < 1.0f ? t->hold : 1.0f) * (float)o->rate) + fade_len(o);
     if (!t->on || !(t->gain > 0.0f) || !rl_finite(t->az) || !rl_finite(t->el)) return;
     const float s = t->delay > 0.0f ? t->delay < RL_ECHO_MAX_S ? t->delay : RL_ECHO_MAX_S : 0.0f;
     r->delay = (uint32_t)lrintf(s * (float)o->rate);
@@ -177,8 +180,8 @@ int rl_echo_feed(rl_echo *e, const rl_echo_out *o, const float *in)
             e->e[k].fade = 0;
             e->e[k].dirty = 0;
             e->e[k].on = e->e[k].want.on;
+            ray_make(&e->e[k].cur, &e->e[k].want, o, e->e[k].id != e->e[k].want.id);
             e->e[k].id = e->e[k].want.id;
-            ray_make(&e->e[k].cur, &e->e[k].want, o);
         }
     }
     if (in) {                                   /* (a sound may be silent for long) */
@@ -216,6 +219,8 @@ static void ray_run(const rl_echo *e, rl_echo_ray *r, rl_echo_out *o, uint32_t f
 {
     if (!r->n) return;
     float x[CHUNK];
+    const uint32_t len = fade_len(o), hold = r->hold;
+    r->hold = hold > n ? hold - n : 0;
     const uint32_t at = (e->w - o->frames + from - r->delay) & (e->size - 1), k = e->size - at < n ? e->size - at : n;
     memcpy(x, e->ring + at, k * sizeof(float));
     memcpy(x + k, e->ring, (n - k) * sizeof(float));
@@ -224,6 +229,7 @@ static void ray_run(const rl_echo *e, rl_echo_ray *r, rl_echo_out *o, uint32_t f
         for (uint32_t i = 0; i < n; i++) { z += r->a * (x[i] - z); x[i] = z; }
         r->z = z;
     }
+    if (hold) for (uint32_t i = 0; i < n; i++) x[i] *= hold > i + len ? 0.0f : hold > i ? 1.0f - (float)(hold - i) / (float)len : 1.0f;
     if (d != 0.0f || g != 1.0f) for (uint32_t i = 0; i < n; i++) x[i] *= g + d * (float)i;
     for (uint32_t j = 0; j < r->n; j++) {
         float *b = o->bus + (size_t)r->to[j] * o->cap;
@@ -241,7 +247,7 @@ static void ray_run(const rl_echo *e, rl_echo_ray *r, rl_echo_out *o, uint32_t f
 void rl_echo_run(rl_echo *e, rl_echo_out *o)
 {
     if (!e->ring) return;
-    const uint32_t len = o->rate / 50 ? o->rate / 50 : 1;
+    const uint32_t len = fade_len(o);
     const int silent = !rl_echo_ringing(e);
     for (int k = 0; k < RL_ECHOES; k++) {
         if (!e->e[k].on && !e->e[k].dirty && !e->e[k].fade) continue;
@@ -249,9 +255,10 @@ void rl_echo_run(rl_echo *e, rl_echo_out *o)
         for (uint32_t done = 0; done < o->frames; ) {
             if (e->e[k].dirty && !e->e[k].fade) {       /* (one still changing gets there first) */
                 e->e[k].dirty = 0;
-                ray_make(nxt, &e->e[k].want, o);
+                const int new = !e->e[k].on || !e->e[k].want.on || e->e[k].id != e->e[k].want.id;
+                ray_make(nxt, &e->e[k].want, o, new);
                 if (!e->e[k].on) memset(cur, 0, sizeof(*cur));
-                if (e->e[k].on && e->e[k].want.on && e->e[k].id == e->e[k].want.id) nxt->z = cur->z;
+                if (!new) { nxt->z = cur->z; nxt->hold = cur->hold; }
                 e->e[k].id = e->e[k].want.id;
                 if (silent) { *cur = *nxt; e->e[k].on = e->e[k].want.on; }      /* (nothing heard of it: at once) */
                 else if (e->e[k].on && same(cur, nxt)) e->e[k].on = e->e[k].want.on;

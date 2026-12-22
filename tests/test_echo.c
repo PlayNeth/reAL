@@ -171,6 +171,22 @@ int main(int argc, char **argv)
     }
     rl_echo_free(e);
 
+    /* a new one held back: silent, a fade, then as if it had always been; one that goes on is not held again */
+    rl_echo_out_init(&o, NULL, &st, 48000);
+    for (int i = 0; i < N; i++) in[i] = 1;
+    memset(t, 0, sizeof(t));
+    put(&t[0], 90, 0.001f, 1, 0); t[0].hold = 0.05f;
+    e = rl_echo_new(); rl_echo_set(e, t);
+    play(e, &o, in, out, 6000, 480);
+    const float lvl = out[2 * 5999 + 1];
+    CHECK(out[2 * 2399 + 1] == 0 && fabsf(out[2 * 2880 + 1] - 0.5f * lvl) < 0.01f && fabsf(out[2 * 3361 + 1] - lvl) < 1e-5f, "held: %g %g %g of %g",
+          out[2 * 2399 + 1], out[2 * 2880 + 1], out[2 * 3361 + 1], lvl);
+    t[0].delay = 0.01f; rl_echo_set(e, t); play(e, &o, in, out, 6000, 480);
+    float least = 9;
+    for (int i = 0; i < 6000; i++) if (out[2 * i + 1] < least) least = out[2 * i + 1];
+    CHECK(least > 0.999f * lvl, "held again: %g", least);
+    rl_echo_free(e);
+
     /* the ring's place wrapping round */
     rl_echo_out_init(&o, NULL, &st, 48000);
     for (int i = 0; i < N; i++) in[i] = (float)(int32_t)rnd() / 2147483648.0f;
