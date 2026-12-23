@@ -12,6 +12,10 @@ static float rdf(const uint8_t *p) { uint32_t u = rd32(p); float f; memcpy(&f, &
 
 /* the resampling kernel: sinc windowed by a Kaiser window (beta 8), RS_HALF zero crossings either side */
 #define RS_HALF 12
+/* resampled filters begin this many of the set's samples early: a minimum phase response starts at its peak, and what the
+ * kernel puts before that would be cut off (up to 5 dB of the top octaves at 192 kHz).  The whole set is that much later
+ * (0.08 ms) */
+#define RS_AHEAD 4
 static double rs_kernel(double x)
 {
     if (x <= -RS_HALF || x >= RS_HALF) return 0.0;
@@ -58,7 +62,7 @@ int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out
 
     /* resampling of the filters if the device doesn't run at the measured rate */
     double ratio = out_rate ? (double)out_rate / rate : 1.0;
-    uint32_t otaps = (uint32_t)ceil(taps * ratio);
+    uint32_t otaps = (uint32_t)ceil(ratio == 1.0 ? taps : (taps + RS_AHEAD) * ratio);
     if (otaps > RL_HRTF_MAX_TAPS) otaps = RL_HRTF_MAX_TAPS;
     float tmp[RL_HRTF_MAX_TAPS];
     /* band-limited resampling: each output tap is the response at k / ratio through a Kaiser-windowed sinc whose
@@ -74,7 +78,7 @@ int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out
         rw = malloc((size_t)otaps * rw_n * sizeof(double));
         if (!rw) { free(set->dirs); set->dirs = NULL; return 0; }
         for (uint32_t k = 0; k < otaps; k++) {
-            const double t = k / ratio;
+            const double t = k / ratio - RS_AHEAD;
             long j0 = (long)ceil(t - half), j1 = (long)floor(t + half);
             if (j0 < 0) j0 = 0;
             if (j1 > (long)taps - 1) j1 = (long)taps - 1;

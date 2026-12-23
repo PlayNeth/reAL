@@ -1,15 +1,16 @@
 /* reAL - an HRTF set from a SOFA file (AES69: SimpleFreeFieldHRIR and the like), hrtf=path.sofa.
  *
  * libmysofa's reader (src/sofa, BSD licence) reads the file; this turns its impulse responses into a set as
- * reAL_hrtf.bin holds one, the way tools/hrtf_build.py and tools/hrtf_kemar.py make theirs:
+ * reAL_hrtf.bin holds one, the way tools/hrtf_build.py and tools/hrtf_sadie.py make theirs:
  * - one distance: the one most directions were measured at (a set measured at several; the farthest of a tie);
- * - each ear's onset becomes a whole-sample delay (the louder ear's first sample above 10% of its peak, less 2; the
- *   other ear's that and the time between the ears, from the two responses' cross-correlation below 1.5 kHz),
- *   counted from the earliest onset of the set, with Data.Delay added, and the 64 taps (at 48 kHz; as long a time at
- *   the file's rate) from there are kept, the last eighth faded out;
+ * - each ear's response becomes a whole-sample delay and 64 taps (at 48 kHz; as long a time at the file's rate) of
+ *   minimum phase with the same levels, the last eighth faded out.  The louder ear's delay is where those fit the
+ *   response best below 1.5 kHz, the other's such that the time between the ears there stays the measured one; both
+ *   count from the earliest of the set, with Data.Delay added.  (64 taps cut out of the response from its
+ *   onset on lose the bass where part of it comes before the onset, as in SADIE's: 7 dB at 100 Hz);
  * - one level for the whole set, the horizontal ring's mean energy at the built-in set's (0.82);
- * - rings of directions: a set measured in rings of elevation (most are) keeps its rings and its azimuths, laid out
- *   evenly (between two measured azimuths, the responses are mixed); any other layout (CIPIC's interaural grid) is
+ * - rings of directions: a set measured in rings of elevation (most are) keeps its rings and its azimuths, up to 144 a
+ *   ring (2.5 degrees), laid out evenly (between two measured azimuths, the responses are mixed); any other layout (CIPIC's interaural grid) is
  *   sampled onto rings 10 degrees apart from its three nearest measured directions.
  * Then it loads as a reAL_hrtf.bin would (rl_hrtf_load: resampled to the output's rate). */
 #include "hrtf.h"
@@ -19,14 +20,13 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MARGIN 2
 #define TARGET_E0 0.82
 #define MAX_M 100000                /* (more directions than any real set: a damaged file) */
 
 char *mysofa_getAttribute(struct MYSOFA_ATTRIBUTE *attr, char *name);
 
 typedef struct { float az, el; int ok; } pos;     /* az clockwise from the front, as reAL counts it */
-typedef struct { float d[2]; float *c[2]; } resp;
+typedef struct { float d[2]; float *c[2]; float upside; } resp;
 
 static int isfin(float f)                 /* (by its bits: safe under -ffast-math too) */
 {
@@ -70,6 +70,160 @@ typedef struct { int n; int idx[3]; float w[3]; } mix;
 
 static int fail(char *why, int n, const char *msg) { if (why && n) snprintf(why, n, "%s", msg); return 0; }
 
+/* ---- the responses as minimum phase ---- */
+#define AZ_MAX 144
+
+typedef struct {
+    uint32_t n;                 /* a power of two */
+    uint32_t low;               /* bins below 1.5 kHz */
+    double *w, *re, *im;        /* each stage's cos and -sin, one stage after another (n - 1 of each); the work arrays (4 n of each) */
+} fft;
+
+static int fft_init(fft *f, uint32_t rate)
+{
+    f->n = 1024;
+    while (f->n < 1024.0 * rate / 48000.0 && f->n < 8192) f->n *= 2;
+    f->low = (uint32_t)(1500.0 * f->n / rate);
+    f->w = malloc(f->n * 10 * sizeof(double));
+    if (!f->w) return 0;
+    f->re = f->w + 2 * f->n; f->im = f->re + 4 * f->n;
+    for (uint32_t half = 1; half < f->n; half *= 2)
+        for (uint32_t k = 0; k < half; k++) {
+            f->w[half - 1 + k] = cos(M_PI * k / half);
+            f->w[f->n + half - 1 + k] = -sin(M_PI * k / half);
+        }
+    return 1;
+}
+
+/* in place, forwards; with re and im exchanged, backwards (times n) */
+static void fft_run(const fft *f, double *re, double *im)
+{
+    const uint32_t n = f->n;
+    for (uint32_t i = 1, j = 0; i < n; i++) {
+        uint32_t b = n >> 1;
+        for (; j & b; b >>= 1) j ^= b;
+        j |= b;
+        if (i < j) {
+            double t = re[i]; re[i] = re[j]; re[j] = t;
+            t = im[i]; im[i] = im[j]; im[j] = t;
+        }
+    }
+    for (uint32_t half = 1; half < n; half *= 2) {
+        const double *restrict c = f->w + half - 1, *restrict s = f->w + n + half - 1;
+        for (uint32_t i = 0; i < n; i += 2 * half) {
+            double *restrict r0 = re + i, *restrict i0 = im + i, *restrict r1 = r0 + half, *restrict i1 = i0 + half;
+            for (uint32_t k = 0; k < half; k++) {
+                const double a = r1[k] * c[k] - i1[k] * s[k], b = r1[k] * s[k] + i1[k] * c[k];
+                r1[k] = r0[k] - a; i1[k] = i0[k] - b;
+                r0[k] += a; i0[k] += b;
+            }
+        }
+    }
+}
+
+/* where x[] (n of them, going round) is largest from lag lo to hi (sign -1: lowest), to a fraction by a parabola through
+ * the top, and what it is there */
+static double peak_lag(const double *x, uint32_t n, int lo, int hi, double sign, double *top)
+{
+    int b = lo;
+    for (int k = lo; k <= hi; k++) if (sign * x[(uint32_t)k & (n - 1)] > sign * x[(uint32_t)b & (n - 1)]) b = k;
+    const double a = sign * x[(uint32_t)(b - 1) & (n - 1)], m = sign * x[(uint32_t)b & (n - 1)],
+                 c = sign * x[(uint32_t)(b + 1) & (n - 1)];
+    if (top) *top = m;
+    const double q = a - 2.0 * m + c, d = q < 0.0 ? 0.5 * (a - c) / q : 0.0;
+    return b + (d > 0.5 ? 0.5 : d < -0.5 ? -0.5 : d);
+}
+
+/* the natural logarithm of a positive, finite, normal number, to 1e-7 (msvcrt's, on the x87, took most of the time) */
+static double ln(double x)
+{
+    uint64_t u;
+    memcpy(&u, &x, 8);
+    int e = (int)(u >> 52) - 1023;
+    u = (u & 0xfffffffffffffULL) | 0x3ff0000000000000ULL;
+    double m;
+    memcpy(&m, &u, 8);
+    if (m > M_SQRT2) { m *= 0.5; e++; }
+    const double s = (m - 1.0) / (m + 1.0), q = s * s;
+    return e * M_LN2 + 2.0 * s * (1.0 + q * (1.0 / 3 + q * (1.0 / 5 + q * (1.0 / 7 + q * (1.0 / 9)))));
+}
+
+/* two ears' responses (n samples each, no more than f->n / 2) to `taps` of minimum phase with the same levels, and where
+ * those belong in the responses.  Both ears go through one transform as a complex signal's two halves: of a spectrum
+ * Z = A + iB of two real signals, A = (Z(k) + Z*(-k)) / 2 and B = (Z(k) - Z*(-k)) / 2i.
+ * Minimum phase begins upwards; responses recorded the other way up fit it upside down.  One direction can't say which
+ * they are (the lobes are near as high): *upside is how much later both ears are if so, and the return value is a vote,
+ * from -1 (upside down) to 1. */
+static double min_phase(const fft *f, const float *l, const float *r, uint32_t n, float *out[2], uint32_t taps, int loud,
+                        int maxlag, double at[2], double *upside)
+{
+    const uint32_t N = f->n, half = N / 2, fade = taps / 8;
+    double *zr = f->re, *zi = f->im;            /* the responses' spectrum */
+    double *cr = zr + N, *ci = zi + N;          /* the logarithms of their levels, then the cepstra; the taps' spectrum */
+    double *xr = cr + N, *xi = ci + N;          /* the louder ear's response against its taps */
+    double *yr = xr + N, *yi = xi + N;          /* one ear against the other: measured, and in the taps */
+    double top[2] = { 0.0, 0.0 };
+    for (uint32_t k = 0; k < N; k++) { zr[k] = k < n ? l[k] : 0.0; zi[k] = k < n ? r[k] : 0.0; }
+    fft_run(f, zr, zi);
+    for (uint32_t k = 0; k <= half; k++) {
+        const uint32_t m = (N - k) & (N - 1);
+        const double ar = 0.5 * (zr[k] + zr[m]), ai = 0.5 * (zi[k] - zi[m]);
+        const double br = 0.5 * (zi[k] + zi[m]), bi = 0.5 * (zr[m] - zr[k]);
+        cr[k] = ar * ar + ai * ai; ci[k] = br * br + bi * bi;
+        if (cr[k] > top[0]) top[0] = cr[k];
+        if (ci[k] > top[1]) top[1] = ci[k];
+    }
+    for (int ch = 0; ch < 2; ch++) if (!(top[ch] * 1e-8 > 1e-300)) top[ch] = 1e-292;
+    for (uint32_t k = 0; k <= half; k++) {      /* (nothing deeper than 80 dB below the top: a zero has no logarithm) */
+        const double a = cr[k] > top[0] * 1e-8 ? cr[k] : top[0] * 1e-8, b = ci[k] > top[1] * 1e-8 ? ci[k] : top[1] * 1e-8;
+        cr[k] = cr[(N - k) & (N - 1)] = 0.5 * ln(a);
+        ci[k] = ci[(N - k) & (N - 1)] = 0.5 * ln(b);
+    }
+    fft_run(f, cr, ci);                         /* (even and real: backwards is the same) */
+    /* the response whose logarithm is that cepstrum folded to its causal half c: h(0) = e^c(0), and
+     * h(k) = sum over j = 1 .. k of j / k c(j) h(k - j) */
+    for (int ch = 0; ch < 2; ch++) {
+        const double *c = ch ? ci : cr;
+        double h[RL_HRTF_MAX_TAPS], jc[RL_HRTF_MAX_TAPS];
+        h[0] = exp(c[0] / N);
+        for (uint32_t k = 1; k < taps; k++) {
+            jc[k] = 2.0 * k * c[k] / N;
+            double sum = 0.0;
+            for (uint32_t j = 1; j <= k; j++) sum += jc[j] * h[k - j];
+            h[k] = sum / k;
+        }
+        for (uint32_t k = 0; k < taps; k++)
+            out[ch][k] = (float)(k < taps - fade ? h[k] : h[k] * (0.5 + 0.5 * cos(M_PI * (k - (taps - fade) + 1) / fade)));
+    }
+    for (uint32_t k = 0; k < N; k++) {
+        cr[k] = k < taps ? out[0][k] : 0.0; ci[k] = k < taps ? out[1][k] : 0.0;
+        xr[k] = xi[k] = yr[k] = yi[k] = 0.0;
+    }
+    fft_run(f, cr, ci);
+    for (uint32_t k = 1; k < f->low; k++) {     /* the correlations, of what is low */
+        const uint32_t m = N - k;
+        const double sr = 0.5 * (zr[k] + zr[m]), si = 0.5 * (zi[k] - zi[m]);        /* the left response, the right */
+        const double tr = 0.5 * (zi[k] + zi[m]), ti = 0.5 * (zr[m] - zr[k]);
+        const double ar = 0.5 * (cr[k] + cr[m]), ai = 0.5 * (ci[k] - ci[m]);        /* the left taps, the right */
+        const double br = 0.5 * (ci[k] + ci[m]), bi = 0.5 * (cr[m] - cr[k]);
+        xr[k] = loud ? tr * br + ti * bi : sr * ar + si * ai;
+        xi[k] = loud ? ti * br - tr * bi : si * ar - sr * ai;
+        xr[m] = xr[k]; xi[m] = -xi[k];
+        const double ur = sr * tr + si * ti, ui = si * tr - sr * ti, vr = ar * br + ai * bi, vi = ai * br - ar * bi;
+        yr[k] = ur - vi; yi[k] = ui + vr;
+        yr[m] = ur + vi; yi[m] = vr - ui;
+    }
+    fft_run(f, xi, xr);                         /* (exchanged: backwards) */
+    fft_run(f, yi, yr);
+    /* (the left ear is later than the right by this much: as measured, less what the taps do already) */
+    const double later = peak_lag(yr, N, -maxlag, maxlag, 1.0, NULL) - peak_lag(yi, N, -maxlag, maxlag, 1.0, NULL);
+    double up, down;
+    at[loud] = peak_lag(xr, N, 0, (int)n - 1, 1.0, &up);
+    at[!loud] = at[loud] + (loud ? later : -later);
+    *upside = peak_lag(xr, N, 0, (int)n - 1, -1.0, &down) - at[loud];
+    return up + down > 0.0 ? (up - down) / (up + down) : 0.0;
+}
+
 int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out_rate, char *why, int whylen)
 {
     memset(set, 0, sizeof(*set));
@@ -83,7 +237,8 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
     int ok = 0;
     pos *p = NULL;
     resp *rs = NULL;
-    float *coefs = NULL, *rings_el = NULL, *lp = NULL, *vec = NULL;
+    float *coefs = NULL, *rings_el = NULL, *cut = NULL, *vec = NULL;
+    fft ft = { 0 };
     mix *grid = NULL;
     uint8_t *blob = NULL;
     uint32_t *ring_n = NULL;
@@ -145,86 +300,21 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
     }
     free(dist);
 
-    /* each response: its ears' onsets and taps.  The louder ear's onset is its first sample above a tenth of its
-     * peak; the other ear's is that and the time between the ears, where the two responses (below 1.5 kHz)
-     * correlate best within a millisecond.  (The quieter ear's own onset can come too early: a far ear's response is
-     * weak, and some sets have low ripple before the sound arrives) */
-    /* (as long a time as 64 taps at 48 kHz; a file above 192 kHz keeps RL_HRTF_MAX_TAPS, a shorter time, and so
-     * does its resampling in rl_hrtf_load) */
-    uint32_t taps = (uint32_t)ceil(64.0 * rate / 48000.0);
-    if (taps > RL_HRTF_MAX_TAPS) taps = RL_HRTF_MAX_TAPS;
-    if (taps > N) taps = N;
-    const uint32_t fade = taps / 8;
-    const int maxlag = (int)(rate / 1000);
-    rs = calloc(M, sizeof(*rs));
-    coefs = calloc((size_t)M * 2 * taps, sizeof(float));
-    lp = malloc(2 * (size_t)N * sizeof(float));
-    if (!rs || !coefs || !lp) { fail(why, whylen, "out of memory"); goto out; }
-    const float a1 = expf(-2.0f * (float)M_PI * 1500.0f / (float)rate);
-    float base = INFINITY;
+    /* the directions with a response in both ears (a silent or broken one is left out) */
     uint32_t nok = 0;
     for (uint32_t m = 0; m < M; m++) {
-        if (!p[m].ok) continue;
-        const float *ir[2];
-        float peak[2] = { 0.0f, 0.0f };
-        for (int ch = 0; ch < 2; ch++) {
-            ir[ch] = h->DataIR.values + ((size_t)m * R + ch) * N;
+        for (int ch = 0; ch < 2 && p[m].ok; ch++) {
+            const float *ir = h->DataIR.values + ((size_t)m * R + ch) * N;
+            float peak = 0.0f;
             for (uint32_t k = 0; k < N; k++) {
-                if (!isfin(ir[ch][k])) { peak[ch] = 0.0f; break; }
-                if (fabsf(ir[ch][k]) > peak[ch]) peak[ch] = fabsf(ir[ch][k]);
+                if (!isfin(ir[k])) { peak = 0.0f; break; }
+                if (fabsf(ir[k]) > peak) peak = fabsf(ir[k]);
             }
-            if (!(peak[ch] > 0.0f)) p[m].ok = 0;        /* (silent or broken: left out) */
+            if (!(peak > 0.0f)) p[m].ok = 0;
         }
-        if (!p[m].ok) continue;
-        const int loud = peak[1] > peak[0];
-        uint32_t on = 0;
-        while (fabsf(ir[loud][on]) <= 0.1f * peak[loud]) on++;
-        /* (around the onset only: a long response's tail says nothing of it) */
-        const uint32_t w0 = on > (uint32_t)maxlag ? on - maxlag : 0;
-        const uint32_t w1 = on + 2u * maxlag + taps < N ? on + 2u * maxlag + taps : N;
-        const int wn = (int)(w1 - w0);
-        for (int ch = 0; ch < 2; ch++) {                /* (low-passed both ways: no phase shift) */
-            float *y = lp + (size_t)ch * N, z = 0.0f;
-            for (int k = 0; k < wn; k++) y[k] = z = ir[ch][w0 + k] + a1 * (z - ir[ch][w0 + k]);
-            z = 0.0f;
-            for (int k = wn; k-- > 0; ) y[k] = z = y[k] + a1 * (z - y[k]);
-        }
-        int best = 0;                                   /* (right ear later by this many samples) */
-        double bestc = -INFINITY;
-        for (int lag = -maxlag; lag <= maxlag; lag++) {
-            const float *x = lp + (lag > 0 ? 0 : -lag), *y = lp + N + (lag > 0 ? lag : 0);
-            const int cnt = wn - (lag > 0 ? lag : -lag);
-            float c0 = 0.0f, c1 = 0.0f, c2 = 0.0f, c3 = 0.0f;   /* (four sums: the compiler can vectorise them) */
-            int k = 0;
-            for (; k + 4 <= cnt; k += 4) {
-                c0 += x[k] * y[k]; c1 += x[k + 1] * y[k + 1]; c2 += x[k + 2] * y[k + 2]; c3 += x[k + 3] * y[k + 3];
-            }
-            for (; k < cnt; k++) c0 += x[k] * y[k];
-            const double c = (double)c0 + c1 + c2 + c3;
-            if (c > bestc) { bestc = c; best = lag; }
-        }
-        long onset[2];
-        onset[loud] = on;
-        onset[!loud] = (long)on + (loud ? -best : best);
-        for (int ch = 0; ch < 2; ch++) {
-            long o = onset[ch] - MARGIN;
-            if (o < 0) o = 0;
-            if (o > (long)N) o = N;
-            float extra = delays ? delays[ndelay == R ? (uint32_t)ch : m * R + ch] : 0.0f;
-            if (!isfin(extra) || extra < 0.0f || extra > 1e5f) extra = 0.0f;
-            rs[m].d[ch] = (float)o + extra;
-            rs[m].c[ch] = coefs + ((size_t)m * 2 + ch) * taps;
-            for (uint32_t k = 0; k < taps && o + k < N; k++) {
-                float f = k < taps - fade ? 1.0f :
-                          0.5f + 0.5f * cosf((float)M_PI * (float)(k - (taps - fade) + 1) / fade);
-                rs[m].c[ch][k] = ir[ch][o + k] * f;
-            }
-        }
-        nok++;
-        for (int ch = 0; ch < 2; ch++) if (rs[m].d[ch] < base) base = rs[m].d[ch];
+        nok += p[m].ok;
     }
     if (!nok) { fail(why, whylen, "no usable responses"); goto out; }
-    for (uint32_t m = 0; m < M; m++) if (p[m].ok) { rs[m].d[0] -= base; rs[m].d[1] -= base; }
 
     /* rings: the measured ones (elevations to half a degree), when most directions lie on rings of four or more */
     uint32_t nrings = 0, ndirs = 0;
@@ -268,7 +358,7 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
             for (uint32_t i = 0; i < k; i++)
                 if (!d || roundf(az[i].az * 2.0f) != roundf(az[d - 1].az * 2.0f)) az[d++] = az[i];
             if (d > 1 && roundf(az[d - 1].az * 2.0f) == roundf((az[0].az + 360.0f) * 2.0f)) d--;
-            uint32_t naz = fabsf(rings_el[r]) >= 89.5f ? 1 : d > 1024 ? 1024 : d;
+            uint32_t naz = fabsf(rings_el[r]) >= 89.5f ? 1 : d > AZ_MAX ? AZ_MAX : d;
             if (ndirs + naz > gridcap) {
                 size_t cap = gridcap ? gridcap * 2 : 1024;
                 while (cap < ndirs + naz) cap *= 2;
@@ -342,6 +432,64 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
             }
     }
 
+    /* the responses these take: each ear's delay and taps.  Of a long response (a room's) only what is around its onset
+     * counts, 2.7 ms before and 4 ms after the louder ear's first sample above a tenth of its peak */
+    /* (as long a time as 64 taps at 48 kHz; a file above 192 kHz keeps RL_HRTF_MAX_TAPS, a shorter time, and so
+     * does its resampling in rl_hrtf_load) */
+    uint32_t taps = (uint32_t)ceil(64.0 * rate / 48000.0);
+    if (taps > RL_HRTF_MAX_TAPS) taps = RL_HRTF_MAX_TAPS;
+    if (taps > N) taps = N;
+    rs = calloc(M, sizeof(*rs));
+    coefs = calloc((size_t)M * 2 * taps, sizeof(float));
+    if (!rs || !coefs || !fft_init(&ft, rate)) { fail(why, whylen, "out of memory"); goto out; }
+    const uint32_t before = rate * 8 / 3000, after = rate / 250;
+    cut = malloc(2 * (size_t)(before + after) * sizeof(float));
+    if (!cut) { fail(why, whylen, "out of memory"); goto out; }
+    const int maxlag = (int)(rate / 1000);              /* (the ears are less than a millisecond apart) */
+    double vote = 0.0;
+    for (uint32_t g = 0; g < ndirs; g++)
+        for (int j = 0; j < grid[g].n; j++) {
+            const uint32_t m = (uint32_t)grid[g].idx[j];
+            if (rs[m].c[0] || !(grid[g].w[j] > 0.0f)) continue;
+            const float *ir[2] = { h->DataIR.values + (size_t)m * R * N, h->DataIR.values + ((size_t)m * R + 1) * N };
+            float peak[2] = { 0.0f, 0.0f };
+            for (int ch = 0; ch < 2; ch++)
+                for (uint32_t k = 0; k < N; k++) if (fabsf(ir[ch][k]) > peak[ch]) peak[ch] = fabsf(ir[ch][k]);
+            const int loud = peak[1] > peak[0];
+            uint32_t on = 0;
+            while (fabsf(ir[loud][on]) <= 0.1f * peak[loud]) on++;
+            const uint32_t w0 = on > before ? on - before : 0, wn = (N - w0 < on - w0 + after ? N - w0 : on - w0 + after);
+            const uint32_t edge = before / 8;
+            for (int ch = 0; ch < 2; ch++)              /* (faded where it is cut) */
+                for (uint32_t k = 0; k < wn; k++) {
+                    float w = 1.0f;
+                    if (w0 && k < edge) w = 0.5f - 0.5f * cosf((float)M_PI * (float)(k + 1) / (float)(edge + 1));
+                    if (w0 + wn < N && wn - k <= edge)
+                        w *= 0.5f - 0.5f * cosf((float)M_PI * (float)(wn - k) / (float)(edge + 1));
+                    cut[(size_t)ch * wn + k] = ir[ch][w0 + k] * w;
+                }
+            for (int ch = 0; ch < 2; ch++) rs[m].c[ch] = coefs + ((size_t)m * 2 + ch) * taps;
+            double at[2], upside;
+            vote += min_phase(&ft, cut, cut + wn, wn, rs[m].c, taps, loud, maxlag, at, &upside);
+            rs[m].upside = (float)upside;
+            for (int ch = 0; ch < 2; ch++) {
+                float extra = delays ? delays[ndelay == R ? (uint32_t)ch : m * R + ch] : 0.0f;
+                if (!isfin(extra) || extra < 0.0f || extra > 1e5f) extra = 0.0f;
+                rs[m].d[ch] = (float)(w0 + at[ch]) + extra;
+            }
+        }
+    float base = INFINITY;
+    for (uint32_t m = 0; m < M; m++)
+        for (int ch = 0; ch < 2 && rs[m].c[0]; ch++) {
+            if (vote < 0.0) rs[m].d[ch] += rs[m].upside;            /* (the whole file is one way up or the other) */
+            if (rs[m].d[ch] < base) base = rs[m].d[ch];
+        }
+    /* (a mix's direction of no weight: any will do) */
+    for (uint32_t g = 0; g < ndirs; g++)
+        for (int j = 0; j < grid[g].n; j++)
+            if (!rs[grid[g].idx[j]].c[0]) { rs[grid[g].idx[j]].c[0] = rs[grid[g].idx[j]].c[1] = coefs; }
+    for (uint32_t m = 0; m < M; m++) { rs[m].d[0] -= base; rs[m].d[1] -= base; }
+
     /* the level: the ring nearest the horizon at the built-in set's mean energy */
     uint32_t r0 = 0;
     for (uint32_t r = 1; r < nrings; r++) if (fabsf(rings_el[r]) < fabsf(rings_el[r0])) r0 = r;
@@ -387,7 +535,7 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
     ok = rl_hrtf_load(set, blob, (uint32_t)bsize, out_rate);
     if (!ok) fail(why, whylen, "its directions don't make a set reAL can use");
 out:
-    free(blob); free(grid); free(vec); free(ring_n); free(rings_el); free(lp); free(coefs); free(rs); free(p);
+    free(blob); free(grid); free(vec); free(ring_n); free(rings_el); free(cut); free(ft.w); free(coefs); free(rs); free(p);
     mysofa_free(h);
     return ok;
 }
