@@ -86,8 +86,8 @@ static void play(const char *name, WAVEFORMATEX *f, unsigned char *data, DWORD b
     }
     const DWORD took = GetTickCount() - t0;
     CHECK(back == N && order, "%s: %d of %d buffers back, in order %d", name, back, N, order);
-    /* (up to half a second more for the first stream of all, when the output device is slow to start) */
-    CHECK(took > 1800 && took < 2700, "%s: they took %lu ms (2000 of sound)", name, (unsigned long)took);
+    /* (up to a second more when the output device is slow to start: PulseAudio's now and then takes 0.66 s) */
+    CHECK(took > 1800 && took < 3000, "%s: they took %lu ms (2000 of sound)", name, (unsigned long)took);
     CHECK(monotonic, "%s: the position never went back", name);
     CHECK(mid_bytes > f->nAvgBytesPerSec * 6 / 10 && mid_bytes < f->nAvgBytesPerSec * 13 / 10, "%s: after a second the position is about a second's bytes", name);
     Sleep(300);
