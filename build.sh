@@ -235,6 +235,8 @@ LIBS="-ldsound -lole32 -loleaut32 -luuid -ldxguid -lwinmm -ladvapi32 -luser32 -l
 program() { DEPS="$2 $4"; step "$1" "$CC -O1 -Wno-format $3 -MMD -MF build/steps/$(echo "$1" | tr / _).d -o $1 $2 $LIBS"; }
 for t in $PROGRAMS; do program build/$t.exe tests/$t.c; done
 program build/dmplay_nods.exe tests/dmplay.c -DNO_DSOUND
+# to hear HRTF sets, builds or settings against each other (a window; it finds the DLLs in the folders beside it)
+program build/listen.exe tools/listen/listen.c "-mwindows -lcomdlg32 -lshell32"
 # reference renders from Microsoft's DirectMusic (run under Wine, see tools/dmgt/dmgt.c)
 program build/dmgt/dmgt.exe tools/dmgt/dmgt.c
 program build/dmtrace/dmtest.exe dmtrace/dmtest.c

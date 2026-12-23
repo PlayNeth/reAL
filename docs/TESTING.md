@@ -36,6 +36,12 @@ line of `regress.txt` marked DIFF starts to match, mark it MATCH. A new test goe
 What has to be run on Windows: `wotest`, `voltest`, `vertest`, `test_i3dl2` and `a3dtest`, and `tools/alchemy-kit` for
 ALchemy itself.
 
+For ears: `build/listen.exe` (`tools/listen/listen.c`) plays one sound through several HRTF sets, builds or settings of reAL
+and switches between them, by name or as a blind test. It takes every folder beside it that has a `dsound.dll` and, for
+settings, a `dsound.ini`; the `.sofa` files beside it and those added in its window; and with no such folder the
+`dsound.dll` beside or above it, with `hrtf=builtin` and `hrtf=off`. Its CMSS-3D mode (or `/cmss`) plays stereo sound
+through the newest of those with `cmss=off`, `cmss=on` and `cmssintensity=-100`.
+
 ## What the tests need
 
 - `comcmp.sh` uses `/tmp/real/sp/com` (`COMCMP_DIR`), the Microsoft prefix `/tmp/real/sp/msprefix` and
