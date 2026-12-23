@@ -20,7 +20,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [3D on stereo speakers without HRTF](#3d-on-stereo-speakers-without-hrtf)
   - [SOFA files](#sofa-files)
   - [Built-in HRTF (MIT KEMAR, to 3.0.0)](#built-in-hrtf-mit-kemar-to-300)
-  - [SADIE II's KU100 in place of KEMAR, and the bass (after 3.0.0)](#sadie-iis-ku100-in-place-of-kemar-and-the-bass-after-300)
+  - [SADIE II's KU100 in place of KEMAR, and the bass (3.1.0)](#sadie-iis-ku100-in-place-of-kemar-and-the-bass-310)
 - [DirectSound API: primary buffer, Windows, ALchemy](#directsound-api-primary-buffer-windows-alchemy)
   - [Primary buffer](#primary-buffer)
   - [Reference counts](#reference-counts)
@@ -114,7 +114,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
     - [Resolved since 2.4.0](#resolved-since-240)
   - [Fixes for 2.5.0 and 2.5.1 (for 3.0.0)](#fixes-for-250-and-251-for-300)
   - [The I3DL2 reverb on SSE2, and shared code (3.0.0)](#the-i3dl2-reverb-on-sse2-and-shared-code-300)
-  - [The suite in the repository (after 3.0.0)](#the-suite-in-the-repository-after-300)
+  - [The suite in the repository (3.1.0)](#the-suite-in-the-repository-310)
   - [Clicks in Condemned and F.E.A.R. (panned reverb)](#clicks-in-condemned-and-fear-panned-reverb)
   - [Ground truth rebuilt (tools/re)](#ground-truth-rebuilt-toolsre)
 - [What was agreed to remain](#what-was-agreed-to-remain)
@@ -375,7 +375,7 @@ default; `hrtf=auto` stays a `reAL_hrtf.bin` if there is one, otherwise panning,
   0.2 dB at 32 kHz, 0.06 dB or less above 48 kHz (`tests/test_hrtf.c` checks every one). This applies to measured
   sets too.
 
-### SADIE II's KU100 in place of KEMAR, and the bass (after 3.0.0)
+### SADIE II's KU100 in place of KEMAR, and the bass (3.1.0)
 
 **The bass.** A set's responses were cut to the 64 taps after each ear's onset. What a response has before its onset, and
 what the cut leaves unbalanced, is mostly bass: SADIE II's files, flat to 50 Hz, came out 5 dB (D1) and 7 dB (H20) down at
@@ -2131,7 +2131,7 @@ The tests now run with the fixes off (test_fx, test_eax, test_eax4 ran with them
 that avoided the fixed cases); the fixes' own checks stay with them on.  With the fixes on, 2.4.0 gives what 2.3.1
 gave on all of it except those two port errors.
 
-### The suite in the repository (after 3.0.0)
+### The suite in the repository (3.1.0)
 
 `tests/suite.sh` and what it runs (docs/TESTING.md). The scripts had been kept outside the repository, lost once and
 rebuilt from notes, and what the rebuilt ones had missed came out when they were gone through line by line:
