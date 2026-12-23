@@ -1,5 +1,5 @@
-/* test_hrtf - the built-in HRTF set (hrtf=builtin, MIT KEMAR): unfolds and loads at every device rate, its left half
- * mirrors the right, it lateralises the right way round, its level is the one tools/hrtf_kemar.py set, and a voice
+/* test_hrtf - the built-in HRTF set (hrtf=builtin, SADIE II KU100): unfolds and loads at every device rate, its left half
+ * mirrors the right, it lateralises the right way round, its level is the one tools/hrtf_sadie.py set, and a voice
  * renders through it from its first direction (set with no Play in between: the first set used to leave the voice
  * silent, its coefficients the wrong way round, until the next change of direction or a restart). */
 #include "../src/hrtf.h"
@@ -25,13 +25,13 @@ int main(void)
 {
     rl_hrtf_set s;
     CHECK(rl_hrtf_load_builtin(&s, 48000), "load at 48000");
-    CHECK(s.rate == 48000 && s.taps == 64 && s.n_rings == 14 && s.n_dirs == 710, "48000: rate %u taps %u rings %u dirs %u",
+    CHECK(s.rate == 48000 && s.taps == 64 && s.n_rings == 17 && s.n_dirs == 752, "48000: rate %u taps %u rings %u dirs %u",
           s.rate, s.taps, s.n_rings, s.n_dirs);
 
     /* the left half is the right half with the ears swapped, through the interpolation too */
     double worst = 0;
     rl_hrtf_filter a, b;
-    for (float el = -45.0f; el <= 90.0f; el += 7.3f)
+    for (float el = -90.0f; el <= 90.0f; el += 7.3f)
         for (float az = 0.0f; az < 360.0f; az += 3.7f) {
             rl_hrtf_lookup(&s, az, el, &a);
             rl_hrtf_lookup(&s, 360.0f - az, el, &b);
@@ -54,7 +54,7 @@ int main(void)
     rl_hrtf_lookup(&s, 0.0f, 0.0f, &a);
     CHECK(fabs(energy(a.coef[0], s.taps) - energy(a.coef[1], s.taps)) < 1e-6 && a.delay[0] == a.delay[1], "front is not centred");
 
-    /* level: the horizontal ring's mean energy, both ears (0.82 in tools/hrtf_kemar.py, after 16-bit rounding) */
+    /* level: the horizontal ring's mean energy, both ears (0.82 in tools/hrtf_sadie.py, after 16-bit rounding) */
     double e0 = 0;
     for (int k = 0; k < 72; k++) {
         rl_hrtf_lookup(&s, k * 5.0f, 0.0f, &a);
@@ -63,6 +63,31 @@ int main(void)
     e0 /= 72;
     printf("horizontal ring mean energy %.4f\n", e0);
     CHECK(fabs(e0 - 0.82) < 0.01, "level %.4f", e0);
+
+    /* the tone: averaged over the directions the measurement is flat (diffuse-field equalised), the bass too, which 64
+     * taps cut out of a response lose; straight ahead it has all its bass as well */
+    {
+        static const double f[] = { 50, 100, 200, 400, 1000, 2000, 4000 };
+        double lev[7], ahead[7];
+        for (int i = 0; i < 7; i++) {
+            double p = 0.0, w = 0.0;
+            for (int e = -75; e <= 75; e += 15) for (int az = 0; az < 360; az += 10) {
+                rl_hrtf_lookup(&s, (float)az, (float)e, &a);
+                for (int ch = 0; ch < 2; ch++) for (int k = -2; k <= 2; k++) {
+                    p += cos(e * M_PI / 180) * pow(10, mag_db(a.coef[ch], s.taps, f[i] * pow(2, k / 12.0), 48000) / 10);
+                    w += cos(e * M_PI / 180);
+                }
+            }
+            lev[i] = 10 * log10(p / w);
+            rl_hrtf_lookup(&s, 0.0f, 0.0f, &a);
+            ahead[i] = mag_db(a.coef[0], s.taps, f[i], 48000);
+        }
+        printf("level at 50, 100, 200, 400 Hz, 2 and 4 kHz against 1 kHz: %.1f %.1f %.1f %.1f %.1f %.1f dB; straight ahead at 50 "
+               "and 100 Hz: %.1f %.1f dB\n", lev[0] - lev[4], lev[1] - lev[4], lev[2] - lev[4], lev[3] - lev[4], lev[5] - lev[4],
+               lev[6] - lev[4], ahead[0] - lev[4], ahead[1] - lev[4]);
+        for (int i = 0; i < 7; i++) CHECK(fabs(lev[i] - lev[4]) < 1.0, "level at %.0f Hz %.1f dB", f[i], lev[i] - lev[4]);
+        CHECK(fabs(ahead[0] - lev[4]) < 1.5 && fabs(ahead[1] - lev[4]) < 1.5, "bass straight ahead");
+    }
 
     /* the other rates: the filters resampled band-limited, their response kept up to 40% of the lower rate (both
      * ears, a grid of directions; notches aside, so the 95th percentile of the differences) */
@@ -85,7 +110,7 @@ int main(void)
             }
         qsort(dif, n, sizeof(double), cmp_double);
         printf("%6u Hz: response within %.2f dB of 48 kHz's (95%% of %d points to %.0f Hz)\n", rates[i], dif[n * 95 / 100], n, lim);
-        CHECK(dif[n * 95 / 100] < 0.5, "%u Hz: 95th percentile %.2f dB", rates[i], dif[n * 95 / 100]);
+        CHECK(dif[n * 95 / 100] < 0.4, "%u Hz: 95th percentile %.2f dB", rates[i], dif[n * 95 / 100]);
         rl_hrtf_free(&r);
     }
 

@@ -626,7 +626,7 @@ static void load_hrtf(rl_device *dev, UINT32 rate)
         rl_hrtf_set set;
         if (!rl_hrtf_load_builtin(&set, rate)) { LOG_INFO("HRTF: the built-in set could not be loaded, using stereo panning for 3D sounds"); return; }
         set_hrtf(dev, &set);
-        LOG_INFO("HRTF: built-in (MIT KEMAR, %lu directions, %lu taps, %lu Hz)", (unsigned long)set.n_dirs,
+        LOG_INFO("HRTF: built-in (SADIE II KU100, %lu directions, %lu taps, %lu Hz)", (unsigned long)set.n_dirs,
                  (unsigned long)set.taps, (unsigned long)set.rate);
         return;
     }

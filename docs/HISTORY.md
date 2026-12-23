@@ -19,7 +19,8 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
 - [3D panning and HRTF](#3d-panning-and-hrtf)
   - [3D on stereo speakers without HRTF](#3d-on-stereo-speakers-without-hrtf)
   - [SOFA files](#sofa-files)
-  - [Built-in HRTF (MIT KEMAR)](#built-in-hrtf-mit-kemar)
+  - [Built-in HRTF (MIT KEMAR, to 3.0.0)](#built-in-hrtf-mit-kemar-to-300)
+  - [SADIE II's KU100 in place of KEMAR, and the bass (after 3.0.0)](#sadie-iis-ku100-in-place-of-kemar-and-the-bass-after-300)
 - [DirectSound API: primary buffer, Windows, ALchemy](#directsound-api-primary-buffer-windows-alchemy)
   - [Primary buffer](#primary-buffer)
   - [Reference counts](#reference-counts)
@@ -342,7 +343,7 @@ ALchemy's levels for its direction.
   byte at a time: libmysofa's 43 test files load in 1.9 s where they took 5.8 (a 32-bit -O2 build), the same
   sets out of them.
 
-### Built-in HRTF (MIT KEMAR)
+### Built-in HRTF (MIT KEMAR, to 3.0.0)
 
 **Built-in HRTF** (`hrtf=builtin`; `src/hrtf_builtin.c`, `src/hrtf_kemar_data.h`, `tools/hrtf_kemar.py`): off by
 default; `hrtf=auto` stays a `reAL_hrtf.bin` if there is one, otherwise panning, as before.
@@ -373,6 +374,44 @@ default; `hrtf=auto` stays a `reAL_hrtf.bin` if there is one, otherwise panning,
   44.1 kHz device was up to 4 dB off at the top (95th percentile, notches aside), now 0.03 dB; 0.4 dB at 22.05 kHz,
   0.2 dB at 32 kHz, 0.06 dB or less above 48 kHz (`tests/test_hrtf.c` checks every one). This applies to measured
   sets too.
+
+### SADIE II's KU100 in place of KEMAR, and the bass (after 3.0.0)
+
+**The bass.** A set's responses were cut to the 64 taps after each ear's onset. What a response has before its onset, and
+what the cut leaves unbalanced, is mostly bass: SADIE II's files, flat to 50 Hz, came out 5 dB (D1) and 7 dB (H20) down at
+100 Hz, the built-in KEMAR set 8 dB down against 1 kHz where its tables are 6. Each response is now made minimum phase
+(from the folded cepstrum of its levels) before it is cut, which keeps the same levels in the same 64 taps:
+
+| D1 through `hrtf_sofa.c`, against the file at 1,761 directions | cut at the onset | minimum phase |
+|---|---|---|
+| level, 50-200 Hz, mean | -2.3 dB | 0.0 dB |
+| level in third octaves, rms: 50-200 Hz / 0.2-1 / 1-4 / 4-8 / 8-14 kHz | 3.0 / 1.9 / 2.1 / 2.2 / 2.1 dB | 0.2 / 0.4 / 0.2 / 0.1 / 0.2 dB |
+| time between the ears below 1.5 kHz, rms | 9 us | 9 us |
+
+- The delays go with it: the louder ear's is where its taps fit the response best below 1.5 kHz, the other's such that the
+  time between the ears stays the measured one. (Each ear fitted alone gave 35 us rms, not 9.) Some databases are
+  recorded upside down (LISTEN), which minimum phase never is: the whole file votes on it, or neighbouring directions'
+  delays jump by up to 0.8 ms.
+- The delays are steadier from one direction to the next: between neighbours on a ring, both ears' together stepped by more
+  than 0.15 ms (a lurch in pitch as a sound passes) at 437 places in D1 and 34 in H20, at none now.
+- A file whose own bass falls steeply (the MIT files, TU Berlin's KEMAR) still ends 3 to 4 dB below itself at 90-250 Hz, 5
+  to 8 before: 64 taps cannot follow it.
+- Of a long response only 2.7 ms before the onset and 4 ms after it count, faded where it is cut.
+- A ring keeps up to 144 azimuths (2.5 degrees), not 1,024: SADIE's D1 has 400 a ring, 17 MB of filters; now 6.5.
+  Only the responses used are worked out: D1 loads in 0.45 s here (0.15 before).
+- `reAL_hrtf.bin` files are used as they are: the one measured from ALchemy gives ALchemy's levels within 0.05 dB.
+- Resampled filters begin four samples early (`RS_AHEAD` in `src/hrtf.c`): a minimum phase response starts at its peak, and
+  at 88.2 to 192 kHz the resampler cut off what comes before it, 2.5 to 4.6 dB off in the top octaves; now within 0.2 dB.
+
+**The set.** `hrtf=builtin` is the Neumann KU100 dummy head of the SADIE II database (subject D1, version 2-2, University of
+York, Apache License 2.0; `src/hrtf_ku100_data.h`, made by `tools/hrtf_sadie.py`), in place of the MIT KEMAR set:
+- 17 rings from -90 to +90 degrees and 752 directions (KEMAR: 14 from -40, 710), the right half stored, 101 KB; both
+  sides' measurements averaged (they differ by 0.3 dB in the bass and 3 dB rms at 8-14 kHz). Against the file at the
+  1,761 directions: 0.6 / 0.4 / 0.5 / 0.7 / 1.6 dB rms in the bands above, 13 us between the ears.
+- Averaged over the directions it is flat within 0.3 dB from 50 Hz to 4 kHz; KEMAR was 8 dB down at 100 Hz.
+- York's listening test (Armstrong and others, Applied Sciences 8(11), 2018; 16 listeners) had the KU100 liked best, their
+  own KEMAR measurement close behind.
+- As loud as before (the horizontal ring's mean energy 0.82), 64 taps, the same cost.
 
 ## DirectSound API: primary buffer, Windows, ALchemy
 

@@ -52,7 +52,7 @@ The version is 3.0.0. The other documents:
 - Without HRTF data, 3D on two channels has ALchemy's [levels](HISTORY.md#3d-on-stereo-speakers-without-hrtf) for each
   direction, not its tone colour.
 - HRTF from a `reAL_hrtf.bin`, a [SOFA file](HISTORY.md#sofa-files) or the
-  [built-in MIT KEMAR set](HISTORY.md#built-in-hrtf-mit-kemar) (`hrtf=builtin`, off by default).
+  [built-in KU100 set](HISTORY.md#sadie-iis-ku100-in-place-of-kemar-and-the-bass-after-300) (`hrtf=builtin`, off by default).
 - Speakers up to 7.1. CMSS-3D (off by default) on quad, 5.1, 7.1, stereo speakers and headphones; a voice that stops
   [drains its tail](HISTORY.md#resolved-since-240).
 
