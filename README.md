@@ -206,7 +206,7 @@ Keys in `[default]` apply to every game, and a `[game.exe]` section overrides th
 | `a3d` | `true` answers games that ask for Aureal's A3D 2.0 and plays their A3D sounds through reAL. Experimental and off by default: turn it on per game, since a game with both A3D and EAX may then use A3D in place of EAX. It needs reAL's `winmm.dll` next to the game as well, so that reAL is there when the game looks for A3D. Positions, occlusion (walls muffling what is behind them) and reflections (echoes off the walls). |
 | `a3dreflections` | How loud A3D's reflections are, in per cent of what A3D makes them: `100` (default), `0` for none, up to `200`. |
 | `speakers` | `auto` (Windows' setup), `stereo`, `headphones`, `quad`, `5.1` or `7.1`. |
-| `cmss`, `cmssintensity` | CMSS-3D upmixing of stereo sounds, and its rear level (`-100` to `99`, `0` is ALchemy's default). |
+| `cmss`, `cmssintensity` | CMSS-3D upmixing of stereo sounds, and its rear level (`-100`, the most, to `99`, next to none; `0` is ALchemy's default). |
 | `hrtf` | `auto` (default: a `reAL_hrtf.bin` or `reAL_hrtf.sofa` if there is one, otherwise panning), `builtin` (SADIE II's KU100 dummy head), a path to a SOFA file or a `reAL_hrtf.bin` (a Linux path works under Wine), or `off`. |
 | `resampler` | `sinc` (default), `bright` (sinc, but sounds of 11 kHz and below get linear's false treble above their own) or `linear` (ALchemy's). The `midi=true` synth's music is always resampled with `sinc`, as Windows' audio engine does with its MIDI synth: ALchemy never played it. |
 | `fixes` | `false` behaves as ALchemy. |
@@ -267,6 +267,8 @@ python3 tools/clicks_to_npz.py ALchemy.f32 ALchemy-clicks.txt measured.npz
 python3 tools/hrtf_build.py measured.npz reAL_hrtf.bin
 ```
 
+To hear the sets before choosing one, put headphones on and press "Listen and compare..." under the configurator's HRTF setting, or run `listen.exe` from the release's `tools` folder: it plays a sound that moves around you and switches between the built-in set, no HRTF and any SOFA files you add, by name or as a blind test. Its other mode does the same for CMSS-3D: stereo music or a WAV of yours, with it off, on and at its strongest.
+
 `hrtf=off` turns HRTF off either way. `tools/hrtf_sadie.py` regenerates the built-in set (`src/hrtf_ku100_data.h`) from [SADIE II](https://zenodo.org/records/12092466)'s `D1_48K_24bit_256tap_FIR_SOFA.sofa`.
 
 ## Building from source
@@ -320,7 +322,8 @@ tests/      native unit tests, and test programs run under Wine (comcmp.sh and f
             Microsoft's DLLs)
 tools/      RE helpers (pe.py, rtti.py), re/ (ALchemy's code run in an emulator: the ground-truth captures
             the native tests compare with; see re/README.md), dmgt (drives Microsoft's DirectMusic offline),
-            sty/ (style, chord map and segment test cases), dsfx/ and i3dl2/ (effect comparisons), hrtf_*.py,
+            listen/ (listen.exe: HRTF sets, CMSS-3D, builds and settings compared by ear), sty/ (style, chord map
+            and segment test cases), dsfx/ and i3dl2/ (effect comparisons), hrtf_*.py,
             dsound-com-redirect*.reg, mkicon.py and mklogo.py (the configurator's icon and the README's wordmark)
 tracer/     dstrace, the DirectSound API tracer
 dmtrace/    dmtrace, the DirectMusic API tracer (gen.py generates its wrappers from the MinGW headers)

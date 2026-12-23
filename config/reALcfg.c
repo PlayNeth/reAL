@@ -36,7 +36,7 @@
 #define BLUE       RGB(0x0B, 0x5C, 0x8E)
 #define BLUE_LIGHT RGB(0x4F, 0xA8, 0xDB)
 enum { ID_LIST = 100, ID_ADD, ID_REMOVE, ID_INSTALL, ID_UNINSTALL, ID_WINMM, ID_REG, ID_UNREG, ID_COM, ID_UNCOM, ID_SAVE, ID_SAVEGAME,
-       ID_STATUS, ID_GROUP, ID_TAB, ID_SET0 = 200, ID_BROWSE0 = 300, ID_GAME0 = 400 };
+       ID_LISTEN, ID_STATUS, ID_GROUP, ID_TAB, ID_SET0 = 200, ID_BROWSE0 = 300, ID_GAME0 = 400 };
 enum { PAGE_GAMES = 1, PAGE_SOUND, PAGE_REDM, PAGE_REAL, NPAGES = PAGE_REAL };
 
 static HINSTANCE s_inst;
@@ -532,6 +532,26 @@ static void browse(int i)
     if (!GetOpenFileNameW(&o)) return;
     SetWindowTextW(s->ctl, file);
     if (!plain(file)) status(L"That path has letters this Windows' code page cannot write: reAL would not find the file. Move or rename it.");
+}
+
+/* the HRTF sets by ear: listen.exe, from the tools folder beside this program (or from beside it), which plays the reAL
+ * beside this program with its built-in set and without one, and the file the field names; CMSS-3D is a click away in it */
+static void listen_open(void)
+{
+    WCHAR exe[MAX_PATH], v[MAX_PATH], args[MAX_PATH + 4] = L"";
+    s_cut = 0;
+    fmt(exe, MAX_PATH, L"%ls\\tools\\listen.exe", s_dir);
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) fmt(exe, MAX_PATH, L"%ls\\listen.exe", s_dir);
+    if (s_cut || GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
+        status(L"listen.exe is not in the tools folder beside this program: it comes with reAL's release");
+        return;
+    }
+    GetWindowTextW(s_set[set_index(L"hrtf")].ctl, v, MAX_PATH);
+    if (wcschr(v, L'\\') && !wcschr(v, L'"') && GetFileAttributesW(v) != INVALID_FILE_ATTRIBUTES) fmt(args, MAX_PATH + 4, L"\"%ls\"", v);
+    SHELLEXECUTEINFOW x = { .cbSize = sizeof(x), .fMask = SEE_MASK_FLAG_NO_UI, .hwnd = s_wnd, .lpVerb = L"open", .lpFile = exe,
+                            .lpParameters = args[0] ? args : NULL, .lpDirectory = s_dir, .nShow = SW_SHOWNORMAL };
+    if (!ShellExecuteExW(&x)) status(L"Could not start %ls (%ls)", exe, why(GetLastError()));
+    else status(L"listen.exe plays the HRTF sets (use headphones) and CMSS-3D. Pick what you like here, then Save.");
 }
 
 /* what the picked game has otherwise */
@@ -1051,6 +1071,7 @@ static void create(void)
         s_mk_page = page;
         int n = 0, top = TOP + 26;
         for (int i = 0; i < NSET; i++) n += s_set[i].page == page;
+        n += page == PAGE_SOUND;                    /* (the button under HRTF has a row) */
         const int rows = (n + 1) / 2, height = 26 + rows * ROW + 46 + (page == PAGE_REAL ? 22 : 0);
         /* (each column's labels as wide as its own longest: one long label leaves the other column's fields alone) */
         int labelw[2] = { 0, 0 }, k = 0;
@@ -1059,6 +1080,7 @@ static void create(void)
                 if (s_set[i].page != page || (s_set[i].type == T_CHECK) != pass) continue;
                 const int c = k++ / rows, w = text_width(s_set[i].label) + 10;
                 if (!pass && c < 2 && w > labelw[c]) labelw[c] = w;
+                k += !lstrcmpW(s_set[i].key, L"hrtf");
             }
         make(L"BUTTON", L"", BS_GROUPBOX, 12, TOP, 776, height, -1);
         /* (said once, at the foot of each of these pages, and not in every box) */
@@ -1091,6 +1113,10 @@ static void create(void)
                     if (s->cue) SendMessageW(s->ctl, EM_SETCUEBANNER, TRUE, (LPARAM)s->cue);
                 }
                 if (s->filter) make(L"BUTTON", L"...", WS_TABSTOP, x + lw + cw + 4, y - 1, 30, 25, ID_BROWSE0 + i);
+                if (!lstrcmpW(s->key, L"hrtf")) {
+                    make(L"BUTTON", L"Listen and compare...", WS_TABSTOP, x + lw, y + ROW - 1, cw + 34, 25, ID_LISTEN);
+                    k++;
+                }
             }
         make(L"BUTTON", L"Save", WS_TABSTOP, 676, TOP + height - 40, 100, 28, ID_SAVE);
         if (page == PAGE_REDM) s_xpnote = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, TOP + height - 34, 620, 18, -1);
@@ -1180,6 +1206,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         }
         switch (id) {
         case ID_ADD: add_game(); break;
+        case ID_LISTEN: listen_open(); break;
         case ID_REMOVE:
             if (g < 0) break;
             memmove(s_games[g], s_games[g + 1], (size_t)(s_ngames - g - 1) * sizeof(s_games[0]));
