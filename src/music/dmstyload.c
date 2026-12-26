@@ -1,13 +1,12 @@
-/* reDM: the chord, command and mute tracks of dmstyle (loading, parameters, Clone).  Notes in
- * docs/dmstyle_notes.md; the addresses are XP dmstyle's. */
+/* reDM: dmstyle's data: the chord, command and mute tracks (loading, parameters, Clone), styles, and the style, motif and
+ * pattern tracks (loading, Clone).  Notes in docs/dmstyle_notes.md; the addresses are XP dmstyle's. */
 #include "dmsty.h"
 #include "riff.h"
 #include <stdlib.h>
 #include <string.h>
 
-#define FCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
+#define FCC RIFF_FCC
 #define E_FAIL_ ((int32_t)0x80004005)
-#define DMUS_E_CHUNKNOTFOUND_ ((int32_t)0x88781117)
 #define DMUS_E_NOT_FOUND_ ((int32_t)0x88781161)
 
 #define u32 riff_u32
@@ -61,8 +60,8 @@ void *dms_msort(void *head, size_t off, int (*cmp)(const void *, const void *))
 }
 #undef NEXT
 
-/* a list appended to (dmstyle's AddTail) */
-/* appending in a loop: a tail kept (APPEND walks the list each time, quadratic in a long track) */
+/* a list appended to (dmstyle's AddTail); in a loop with a tail kept (APPEND walks the list each time, quadratic in a
+ * long track) */
 #define TAIL_INIT(tail, head) do { (tail) = &(head); while (*(tail)) (tail) = &(*(tail))->next; } while (0)
 #define TAIL_ADD(tail, e) do { *(tail) = (e); (tail) = &(e)->next; } while (0)
 #define APPEND(head, e) do { if (!(head)) (head) = (e); else { __typeof__(e) _p = (head); while (_p->next) _p = _p->next; \
@@ -560,7 +559,7 @@ dms_mutetrack *dms_mutetrack_clone(const dms_mutetrack *T, mtime_t start, mtime_
 }
 
 /* ------------------------------------------------------------------ styles */
-static const uint8_t g_ts44[4] = { 4, 4, 4, 0 };       /* DAT_77418400 */
+const uint8_t dms_ts44[4] = { 4, 4, 4, 0 };       /* DAT_77418400 */
 static uint16_t ts_grids(const uint8_t *ts) { return (uint16_t)(ts[2] | ts[3] << 8); }
 int32_t dms_beat_clocks(const uint8_t *ts) { return ts[1] ? (int32_t)(0xc00 / ts[1]) : 0; }
 static int32_t grid_len(const uint8_t *ts) { uint16_t g = ts_grids(ts); return g ? dms_beat_clocks(ts) / g : 0; }  /* 77406240 */
@@ -571,18 +570,17 @@ int32_t dms_grid_clocks(const uint8_t *ts, uint16_t grid)                       
     return dms_beat_clocks(ts) * (grid / g) + grid_len(ts) * (grid % g);
 }
 /* a time signature (beats, beat, grids) of the pattern or part, falling back to the style's (77407c91 / 77407cb1) */
-static const uint8_t *dms_pattern_ts(const dms_pattern *p, const dms_style *s)
+const uint8_t *dms_pattern_ts(const dms_pattern *p, const dms_style *s)
 {
     if (p && p->ts[1]) return p->ts;
-    return s ? s->ts : g_ts44;
+    return s ? s->ts : dms_ts44;
 }
 static const uint8_t *dms_part_ts(const dms_part *pt, const dms_style *s, const dms_pattern *p)
 {
     if (pt->ts[1]) return pt->ts;
-    return p ? dms_pattern_ts(p, s) : g_ts44;
+    return p ? dms_pattern_ts(p, s) : dms_ts44;
 }
 
-/* (counted atomically: a style is shared, and a Load parses without the performance's lock) */
 int dms_style_emblength(const dms_style *s, uint32_t type, uint32_t level, uint32_t *mn, uint32_t *mx)
 {
     *mn = *mx = 0;
@@ -603,6 +601,7 @@ int dms_style_emblength(const dms_style *s, uint32_t type, uint32_t level, uint3
     }
     return *mn && *mx;
 }
+/* (counted atomically: a style is shared, and a Load parses without the performance's lock) */
 void dms_style_addref(dms_style *s) { if (s) __sync_add_and_fetch(&s->refs, 1); }
 static void part_release(dms_part *p)
 {
@@ -677,7 +676,7 @@ static void dms_style_resort(dms_style *s)
     for (int i = 0; i < s->nparts; i++) s->parts[i]->events = dms_msort(s->parts[i]->events, offsetof(dms_event, next), event_cmp);
 }
 
-static void get_guid(dm_guid *g, const uint8_t *p) { g->d1 = u32(p); g->d2 = u16(p + 4); g->d3 = u16(p + 6); memcpy(g->d4, p + 8, 8); }
+static void get_guid(dm_guid *g, const uint8_t *p) { riff_guid(&g->d1, &g->d2, &g->d3, g->d4, p); }
 static int guid_eq(const dm_guid *a, const dm_guid *b) { return !memcmp(a, b, sizeof(*a)); }
 
 /* 774062ad: an UNFO name (at most 0x7e bytes) */
@@ -1053,7 +1052,7 @@ void dms_styletrack_free(dms_styletrack *T)
 void (*dms_resort_hook)(int enter);
 
 /* 774123a0: a 'DMRF' list: the loader's style (then every part's events sorted again, 774087cf) */
-static dms_style *load_styleref(rd r, dms_getstyle_fn get, void *ctx, int32_t *hr)
+static dms_style *load_styleref(rd r, dm_getstyle_fn get, void *ctx, int32_t *hr)
 {
     dm_guid g; int hasg = 0;
     char file[520] = "", name[260] = "";
@@ -1111,7 +1110,7 @@ void dms_styletrack_keep(dms_styletrack *T, const dms_styletrack *old)
 }
 
 /* 77412fbc / 77412b3c: the 'strf' lists ('stmp' time, 'DMRF' reference), appended; then sorted by time */
-dms_styletrack *dms_styletrack_load(const uint8_t *p, size_t n, dms_getstyle_fn get, void *ctx, int32_t *hr)
+dms_styletrack *dms_styletrack_load(const uint8_t *p, size_t n, dm_getstyle_fn get, void *ctx, int32_t *hr)
 {
     dms_styletrack *T = calloc(1, sizeof(*T));
     if (!T) { *hr = DM_E_OUTOFMEMORY; return NULL; }
@@ -1161,8 +1160,6 @@ static void motif_vars(dms_styletrack *T)
     if (T->pvar) memset(T->pvar, 0xff, n ? n : 1);
 }
 
-/* 77410b5b: the styles in [start, end) moved by -start, and the one in effect before start (unless one is at start)
- * put first at 0; the seed and the load generation are not copied */
 /* 7740c497: the clone's reference on a PChannel, with a new part (the pattern's signature, the source's guid, bounds,
  * flags and play mode) the first time; a later reference on the same PChannel widens the bounds and adds the flags */
 static dms_partref *clone_partref(dms_pattern *C, const dms_partref *src, uint8_t playmode, uint16_t measures)
@@ -1242,6 +1239,8 @@ static dms_pattern *pattern_clone(const dms_pattern *P, mtime_t start, mtime_t e
     return C;
 }
 
+/* 77410b5b: the styles in [start, end) moved by -start, and the one in effect before start (unless one is at start)
+ * put first at 0; the seed and the load generation are not copied */
 dms_styletrack *dms_styletrack_clone(const dms_styletrack *T, mtime_t start, mtime_t end)
 {
     dms_styletrack *C = calloc(1, sizeof(*C));

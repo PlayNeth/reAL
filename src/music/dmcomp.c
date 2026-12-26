@@ -6,13 +6,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
+#define FCC RIFF_FCC
 #define E_FAIL_ ((int32_t)0x80004005)
 #define E_INVALIDARG_ ((int32_t)0x80070057)
 #define E_OUTOFMEMORY_ ((int32_t)0x8007000e)
 #define DMUS_E_CANNOTREAD_ ((int32_t)0x88781133)
 #define DMUS_E_INVALID_CHORDMAP ((int32_t)0x88781162)
-#define DMUS_E_CHUNKNOTFOUND_ ((int32_t)0x88781117)
 
 #define u32 riff_u32
 #define u16 riff_u16
@@ -58,7 +57,6 @@ static void chord_clear(dmc_chord *c)          /* 772840ed */
     for (dmc_subnode *s = c->subs, *n; s; s = n) { n = s->next; free(s); }   /* (the subchords stay: 77281d02 only drops the pointer) */
     c->subs = NULL;
 }
-static void chord_free_subs(dmc_chord *c) { chord_clear(c); }
 
 dmc_chordmap *dmc_chordmap_new(void)
 {
@@ -66,25 +64,25 @@ dmc_chordmap *dmc_chordmap_new(void)
     if (m) m->refs = 1;
     return m;
 }
-/* 77288e22: everything loaded goes (the subchords themselves are never freed, as in dmcompos) */
+/* 77288e22: everything loaded goes, the subchords last (dmcompos never frees those) */
 static void chordmap_clear(dmc_chordmap *m)
 {
     m->loaded = 0;
     memset(&m->guid, 0, sizeof(m->guid));
     for (dmc_entry *e = m->entries, *n; e; e = n) {
         n = e->next;
-        chord_free_subs(&e->chord);
+        chord_clear(&e->chord);
         for (dmc_next *x = e->nexts, *y; x; x = y) { y = x->next; free(x); }
         free(e);
     }
     m->entries = NULL;
     for (int i = 0; i < 24; i++) {
-        for (dmc_palchord *c = m->palette[i], *n; c; c = n) { n = c->next; chord_free_subs(&c->c); free(c); }
+        for (dmc_palchord *c = m->palette[i], *n; c; c = n) { n = c->next; chord_clear(&c->c); free(c); }
         m->palette[i] = NULL;
     }
     for (dmc_signpost *s = m->signposts, *n; s; s = n) {
         n = s->next;
-        chord_free_subs(&s->chord); chord_free_subs(&s->cadence[0]); chord_free_subs(&s->cadence[1]);
+        chord_clear(&s->chord); chord_clear(&s->cadence[0]); chord_clear(&s->cadence[1]);
         free(s);
     }
     m->signposts = NULL;
@@ -134,7 +132,6 @@ static int32_t load_chord(dmc_chord *ch, rd r, const subtab *tab)
                 dmc_subnode *s = calloc(1, sizeof(*s));
                 if (!s) continue;
                 s->sub = id < tab->n ? tab->v[id] : NULL;
-                if (s->sub) s->sub->refs++;
                 s->next = head;
                 head = s;
             }
@@ -386,7 +383,7 @@ static int cmnode_cmp(const void *a, const void *b) { return ((const dmc_cmnode 
 
 /* 7728c9e9 / 7728c897 / 7728c5df: 'pfrf' lists ('stmp', a DMRF the loader resolves), appended, then sorted by time;
  * an item whose reference fails is dropped (and fails the Load) */
-dmc_cmtrack *dmc_cmtrack_load(const uint8_t *p, size_t n, dm_getchordmap_fn get, void *ctx, int32_t *hr)
+dmc_cmtrack *dmc_cmtrack_load(const uint8_t *p, size_t n, dm_getcmap_fn get, void *ctx, int32_t *hr)
 {
     dmc_cmtrack *T = calloc(1, sizeof(*T));
     *hr = 0;

@@ -5,7 +5,6 @@
  * and the chord track's rhythm), the parts' variations (by the chord, 7740a4fd) and plays the parts' notes and curves
  * against the current chord (MusicToMIDI with the inversion rules of 77408907). */
 
-static const uint8_t g_sty_ts44[4] = { 4, 4, 4, 0 };      /* DAT_77418400 */
 #define STY_E_FAIL ((int32_t)0x80004005)
 #define STY_E_POINTER ((int32_t)0x80004003)
 
@@ -58,7 +57,7 @@ typedef struct {
     dm_guid au_guid;                            /* +0x370 */
     int au_byguid, au_all;                      /* +0x380 +0x384 */
     uint8_t au_lock;                            /* +0x38c the auditioned part's variation lock */
-    stychase chase;                             /* (st_play_parts' scratch: per state, performances play at once) */
+    stychase chase;                             /* (st_play_parts' scratch) */
 } stystate;
 
 /* 7740f577 / 774132ff (the pattern track state's): the variations a part reference plays: the one chosen, or
@@ -104,13 +103,7 @@ static const uint8_t *st_ts(const stystate *S)
 {
     if (S->pattern && S->pattern->ts[1]) return S->pattern->ts;
     if (S->style && S->style->ts[1]) return S->style->ts;
-    return g_sty_ts44;
-}
-/* 77407c91 */
-static const uint8_t *pat_ts(const dms_pattern *p, const dms_style *s)
-{
-    if (p->ts[1]) return p->ts;
-    return s ? s->ts : g_sty_ts44;
+    return dms_ts44;
 }
 static int pat_nparts(const dms_pattern *p) { int n = 0; for (const dms_partref *r = p->prefs; r; r = r->next) n++; return n; }
 
@@ -806,8 +799,8 @@ static void chase_flush(dm_perf *pf, stychase *C, stystate *S, const uint8_t *ts
     C->any = 0;
 }
 
-/* 7741066b: the parts' events in [start, end).  flags: 1 clock time, 2 parts repeat in the pattern, 4 from the start
- * (seek), 8 the parts' second time round, 0x10 mute lookups again */
+/* 7741066b: the parts' events in [start, end).  flags: 2 parts repeat in the pattern, 4 from the start (seek),
+ * 8 the parts' second time round, 0x10 mute lookups again */
 static int st_play_parts(dm_perf *pf, stystate *S, mtime_t start, mtime_t end, mtime_t off, mtime_t pstart,
                          uint32_t flags, uint32_t tflags, uint8_t *again)
 {
@@ -1014,7 +1007,7 @@ static int16_t pat_rhythm(const dms_pattern *p, const uint32_t *want, int16_t n)
     return r;
 }
 
-static int32_t st_getcommand(const dms_style *s, mtime_t t, mtime_t off, dm_perf *pf, dm_segment *seg, uint32_t group,
+static int32_t st_getcommand(const dms_style *s, mtime_t t, mtime_t off, dm_perf *pf, uint32_t group,
                              dms_cmdparam2 *cp, uint8_t *cmd);
 
 /* 77415eed: a candidate passes a criterion (8 and 9 gather the longest pattern and signature) */
@@ -1050,7 +1043,7 @@ static int f_crit(styfilter *F, stycand *e, int32_t crit)
         int32_t r = DM_OK;
         uint8_t scratch;
         if (!F->style || !F->pf ||
-            (r = st_getcommand(F->style, F->t + len, F->off, F->pf, NULL, F->S->group, &cp, &scratch)) < 0) {
+            (r = st_getcommand(F->style, F->t + len, F->off, F->pf, F->S->group, &cp, &scratch)) < 0) {
             r = F->S->ss && F->S->ss->seg ?
                 dm_segment_getparam(F->S->ss->seg, PRM_COMMANDNEXT, F->S->group, DM_SEG_ANYTRACK, 0, NULL, &cp) : r;
         }
@@ -1061,7 +1054,7 @@ static int f_crit(styfilter *F, stycand *e, int32_t crit)
         if ((int32_t)p->measures > F->maxm) F->maxm = p->measures;
         return 0;
     case 9: {
-        const uint8_t *ts = pat_ts(p, F->style);
+        const uint8_t *ts = dms_pattern_ts(p, F->style);
         uint32_t beat = ts[1], beats = ts[0];
         int32_t x = (int32_t)(F->tsbeat * beats), y = (int32_t)(F->tsbeats * beat);
         if (x <= y && (y != x || (int32_t)beats <= (int32_t)F->tsbeats)) return 0;
@@ -1070,7 +1063,7 @@ static int f_crit(styfilter *F, stycand *e, int32_t crit)
     }
     case 10: return p->measures == (uint32_t)F->maxm;
     case 11: {
-        const uint8_t *ts = pat_ts(p, F->style);
+        const uint8_t *ts = dms_pattern_ts(p, F->style);
         return ts[0] == F->tsbeats && ts[1] == F->tsbeat;
     }
     }
@@ -1084,13 +1077,10 @@ static void f_reject(styfilter *F, int32_t crit)
 }
 
 /* 774072cb: the command (GUID_CommandParam2) at t; an embellishment from before t's measure does not count */
-static int32_t st_getcommand(const dms_style *s, mtime_t t, mtime_t off, dm_perf *pf, dm_segment *seg, uint32_t group,
+static int32_t st_getcommand(const dms_style *s, mtime_t t, mtime_t off, dm_perf *pf, uint32_t group,
                              dms_cmdparam2 *cp, uint8_t *cmd)
 {
-    int32_t r;
-    if (pf) r = perf_getparam(pf, PRM_COMMAND2, group, DM_SEG_ANYTRACK, t + off, NULL, cp);
-    else if (seg) r = dm_segment_getparam(seg, PRM_COMMAND2, group, DM_SEG_ANYTRACK, t, NULL, cp);
-    else return (int32_t)0x80070057;
+    int32_t r = perf_getparam(pf, PRM_COMMAND2, group, DM_SEG_ANYTRACK, t + off, NULL, cp);
     if (r >= 0) {
         int32_t ml = sty_meas(s->ts);
         *cmd = cp->command;
@@ -1176,13 +1166,11 @@ static int8_t perf_groove(dm_perf *pf) { return pf && pf->hasgroove ? pf->groove
 
 /* 7740b74f: the pattern for t: the style's patterns filtered by the criteria (1 rhythm, 2 commands, 3 the first
  * command, then for DirectX 8 styles 4 embellishment and 5 groove), the longest and widest first, then by the
- * destination groove (7); one of those left (st_pick).  seg: the segment asked when there is no performance, as
- * dmstyle's takes it (reDM's callers pass none) */
-static int32_t st_choose(dm_perf *pf, const dms_style *s, int force, mtime_t t, mtime_t off, stystate *S, dm_segment *seg,
+ * destination groove (7); one of those left (st_pick).  (dmstyle's can ask a segment instead of a performance) */
+static int32_t st_choose(dm_perf *pf, const dms_style *s, int force, mtime_t t, mtime_t off, stystate *S,
                          dms_pattern **out, int32_t *measlen, mtime_t *next)
 {
     static const int32_t crits[5] = { 1, 2, 3, 4, 5 };     /* 77418404 */
-    if (!seg && !pf) return (int32_t)0x80070057;
     int32_t hr = 0;
     mtime_t nextstyle = S ? S->nextstyle : 0;
     uint32_t group = S ? S->group : 0xffffffff;
@@ -1193,8 +1181,7 @@ static int32_t st_choose(dm_perf *pf, const dms_style *s, int force, mtime_t t, 
     if (!maxm) return STY_E_POINTER;
     int8_t groove = perf_groove(pf);
     dms_cmdparam2 cur = { 0, 0, 0, 0, 0 };
-    int32_t r28 = pf ? perf_getparam(pf, PRM_COMMAND2, group, DM_SEG_ANYTRACK, t + off, next, &cur)
-                     : dm_segment_getparam(seg, PRM_COMMAND2, group, DM_SEG_ANYTRACK, t, next, &cur);
+    int32_t r28 = perf_getparam(pf, PRM_COMMAND2, group, DM_SEG_ANYTRACK, t + off, next, &cur);
     if (r28 == DMUS_E_TRACK_NOT_FOUND || *next < 1) {
         if (!nextstyle) {
             if (!S || !S->ss) *next = 0;
@@ -1231,12 +1218,12 @@ static int32_t st_choose(dm_perf *pf, const dms_style *s, int force, mtime_t t, 
                 f_reject(&F, 11);
                 /* (a signature of no beats is never the widest: with only such patterns left none has the one chosen,
                  * and the swap below would bring them all back, for ever.  They count as tried) */
-                if ((!pf || (pf->fixes & DM_FIX_GUARDS)) && f_empty(&F)) {
+                if ((pf->fixes & DM_FIX_GUARDS) && f_empty(&F)) {
                     for (int i = 0; i < F.n; i++) if (F.c[i].code == 11) F.c[i].code = -1;
                     break;
                 }
                 dms_pattern *p0 = f_nth(&F, 0);
-                const uint8_t *ts = p0 ? pat_ts(p0, s) : s->ts;
+                const uint8_t *ts = p0 ? dms_pattern_ts(p0, s) : s->ts;
                 int32_t ml = sty_beat(ts) * ts[0];
                 f_measlen(&F, ml);
                 /* the style at `at` and when it next changes: the same on every pass of these loops (asked once) */
@@ -1273,7 +1260,7 @@ static int32_t st_choose(dm_perf *pf, const dms_style *s, int force, mtime_t t, 
                             mtime_t tm = i * ml + t;
                             dms_cmdparam2 cp = cur;
                             uint8_t scratch;
-                            if (st_getcommand(s, tm, off, pf, seg, group, &cp, &scratch) != 0) break;
+                            if (st_getcommand(s, tm, off, pf, group, &cp, &scratch) != 0) break;
                             node->cmds[i] = cp;
                             int16_t g = (int16_t)(cp.groove + groove);
                             if (g > 100) g = 100;
@@ -1313,7 +1300,7 @@ static int32_t st_choose(dm_perf *pf, const dms_style *s, int force, mtime_t t, 
         if (!p) { hr = STY_E_POINTER; goto done; }
     }
     *out = p;
-    const uint8_t *pts = pat_ts(p, s);
+    const uint8_t *pts = dms_pattern_ts(p, s);
     *measlen = sty_beat(pts) * pts[0];
     if (S) hr = st_set_pattern(S, p, t);
 done:
@@ -1336,13 +1323,13 @@ static int32_t st_select(dm_perf *pf, stystate *S, uint32_t tflags, mtime_t t, m
         force = 1;
         if (S->tsenabled) st_tspmsg(pf, S, t, off, S->nextstyle);
     }
-    const uint8_t *ts = S->pattern ? pat_ts(S->pattern, old) : S->style->ts;
+    const uint8_t *ts = S->pattern ? dms_pattern_ts(S->pattern, old) : S->style->ts;
     int32_t beat = sty_beat(ts);
     uint8_t beats = ts[0];
     dms_pattern *oldp = S->pattern, *np = NULL;
     int32_t ml = 0;
     mtime_t next = 0;
-    if (st_choose(pf, S->style, force, t, off, S, NULL, &np, &ml, &next) < 0) return STY_E_POINTER;
+    if (st_choose(pf, S->style, force, t, off, S, &np, &ml, &next) < 0) return STY_E_POINTER;
     mtime_t base = (fdirty && S->pstart == 0 && !floop) ? S->prevpstart : S->pstart;
     base = (!fstart && !floop && oldp) ? (mtime_t)oldp->measures * beat * beats + base : 0;
     mtime_t len = (mtime_t)np->measures * ml;
@@ -1365,7 +1352,7 @@ static mtime_t st_next_beat(const uint8_t *ts, mtime_t t)
 }
 
 /* 77411bd8 */
-static int32_t st_play(dm_perf *pf, stystate *S, mtime_t start, mtime_t end, mtime_t off, uint32_t tflags, int clock)
+static int32_t st_play(dm_perf *pf, stystate *S, mtime_t start, mtime_t end, mtime_t off, uint32_t tflags)
 {
     S->off = off;
     int fstart = (tflags >> 2) & 1, fseek = tflags & 1, floop = (tflags >> 1) & 1, fdirty = (tflags >> 4) & 1;
@@ -1378,7 +1365,7 @@ static int32_t st_play(dm_perf *pf, stystate *S, mtime_t start, mtime_t end, mti
             int8_t groove = perf_groove(pf);
             uint8_t cmd = S->cmd[0];
             dms_cmdparam2 cp = { 0, 0, 0, 0, 0 };
-            if (S->style) r = st_getcommand(S->style, start, off, pf, NULL, S->group, &cp, &cmd);
+            if (S->style) r = st_getcommand(S->style, start, off, pf, S->group, &cp, &cmd);
             if (!fdirty && r == 0 && (int)cp.groove + groove == (int)S->cmd[1] && cmd == S->cmd[0]) r = STY_E_FAIL;
         }
         mtime_t t3 = 0;
@@ -1418,15 +1405,14 @@ static int32_t st_play(dm_perf *pf, stystate *S, mtime_t start, mtime_t end, mti
     mtime_t mb = start ? st_next_beat(st_ts(S), start) : 0;
     if (S->tsenabled && S->ti->notify && mb < end) mb = st_mbnotify(pf, S, mb, end, off, tflags);
     uint32_t f = (fstart || floop || fseek) ? 6 : 2;
-    if (clock) f |= 1;
     if (floop || (0 < start && (fstart || fseek || fdirty))) f |= 0x10;
     if (end < pe) pe = end;
     st_play_parts(pf, S, start, pe, off, S->pstart, f, tflags, &again);
-    if (again) st_play_parts(pf, S, start, pe, off, S->pstart, clock ? 9 : 8, tflags, &again);
+    if (again) st_play_parts(pf, S, start, pe, off, S->pstart, 8, tflags, &again);
     if (start <= S->pend && S->pend < end) {
         hr = st_select(pf, S, tflags & ~4u, S->pend, off, 0);
         if (hr < 0) goto out;
-        st_play_parts(pf, S, start, end, off, S->pstart, clock ? 1 : 0, tflags, &again);
+        st_play_parts(pf, S, start, end, off, S->pstart, 0, tflags, &again);
     }
     if (S->tsenabled && S->ti->notify && mb < end) st_mbnotify(pf, S, mb, end, off, tflags);
 out:
@@ -1458,7 +1444,7 @@ static int stytrack_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start
             for (int i = 0; i < S->nmute && i < T->npchs; i++) { S->mute[i].t = 0; S->mute[i].pch = T->pchs[i]; S->mute[i].mute = 0; }
         }
     }
-    return st_play(pf, S, start, end, off, flags, 0);
+    return st_play(pf, S, start, end, off, flags);
 }
 
 /* 77412e52: the state (StyleTrackState 0x38c) */
@@ -1551,9 +1537,9 @@ static int stytrack_getparam(const dm_track *t, stystate *S, int prm, mtime_t mt
         dms_pattern *p = NULL;
         int32_t ml = 0;
         mtime_t nx = 0;
-        int32_t hr = st_choose(S->pf, cur, 1, mt, S->off, NULL, NULL, &p, &ml, &nx);
+        int32_t hr = st_choose(S->pf, cur, 1, mt, S->off, NULL, &p, &ml, &nx);
         if (hr >= 0) {
-            const uint8_t *ts = pat_ts(p, cur);
+            const uint8_t *ts = dms_pattern_ts(p, cur);
             o->bpm = ts[0]; o->beat = ts[1]; o->grids = (uint16_t)(ts[2] | ts[3] << 8);
             o->t = at - mt;
             if (next) *next = nx;
@@ -1646,7 +1632,6 @@ static int motiftrack_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t sta
     stystate *S = e->state;
     dms_styletrack *T = e->t->data;
     if (!T || !S || !S->mute) return (int)0x88781162;
-    int clock = 0;
     if (flags & (TF_SEEK | TF_LOOP | TF_START | TF_DIRTY)) {
         S->newpat = 1;
         S->chordt = S->nextchordt = S->nnchordt = 0;
@@ -1656,14 +1641,13 @@ static int motiftrack_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t sta
     S->off = off;
     if (fdirty) st_chord(pf, S, start, off, fstart, 0);
     mtime_t mb = start ? st_next_beat(st_ts(S), start) : 0;
-    if (S->tsenabled && T->notify && !clock && mb < end) mb = st_mbnotify(pf, S, mb, end, off, flags);
+    if (S->tsenabled && T->notify && mb < end) mb = st_mbnotify(pf, S, mb, end, off, flags);
     uint8_t again = 0;
     uint32_t f = (fstart || floop || fseek) ? 6 : 2;
-    if (clock) f |= 1;
     if (floop || (0 < start && (fstart || fseek || fdirty))) f |= 0x10;
     st_play_parts(pf, S, start, end, off, 0, f, flags, &again);
-    if (again) st_play_parts(pf, S, start, end, off, 0, clock ? 9 : 8, flags, &again);
-    if (S->tsenabled && T->notify && !clock && mb < end) st_mbnotify(pf, S, mb, end, off, flags);
+    if (again) st_play_parts(pf, S, start, end, off, 0, 8, flags, &again);
+    if (S->tsenabled && T->notify && mb < end) st_mbnotify(pf, S, mb, end, off, flags);
     return 0;
 }
 
@@ -1727,30 +1711,29 @@ static void patterntrack_initplay(dm_perf *pf, dm_segstate *ss, sstrack *e, uint
 }
 
 /* 774140ad */
-static int st_pattern_play(dm_perf *pf, stystate *S, mtime_t start, mtime_t end, mtime_t off, uint32_t tflags, int clock)
+static int st_pattern_play(dm_perf *pf, stystate *S, mtime_t start, mtime_t end, mtime_t off, uint32_t tflags)
 {
     S->off = off;
     int fdirty = (tflags >> 4) & 1, fstart = (tflags >> 2) & 1, floop = (tflags >> 1) & 1, fseek = tflags & 1;
     mtime_t mb = start ? st_next_beat(st_ts(S), start) : 0;
     if (tflags & 0x80000000u) { st_chord(pf, S, mb, off, fstart, 0); S->chordt = start; }
     if (fdirty) st_chord(pf, S, start, off, fstart, 0);
-    if (S->tsenabled && S->ti->notify && !clock && mb < end) mb = st_mbnotify(pf, S, mb, end, off, tflags);
+    if (S->tsenabled && S->ti->notify && mb < end) mb = st_mbnotify(pf, S, mb, end, off, tflags);
     uint8_t again = 0;
     const uint8_t *ts = st_ts(S);
     int32_t plen = st_len(ts, S->pattern->measures);
     if ((floop || fstart) && plen) S->pstart = start - start % plen;
     mtime_t pe = S->pstart + plen, stop = pe <= end ? pe : end;
     uint32_t f = (fstart || floop || fseek) ? 6 : 2;
-    if (clock) f |= 1;
     if (floop || (0 < start && (fstart || fseek || fdirty))) f |= 0x10;
     st_play_parts(pf, S, start, stop, off, S->pstart, f, tflags, &again);
-    if (again) st_play_parts(pf, S, start, stop, off, S->pstart, clock ? 9 : 8, tflags, &again);
+    if (again) st_play_parts(pf, S, start, stop, off, S->pstart, 8, tflags, &again);
     if (start <= pe && pe < end) {
         S->pstart = pe;
         st_set_pattern(S, S->pattern, pe);
-        st_play_parts(pf, S, start, end, off, S->pstart, clock ? 1 : 0, tflags, &again);
+        st_play_parts(pf, S, start, end, off, S->pstart, 0, tflags, &again);
     }
-    if (S->tsenabled && S->ti->notify && !clock && mb < end) st_mbnotify(pf, S, mb, end, off, tflags);
+    if (S->tsenabled && S->ti->notify && mb < end) st_mbnotify(pf, S, mb, end, off, tflags);
     return 0;
 }
 
@@ -1760,7 +1743,6 @@ static int patterntrack_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t s
     stystate *S = e->state;
     dms_styletrack *T = e->t->data;
     if (!T || !S) return (int)0x88781162;
-    int clock = 0;
     int32_t hr = (int32_t)0x88781162;
     if (S->gen != T->gen) {
         mtime_t nx = 0;
@@ -1773,12 +1755,12 @@ static int patterntrack_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t s
     }
     if (!S->mute) return hr;
     if (flags & (TF_SEEK | TF_LOOP | TF_START | TF_DIRTY)) {
-        if (S->tsenabled && !clock) st_tspmsg(pf, S, start, off, 0);
+        if (S->tsenabled) st_tspmsg(pf, S, start, off, 0);
         S->newpat = 1;
         S->chordt = S->nextchordt = S->nnchordt = 0;
         for (int i = 0; i < S->nmute && i < T->npchs; i++) { S->mute[i].t = 0; S->mute[i].pch = T->pchs[i]; S->mute[i].mute = 0; }
     }
-    return st_pattern_play(pf, S, start, end, off, flags, clock);
+    return st_pattern_play(pf, S, start, end, off, flags);
 }
 
 /* 77413a39 */

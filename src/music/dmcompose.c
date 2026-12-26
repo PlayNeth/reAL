@@ -7,7 +7,6 @@
 #include "dmperf.h"
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
 #include <stddef.h>
 
 /* msvcrt's rand() on the application thread (the composer's constructor seeded it with time()); recomposing from
@@ -65,7 +64,6 @@ static dmc_chord *chord_copy(composer *cp, const dmc_chord *s)
         dmc_sub *u = calloc(1, sizeof(*u));
         if (!n || !u) { free(n); free(u); break; }
         if (x->sub) *u = *x->sub;
-        u->refs = 1;
         n->sub = u;
         *pp = n; pp = &n->next;
     }
@@ -73,11 +71,16 @@ static dmc_chord *chord_copy(composer *cp, const dmc_chord *s)
     cp->copies = k;
     return &k->c;
 }
+static void chord_free(dmc_chord *c)          /* one whose subchords are its own */
+{
+    for (dmc_subnode *x = c->subs, *y; x; x = y) { y = x->next; free(x->sub); free(x); }
+    c->subs = NULL;
+}
 static void composer_free(composer *cp)
 {
     for (ccopy *k = cp->copies, *n; k; k = n) {
         n = k->next;
-        for (dmc_subnode *x = k->c.subs, *y; x; x = y) { y = x->next; free(x->sub); free(x); }
+        chord_free(&k->c);
         free(k);
     }
     cp->copies = NULL;
@@ -555,7 +558,8 @@ static cnode *compose_steps(composer *cp, const uint8_t *ts, dmc_chordmap *m, co
         find_reuse(steps, s, &s->R);
         compose_span(cp, m->entries, s, &s->R, bpm, cad1, cad2, actmode);
     }
-    cnode *out = NULL, **tail = &out;   /* (the tails kept, here and in dmc_change_chordmap: a walk each time is quadratic) */
+    /* (the tail kept, here and in dmc_change_chordmap: a walk for each is quadratic) */
+    cnode *out = NULL, **tail = &out;
     for (cstep *s = steps; s; s = s->next) {
         *tail = s->out; s->out = NULL;
         while (*tail) tail = &(*tail)->next;
@@ -780,21 +784,6 @@ static cnode *compose_chords(composer *cp, const uint8_t *ts0, dmc_chordmap *cm,
                 if (q) {
                     if (q->flags & 2) add_chord(cp, &list, &q->cadence[0], (int16_t)(meas - 1), 0);
                     if (q->flags & 4) add_chord(cp, &list, &q->cadence[1], (int16_t)(meas - 1), (q->flags & 2) ? half : 0);
-                }
-            }
-            static const char *dbg;         /* (read once: a getenv per span of every composition) */
-            static int dbg_read;
-            if (!dbg_read) { dbg = getenv("DMC_DEBUG"); dbg_read = 1; }
-            if (dbg) {
-                FILE *f = fopen(dbg, "a");
-                if (f) {
-                    fprintf(f, "range %ld..%ld\n", (long)start, (long)at);
-                    for (cnode *n = list; n; n = n->next) {
-                        int copy = 0;
-                        for (ccopy *k = cp->copies; k; k = k->next) if (&k->c == n->chord) copy = 1;
-                        fprintf(f, "  m %d b %d name '%c' %s\n", n->measure, n->beat, n->chord->name[0] ? n->chord->name[0] : ' ', copy ? "copy" : "entry");
-                    }
-                    fclose(f);
                 }
             }
             clist_append(&out, list);
@@ -1608,7 +1597,6 @@ static uint8_t scale_tonic(uint32_t scale, uint8_t key)
  * silence of each chord, its name and subchords; sorted by measure and beat), each chord replaced by the chord map's
  * palette chord on its root's degree in the old key (moved by the change of tonic when `trackscale`); the track
  * reloaded with the chord map's key and scale (dmstyle's Save writes no times: they come from the style's measure) */
-
 int dmc_change_chordmap(dm_segment *seg, int trackscale, dmc_chordmap *cm)
 {
     dm_segtrack *st = seg_track(seg, TRK_CHORD, 0xffffffff, 0);
@@ -1634,7 +1622,6 @@ int dmc_change_chordmap(dm_segment *seg, int trackscale, dmc_chordmap *cm)
             if (!x || !u) { free(x); free(u); break; }
             u->chordpat = c->sub[s].chord; u->scalepat = c->sub[s].scale; u->invpat = c->sub[s].inversion;
             u->levels = c->sub[s].levels; u->chordroot = c->sub[s].chordroot; u->scaleroot = c->sub[s].scaleroot;
-            u->refs = 1;
             x->sub = u;
             *pp = x; pp = &x->next;
         }
@@ -1690,7 +1677,7 @@ int dmc_change_chordmap(dm_segment *seg, int trackscale, dmc_chordmap *cm)
 
 /* ------------------------------------------------------------------ ComposeTransition (772853bb) */
 /* 7728264a: a DMUS_CHORD_KEY as a chord (the name, then its subchords) */
-static void chord_from_key(composer *cp, dmc_chord *d, const dm_chord_key *k)
+static void chord_from_key(dmc_chord *d, const dm_chord_key *k)
 {
     memset(d, 0, sizeof(*d));
     d->hasname = 1;
@@ -1702,13 +1689,10 @@ static void chord_from_key(composer *cp, dmc_chord *d, const dm_chord_key *k)
         if (!x || !u) { free(x); free(u); break; }
         u->chordpat = k->sub[i].chord; u->scalepat = k->sub[i].scale; u->invpat = k->sub[i].inversion;
         u->levels = k->sub[i].levels; u->chordroot = k->sub[i].chordroot; u->scaleroot = k->sub[i].scaleroot;
-        u->refs = 1;
         x->sub = u;
         *pp = x; pp = &x->next;
     }
-    (void)cp;
 }
-static void chord_free_subs_(dmc_chord *c) { for (dmc_subnode *x = c->subs, *y; x; x = y) { y = x->next; free(x->sub); free(x); } c->subs = NULL; }
 
 /* the longest pattern of an embellishment (dms_style_emblength); S_FALSE without */
 static int style_emblength(const dms_style *st, unsigned type, unsigned level, uint32_t *mx)
@@ -1740,8 +1724,8 @@ dm_segment *dmc_compose_transition(dms_style *fs, dm_band *band, const double *t
     uint8_t key = fk->key;
     uint32_t scale = fk->scale;
     dmc_chord fromc, toc;
-    chord_from_key(&cp, &fromc, fk);
-    chord_from_key(&cp, &toc, tk);
+    chord_from_key(&fromc, fk);
+    chord_from_key(&toc, tk);
     cmd = (uint16_t)cmd;
     int islong = (flags >> 13) & 1, modulate = (flags >> 12) & 1;
     int isend = cmd == 4 || cmd == 5, isintro = cmd == 2 || cmd == 5;
@@ -1861,8 +1845,8 @@ dm_segment *dmc_compose_transition(dms_style *fs, dm_band *band, const double *t
     clist_free(chords);
 done:
     if (ts_) dms_style_release(ts_);
-    chord_free_subs_(&fromc);
-    chord_free_subs_(&toc);
+    chord_free(&fromc);
+    chord_free(&toc);
     composer_free(&cp);
     return seg;
 }

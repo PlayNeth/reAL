@@ -152,6 +152,9 @@ void dms_style_addref(dms_style *s);
 int dms_style_emblength(const dms_style *s, uint32_t type, uint32_t level, uint32_t *mn, uint32_t *mx);
 void dms_style_release(dms_style *s);
 void dms_part_resort(dms_part *p);
+/* 77407c91: a pattern's time signature (beats, beat, grids), falling back to the style's, else 4/4 */
+extern const uint8_t dms_ts44[4];
+const uint8_t *dms_pattern_ts(const dms_pattern *p, const dms_style *s);
 /* 77401b7f: clocks per beat; 7740625b: a grid position in clocks */
 int32_t dms_beat_clocks(const uint8_t *ts);
 int32_t dms_grid_clocks(const uint8_t *ts, uint16_t grid);
@@ -182,10 +185,8 @@ typedef struct {
 } dms_styletrack;
 /* GUID_Variations (DMUS_VARIATIONS_PARAM): the parts' PChannels and variations */
 typedef struct { uint32_t n; uint32_t *pchs; uint32_t *vars; } dms_varparam;
-/* a style reference (DMRF): the loader's style, with a reference for the caller */
-typedef dm_getstyle_fn dms_getstyle_fn;
 /* the 'sttr' list's data (after its type) */
-dms_styletrack *dms_styletrack_load(const uint8_t *p, size_t n, dms_getstyle_fn get, void *ctx, int32_t *hr);
+dms_styletrack *dms_styletrack_load(const uint8_t *p, size_t n, dm_getstyle_fn get, void *ctx, int32_t *hr);
 void dms_styletrack_free(dms_styletrack *T);
 /* the settings a Load leaves alone, from the track's data before it */
 void dms_styletrack_keep(dms_styletrack *T, const dms_styletrack *old);

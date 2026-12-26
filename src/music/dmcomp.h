@@ -5,13 +5,13 @@
 #include "dmi.h"
 #include "dmtheory.h"
 
-/* DMUS_IO_CHORDMAP_SUBCHORD, shared by the chords that name it (0x18) */
+/* DMUS_IO_CHORDMAP_SUBCHORD, shared by the chords that name it (0x18 with
+ * dmcompos's reference count, which it never uses to free one) */
 typedef struct dmc_sub {
     uint32_t chordpat, scalepat, invpat;    /* +0x00 +0x04 +0x08 */
     uint8_t chordroot, scaleroot;           /* +0x0c +0x0d */
     uint16_t cflags;                        /* +0x0e */
     uint32_t levels;                        /* +0x10 */
-    int refs;                               /* +0x14 */
 } dmc_sub;
 typedef struct dmc_subnode { dmc_sub *sub; struct dmc_subnode *next; } dmc_subnode;
 /* a chord: its name (dmcompos's string: no buffer until set) and subchords (0xc) */
@@ -75,8 +75,7 @@ uint32_t dmc_chordmap_parse(const uint8_t *p, size_t n, dm_guid *guid, uint16_t 
 /* the chord map track (CPersonalityTrack, 'pftr'): chord maps by time, sorted */
 typedef struct dmc_cmnode { mtime_t t; dmc_chordmap *map; struct dmc_cmnode *next; } dmc_cmnode;
 typedef struct { dmc_cmnode *items; } dmc_cmtrack;
-typedef dmc_chordmap *(*dm_getchordmap_fn)(void *ctx, const dm_guid *guid, const char *file, const char *name);
-dmc_cmtrack *dmc_cmtrack_load(const uint8_t *p, size_t n, dm_getchordmap_fn get, void *ctx, int32_t *hr);
+dmc_cmtrack *dmc_cmtrack_load(const uint8_t *p, size_t n, dm_getcmap_fn get, void *ctx, int32_t *hr);
 void dmc_cmtrack_free(dmc_cmtrack *T);
 dmc_cmtrack *dmc_cmtrack_clone(const dmc_cmtrack *T, mtime_t start, mtime_t end);
 /* GUID_IDirectMusicChordMap (7728c1d1 / 7728c327); Get adds a reference */
@@ -85,7 +84,7 @@ int dmc_cmtrack_setparam(dmc_cmtrack *T, mtime_t mt, dmc_chordmap *m);
 
 /* the signpost track (CSPstTrack, 'sgnp'): DMUS_IO_SIGNPOST by time */
 typedef struct dmc_sp { mtime_t t; uint32_t chords; uint16_t measure; struct dmc_sp *next; } dmc_sp;   /* (0x10) */
-typedef struct { dmc_sp *items; int notify; void *composer; } dmc_sptrack;
+typedef struct { dmc_sp *items; int notify; } dmc_sptrack;
 dmc_sptrack *dmc_sptrack_load(const uint8_t *p, size_t n, int32_t *hr);
 void dmc_sptrack_free(dmc_sptrack *T);
 dmc_sptrack *dmc_sptrack_clone(const dmc_sptrack *T, mtime_t start, mtime_t end);

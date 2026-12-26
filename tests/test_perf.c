@@ -361,7 +361,11 @@ static int theory_test(void)
     dm_chord_key k = { .nsub = 1, .scale = 0xab5ab5, .sub[0] = { 0x891, 0xab5ab5, 0xffffff, 0xffffffff, 12, 0, { 0 } } };
     for (int key = 240; key < 256; key++)
         for (int pm = 3; pm < 16; pm++)
-            for (int m = 0; m < 128; m++) { uint16_t mv; k.key = (uint8_t)key; dmt_midi_to_music((uint8_t)m, &k, (uint8_t)pm, 1, &mv); }
+            for (int m = 0; m < 128; m++) {
+                uint16_t mv;
+                k.key = (uint8_t)key;
+                dmt_midi_to_music((uint8_t)m, &k, (uint8_t)pm, 1, &mv);
+            }
     k.key = 12;                         /* (an ordinary one still goes there and back) */
     uint16_t mv = 0;
     uint8_t m = 0;
@@ -381,7 +385,8 @@ static size_t pattern_chunk(uint8_t *b)
     ID("ptnh"); U4(16); U4(0x00040404); U4(0x6401); U4(0x64010001); U4(0);
     ID("LIST"); size_t part = n; U4(0); ID("part");
     ID("prth"); U4(0xa0); size_t h = n; memset(b + n, 0, 0xa0); n += 0xa0;
-    b[h] = b[h + 1] = b[h + 2] = 4; memset(b + h + 4, 0xff, 128); b[h + 0x84] = 1; b[h + 0x94] = 1; b[h + 0x96] = 10; b[h + 0x97] = 127;
+    b[h] = b[h + 1] = b[h + 2] = 4; memset(b + h + 4, 0xff, 128);
+    b[h + 0x84] = 1; b[h + 0x94] = 1; b[h + 0x96] = 10; b[h + 0x97] = 127;
     ID("note"); U4(4 + 4 * 0x18); U4(0x18);
     for (int i = 0; i < 4; i++) { U4(4 * i); U4(0xffffffff); U4(600); U4((60 + i) << 16); U4(100); U4(0); }
     ENDS(part);
@@ -396,7 +401,8 @@ static void play_ms(dm_perf *pf, int ms)
     for (int i = 0; i < ms; i++) {
         g_now += 10000;
         dm_perf_transport(pf); dm_perf_realtime(pf);
-        for (dm_pmsg *m; (m = dm_perf_get_notification(pf)); dm_perf_free_pmsg(pf, m)) g_beats += m->nf_guid.d1 == 0xd2ac289a;
+        for (dm_pmsg *m; (m = dm_perf_get_notification(pf)); dm_perf_free_pmsg(pf, m))
+            g_beats += m->nf_guid.d1 == 0xd2ac289a;
     }
 }
 static void note_play(void *ctx, const dm_event *ev, int n)
@@ -454,11 +460,14 @@ static int pattern_test(void)
 static int chordmap_test(void)
 {
     dmc_chordmap *m = dmc_chordmap_new();
-    dmc_sub sub = { 0x91, 0xab5ab5, 0xffffff, 0, 0, 0, 0xffffffff };
+    dmc_sub sub = { .chordpat = 0x91, .scalepat = 0xab5ab5, .invpat = 0xffffff, .levels = 0xffffffff };
     dmc_subnode sn = { &sub, NULL };
     dmc_palchord pc[24];
     memset(pc, 0, sizeof(pc));
-    for (int i = 0; i < 24; i++) { pc[i].c.hasname = 1; pc[i].c.name[0] = (uint16_t)('A' + i); pc[i].c.subs = &sn; m->palette[i] = &pc[i]; }
+    for (int i = 0; i < 24; i++) {
+        pc[i].c.hasname = 1; pc[i].c.name[0] = (uint16_t)('A' + i); pc[i].c.subs = &sn;
+        m->palette[i] = &pc[i];
+    }
     m->scale = 0xab5ab5;
     static const dm_guid chordid = { 0xd2ac288b, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
     static const dm_guid styleid = { 0xd2ac288d, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
@@ -490,7 +499,10 @@ static int chordmap_test(void)
 static int self_test(void)
 {
     int c3 = theory_test(), c4 = pattern_test(), c5 = chordmap_test();
-    if (!c3 || !c4 || !c5) { printf("FAIL test_perf styles: MIDIToMusic %d, pattern track %d, chord map %d\n", c3, c4, c5); return 1; }
+    if (!c3 || !c4 || !c5) {
+        printf("FAIL test_perf styles: MIDIToMusic %d, pattern track %d, chord map %d\n", c3, c4, c5);
+        return 1;
+    }
     dm_hostops ho = { h_clock, h_msec, h_signal };
     dm_perf *pf = dm_perf_new(&ho, NULL);
     dm_portops po = { p_latency, p_play, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
