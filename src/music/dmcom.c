@@ -141,7 +141,6 @@ struct rm_perf {
     IDispatch *autod;                       /* its automation (dmscript's, aggregated: made on first QueryInterface) */
     struct rm_global { struct rm_global *next; GUID g; DWORD size; BYTE *data; } *globals;   /* +0x104 */
     CRITICAL_SECTION gcs;
-    struct rm_perf *pnext;                  /* reAL: the performances with a host (s_perfs) */
 };
 /* PlaySegment's clone of the segment's graph, made with the lock let go as InitPlay's (77311d79, before the lock at
  * 7730d3b2), the graph it is of (held by the play) and the performance playing: the state the play makes takes it
@@ -179,10 +178,6 @@ static char *guidstr(const GUID *g, char b[64]) { return (char *)rl_guid_str(g, 
 static BOOL read_stream(IStream *s, BYTE **data, DWORD *size) { return rm_read_form(s, data, size); }
 
 /* ------------------------------------------------------------------ the master clock */
-/* the performances with a host, oldest first (under the engine lock): the master clock is the oldest one's, and
- * after it is gone the next one's (never earlier than a time it gave) */
-static rm_perf *s_perfs;
-static REFERENCE_TIME s_cklast;
 static HRESULT WINAPI ck_qi(IReferenceClock *i, REFIID riid, void **out)
 {
     if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IReferenceClock)) { *out = i; IReferenceClock_AddRef(i); return S_OK; }
@@ -199,14 +194,7 @@ static ULONG WINAPI ck_release(IReferenceClock *i)
 static HRESULT WINAPI ck_gettime(IReferenceClock *i, REFERENCE_TIME *t)
 {
     if (!t) return E_POINTER;
-    dm_engine_lock();
-    REFERENCE_TIME x;
-    if (s_perfs) x = dm_host_clock(s_perfs->host);
-    else { LARGE_INTEGER c, f; QueryPerformanceCounter(&c); QueryPerformanceFrequency(&f); x = (REFERENCE_TIME)((double)c.QuadPart * 1e7 / (double)f.QuadPart); }
-    if (x < s_cklast) x = s_cklast;
-    s_cklast = x;
-    dm_engine_unlock();
-    *t = x;
+    *t = dm_master_time();
     return S_OK;
 }
 /* dmusic's master clock does not do these either (tests/dx6test.c clock: E_NOTIMPL, E_POINTER for no cookie) */

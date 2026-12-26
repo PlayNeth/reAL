@@ -88,9 +88,6 @@ static void pf_closedown(rm_perf *p)
 }
 static void pf_teardown(rm_perf *p)
 {
-    dm_engine_lock();
-    for (rm_perf **q = &s_perfs; *q; q = &(*q)->pnext) if (*q == p) { *q = p->pnext; break; }
-    dm_engine_unlock();
     rm_port_detach(p->port);
     rm_port_release(p->port);
     /* (a thread of the host's that did not stop - in an application's tool - leaves the host leaked: the
@@ -163,9 +160,7 @@ static HRESULT ensure_host(rm_perf *p, uint32_t rate, uint32_t voices, BOOL audi
     free(p->pretypes); p->pretypes = NULL; p->npretypes = 0;
     p->revparams.fInGain = 0; p->revparams.fReverbMix = 0; p->revparams.fReverbTime = 1000; p->revparams.fHighFreqRTRatio = 0.001f;
     dm_host_lock(p->host);
-    rm_perf **q = &s_perfs;
-    while (*q) q = &(*q)->pnext;
-    *q = p;
+    dm_host_set_master(p->host);
     dm_perf_set_toolops(dm_host_perf(p->host), &s_toolops, p);
     perf_init_settings(p, FALSE);
     for (struct rm_global *e = p->globals; e; e = e->next)        /* (set before the performance was) */

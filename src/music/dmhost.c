@@ -8,7 +8,8 @@
  * Both are reAL buffers, mixed (and resampled) by reAL's device like any game buffer.  The sink keeps a
  * fixed amount written ahead of the play cursor.
  * Time: the master clock follows the buffers' play position (so it never drifts from the audio), smoothed with
- * QueryPerformanceCounter between cursor reads; the latency clock is the time of the next sample to be written. */
+ * QueryPerformanceCounter between cursor reads; the latency clock is the time of the next sample to be written.
+ * A CreatePort'ed port's own sink follows that clock (follow_master), and its latency clock is never before it. */
 #include "../real.h"
 #include "dmhost.h"
 
@@ -130,6 +131,10 @@ struct dm_host {
     /* clock */
     LARGE_INTEGER qpf, qlast;
     rtime_t rt0, lastclock;
+    struct dm_host *mnext;              /* (s_masters) */
+    int follows, led;                   /* dm_host_follow_master; its clock has been set to the master clock's */
+    const struct dm_host *leader;       /* whose that was (compared only; NULL: the processor's) */
+    rtime_t lastlat;                    /* the latency clock's last time, with follows */
     int64_t played, written;
     int64_t mlast;                      /* dm_host_midi: the last message's sample */
     LARGE_INTEGER mq;                   /* and when it came (QPC; 0: none yet) */
@@ -150,13 +155,6 @@ struct dm_host {
 };
 
 /* ------------------------------------------------------------------ clocks */
-static rtime_t qpc_rt(dm_host *h)
-{
-    LARGE_INTEGER c;
-    QueryPerformanceCounter(&c);
-    return (rtime_t)((double)c.QuadPart * 1e7 / (double)h->qpf.QuadPart);
-}
-
 static rtime_t host_clock(void *ctx)
 {
     dm_host *h = ctx;
@@ -171,6 +169,76 @@ static rtime_t host_clock(void *ctx)
     return t;
 }
 
+/* the performances' hosts, oldest first, and the last time given (under the engine lock) */
+static dm_host *s_masters;
+static rtime_t s_mastlast;
+static rtime_t qpc_time(void)
+{
+    LARGE_INTEGER c, f;
+    QueryPerformanceCounter(&c);
+    QueryPerformanceFrequency(&f);
+    return (rtime_t)((double)c.QuadPart * 1e7 / (double)f.QuadPart);
+}
+rtime_t dm_master_time(void)
+{
+    dm_engine_lock();
+    rtime_t t = s_masters ? host_clock(s_masters) : qpc_time();
+    if (t < s_mastlast) t = s_mastlast;
+    s_mastlast = t;
+    dm_engine_unlock();
+    return t;
+}
+void dm_host_set_master(dm_host *h)
+{
+    dm_engine_lock();
+    dm_host **p = &s_masters;
+    while (*p) p = &(*p)->mnext;
+    *p = h;
+    dm_engine_unlock();
+}
+static void drop_master(dm_host *h)
+{
+    dm_engine_lock();
+    for (dm_host **p = &s_masters; *p; p = &(*p)->mnext) if (*p == h) { *p = h->mnext; break; }
+    dm_engine_unlock();
+}
+void dm_host_follow_master(dm_host *h) { host_enter(h); h->follows = 1; host_leave(h); }
+
+/* The play cursor read into the host's clock; the ms since the last time, or below 0 when it can't be */
+static double read_cursor(dm_host *h)
+{
+    DWORD play = 0, wr = 0;
+    if (FAILED(IDirectSoundBuffer8_GetCurrentPosition(&h->dry->IDirectSoundBuffer8_iface, &play, &wr))) return -1;
+    play /= 4;
+    h->played += (play + h->bufframes - h->lastcur) % h->bufframes;
+    h->lastcur = play;
+    const LARGE_INTEGER before = h->qlast;
+    QueryPerformanceCounter(&h->qlast);
+    return (double)(h->qlast.QuadPart - before.QuadPart) * 1e3 / (double)h->qpf.QuadPart;
+}
+
+/* The sink's clock counts the samples played, and falls behind the master clock when the output stalls (or has only just
+ * started): what comes at the master clock's times would be that much late from then on.  dsound's sink (6efd8d7e,
+ * 6efdca0a, 6efdc88f) moves its samples' times by 1/100 of the error each pass, 10 ms apart, and by all of it at first
+ * and when it had no pass for longer than its buffer.  Here also by all of it when the master clock is another one or its
+ * output hasn't started, with what is queued kept at its times.  ms: the time since the last pass. */
+static void follow_master(dm_host *h, double ms)
+{
+    dm_host *m = s_masters;
+    if (m) read_cursor(m);              /* (its own pass may be as late as this one was: its clock stops 20 ms after one) */
+    const rtime_t err = dm_master_time() - (h->rt0 + h->played * 10000000 / h->rate);
+    if (h->led && h->leader == m && h->played && (!m || m->played) && ms <= BUF_MS) {
+        h->rt0 += (rtime_t)((double)err * ms / 1000);
+        return;
+    }
+    h->led = 1;
+    h->leader = m;
+    h->rt0 += err;
+    const int64_t d = err * h->rate / 10000000;
+    msynth_delay(h->syn, -d);
+    h->started -= d;
+}
+
 static uint32_t host_msec(void *ctx) { (void)ctx; return timeGetTime(); }
 static void host_signal(void *ctx, int t) { dm_host *h = ctx; SetEvent(h->ev[t]); }
 
@@ -179,11 +247,20 @@ static void host_signal(void *ctx, int t) { dm_host *h = ctx; SetEvent(h->ev[t])
  * comes back with the wrong instruments.  (fixes) it takes them all, muted */
 static int refuses(const dm_host *h) { return h->inactive && !h->fixes; }
 
+static rtime_t latency(dm_host *h)
+{
+    rtime_t t = h->rt0 + h->written * 10000000 / h->rate;
+    if (!h->follows) return t;
+    const rtime_t m = dm_master_time(); /* (dsound's is never before the master clock either) */
+    if (t < m) t = m;
+    if (t < h->lastlat) t = h->lastlat; /* (the clock may have been moved back) */
+    return h->lastlat = t;
+}
 static int port_latency(void *ctx, rtime_t *t)
 {
     dm_host *h = ctx;
     if (refuses(h)) return 0;
-    *t = h->rt0 + h->written * 10000000 / h->rate;
+    *t = latency(h);
     return 1;
 }
 
@@ -448,14 +525,10 @@ static void wet_sides(dm_host *h, int16_t *v, uint32_t n)
 }
 static void sink_pass(dm_host *h)
 {
-    DWORD play = 0, wr = 0;
     hb_reap(h);
-    if (FAILED(IDirectSoundBuffer8_GetCurrentPosition(&h->dry->IDirectSoundBuffer8_iface, &play, &wr))) return;
-    play /= 4;
-    uint32_t delta = (play + h->bufframes - h->lastcur) % h->bufframes;
-    h->lastcur = play;
-    h->played += delta;
-    QueryPerformanceCounter(&h->qlast);
+    const double ms = read_cursor(h);
+    if (ms < 0) return;
+    if (h->follows) follow_master(h, ms);
     int64_t target = h->played + (int64_t)h->rate * AHEAD_MS / 1000;
     if (h->written < h->played) {           /* fell behind: skip */
         h->written = h->played;
@@ -650,7 +723,7 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
     h->bufframes = h->rate * BUF_MS / 1000;
     QueryPerformanceFrequency(&h->qpf);
     QueryPerformanceCounter(&h->qlast);
-    h->rt0 = qpc_rt(h);
+    h->rt0 = dm_master_time();
     h->lastclock = h->rt0;
     {
         char dp[MAX_PATH];
@@ -732,6 +805,7 @@ int dm_host_own_thread(dm_host *h)
 int dm_host_free(dm_host *h)
 {
     if (!h) return 1;
+    drop_master(h);
     InterlockedExchange(&h->stop, 1);
     if (h->quit) SetEvent(h->quit);
     int alive = 0;
@@ -801,7 +875,7 @@ void dm_host_raw_unload(dm_host *h, void *handle) { sink_ul(h, handle); }
 rtime_t dm_host_clock(dm_host *h)      /* under the lock: an application's clock read races the sink otherwise */
 {
     host_enter(h);
-    rtime_t t = host_clock(h);
+    rtime_t t = h->follows ? dm_master_time() : host_clock(h);
     host_leave(h);
     return t;
 }
@@ -1147,7 +1221,7 @@ int64_t dm_host_ref_to_sample(dm_host *h, rtime_t t)
 rtime_t dm_host_latency(dm_host *h)
 {
     host_enter(h);
-    rtime_t t = refuses(h) ? 0 : h->rt0 + h->written * 10000000 / h->rate;   /* (dsound's sink, stopped, has none) */
+    rtime_t t = refuses(h) ? 0 : latency(h);    /* (dsound's sink, stopped, has none) */
     host_leave(h);
     return t;
 }

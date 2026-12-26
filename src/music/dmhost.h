@@ -101,7 +101,13 @@ int dm_host_priority(dm_host *h, uint32_t group, uint32_t chan, uint32_t *prio, 
 void dm_host_stats(dm_host *h, msynth_stats *st);
 rtime_t dm_host_sample_to_ref(dm_host *h, int64_t s);     /* the sink's sample clock (IDirectSoundSynthSink) */
 int64_t dm_host_ref_to_sample(dm_host *h, rtime_t t);
-rtime_t dm_host_latency(dm_host *h);       /* the latency clock: the time of the next sample to be written */
+/* the master clock: the oldest performance's (dm_host_set_master, until its host is freed), or the processor's while there
+ * is none; never earlier than a time it gave */
+rtime_t dm_master_time(void);
+void dm_host_set_master(dm_host *h);
+/* a CreatePort'ed port's host, whose events come at the master clock's times: its clock is kept to it */
+void dm_host_follow_master(dm_host *h);
+rtime_t dm_host_latency(dm_host *h);       /* the latency clock: the time of the next sample to be written (a port's: not before the master clock) */
 int dm_host_reverb_set(dm_host *h, float ingain, float mix, float time, float hfratio);
 
 /* the process-wide collection cache (the loader's) */

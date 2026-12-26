@@ -15,7 +15,7 @@ Ground rules carried through the project:
   `/usr/share/sounds/sf2/default-GM.sf2` or `FluidR3_GM.sf2` (Debian, Ubuntu). It is read whole and converted, so
   a large one (FluidR3_GM is about 140 MB) takes a moment and that much memory.
 
-The version is 3.2.0. The other documents:
+The version is 3.2.1. The other documents:
 - [HISTORY.md](HISTORY.md): what was found, measured and changed in each part, and in the audits and releases.
 - [TESTING.md](TESTING.md): how to run each test and what it needs.
 - [alchemy-re-notes.md](alchemy-re-notes.md), [dmstyle_notes.md](dmstyle_notes.md),
@@ -133,8 +133,5 @@ open:
     everything.
   - Two cases of tracks played on their own call rand() in
     [another order](HISTORY.md#track-objects-on-their-own) than dmstyle.
-  - A port played on without a performance (PlayBuffer, at the master clock's times) counts time by its output and the
-    master clock by the processor's: when the output stalls, as it can while it starts, the port's notes stay that much
-    late (usually under 0.1 s; 0.5 s once under Wine). Not compared with Microsoft's.
 - The configurator has [no database of known games](HISTORY.md#not-in-the-configurator-yet), does not write
   `[game.exe]` sections, and is in English only.

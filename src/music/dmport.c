@@ -1253,6 +1253,7 @@ HRESULT rm_port_create(const void *maker, REFCLSID cls, DMUS_PORTPARAMS *params,
     dm_host_set_dx7port(h, !(params->dwSize == sizeof(DMUS_PORTPARAMS8) && (pp.dwValidParams & DMUS_PORTPARAMS_FEATURES) &&
                              (((DMUS_PORTPARAMS8 *)params)->dwFeatures & DMUS_PORT_FEATURE_AUDIOPATH)));
     if (!(pp.dwEffectFlags & DMUS_EFFECT_REVERB)) dm_host_set_reverb(h, 0);
+    dm_host_follow_master(h);
     rm_port *p = rm_port_new(h);
     if (!p) { dm_host_free(h); return E_OUTOFMEMORY; }
     p->own = TRUE;

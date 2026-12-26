@@ -120,6 +120,8 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [EAX and the effects in 3.2.0](#eax-and-the-effects-in-320)
   - [Ground truth rebuilt (tools/re)](#ground-truth-rebuilt-toolsre)
   - [3.2.0: the whole code gone through again](#320-the-whole-code-gone-through-again)
+  - [A DirectMusic port deactivated (3.2.1)](#a-directmusic-port-deactivated-321)
+  - [A port's clock kept to the master clock (3.2.1)](#a-ports-clock-kept-to-the-master-clock-321)
 - [What was agreed to remain](#what-was-agreed-to-remain)
 
 ## Output, mixer and resamplers
@@ -1112,7 +1114,7 @@ the start of a file no longer spoils its first line.
   in 16 bits, eight at a time. At 22050 Hz, 46 voices of gm.dls on the reverb path take 2.0 ms a second and not 2.6,
   without it 1.8 and not 3.6; the output is the same (`test_msynth --self`, against the scalar loops).
 - A port deactivated (`Activate(FALSE)`, a game that lost the focus) went on sounding in 3.2.0:
-  [since then](#a-directmusic-port-deactivated-after-320) it falls silent.
+  [since then](#a-directmusic-port-deactivated-321) it falls silent.
 
 ### Notifications and audiopaths
 
@@ -2321,7 +2323,7 @@ once more. Each is told where it belongs; in short:
   `bench_mix` under Wine, 3.1.0 against 3.2.0: CMSS-3D voices 30% cheaper on stereo and 46% on 5.1, 3D voices with an EAX
   send 6 to 10%, a scene of 64 of them 6 to 8%; plain 2D voices as before, within a few percent.
 
-### A DirectMusic port deactivated (after 3.2.0)
+### A DirectMusic port deactivated (3.2.1)
 
 A game can silence its music by deactivating the port (`IDirectMusicPort::Activate(FALSE)`) or all of its IDirectMusic's
 (`IDirectMusic::Activate(FALSE)`), as when it loses the focus. reDM only refused PlayBuffer then, and played on. Measured
@@ -2340,6 +2342,26 @@ with Microsoft's DLLs under Wine (`tests/acttest.c`), and now reDM's too:
   minutes on. And what a performance sends meanwhile is lost whole, instruments and volumes with the notes, so the music
   can come back with the wrong ones. With the fixes the queue is played in time, and only the notes due meanwhile are lost.
   The latency clock, 0 while the port is inactive (GetLatencyTime: now), goes on too.
+
+### A port's clock kept to the master clock (3.2.1)
+
+A CreatePort'ed port has a sink of its own, which counts time by the samples it has played, while PlayBuffer's events and a
+performance's come at the master clock's times. reDM never brought the two together:
+- on a port played on without a performance, every note came late for good by however long the output had stalled, as it
+  can while it starts (0.5 s once under Wine);
+- on a port made while a performance was there, notes came early by the time the performance's output had taken to start:
+  180 ms under Wine.
+
+dsound's sink (6efd8d7e, 6efdca0a, 6efdc88f) moves its samples' times by 1/100 of the error each pass, 10 ms apart, and by
+all of it once activated or after going without a pass for longer than its buffer. reDM's does so now too, by the time that
+has passed, and by all of the error until its output starts, when the master clock becomes another one (a performance made
+after the port) and after a second without a pass; what is queued then keeps its times. After a stall of half a second (`tests/stall.sh`, a click and a note 0.4 s later each second) a note is 0.6 s after
+its click, then 0.5, 0.44, 0.41 and 0.4; Microsoft's takes a few seconds longer under Wine, where its passes are further
+apart. The latency clock isn't before the master clock, as dsound's. A second performance's clock starts at the master
+clock's time and not the processor's.
+
+As before, the master clock is the oldest performance's own, which follows the output, where Microsoft's is the processor's:
+after a stall the music goes on from where it was, in step with everything on that clock.
 
 ## What was agreed to remain
 
