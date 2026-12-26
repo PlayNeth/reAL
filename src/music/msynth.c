@@ -9,7 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-#ifdef __SSE2__
+#if defined(__SSE2__) && !defined(MSYNTH_SCALAR)     /* (scalar: tests/msynth_ref.c) */
+#define MS_SSE2
 #include <emmintrin.h>
 #endif
 
@@ -1152,6 +1153,23 @@ static void flt_coefs(v_flt *f, int64_t t, int32_t cc74, int32_t *b0, int32_t *a
 
 /* ================================================================== sample playback (CDigitalAudio) */
 
+/* a wave's step at no modulation (1/4096 samples): rate * ratio / the synth's rate, the product in 32 bits in the original */
+static int32_t da_base(const msynth *s, uint32_t rate, int32_t ratio)
+{
+    const uint64_t p = (uint64_t)rate * (uint32_t)ratio;
+    if (!(s->fixes & MS_FIX_STEP)) return (int32_t)((uint32_t)p / s->rate);
+    return p / s->rate > 0x7fffff ? 0x7fffff : (int32_t)(p / s->rate);      /* (the ramps take a step << 8) */
+}
+/* the step with a pitch modulation.  The original's product wraps past 7 octaves in all, a bend range of 48 semitones on a
+ * high note: below 0 (reAL: never) the voice ran backwards, out of its wave */
+#define DA_STEP_MAX 0x7ffff
+static int32_t da_step(const v_da *d, int32_t pitch)
+{
+    const int64_t p = (int64_t)cents2ratio(pitch) * d->base;
+    if (!(d->synth->fixes & MS_FIX_STEP) && (int32_t)p >= 0) return (int32_t)p >> 12;
+    return p >> 12 > DA_STEP_MAX ? DA_STEP_MAX : (int32_t)(p >> 12);
+}
+
 /* 7748a220 */
 static void da_start(v_da *d, msynth *s, const ms_region *r, int32_t tune, uint32_t note)
 {
@@ -1165,7 +1183,7 @@ static void da_start(v_da *d, msynth *s, const ms_region *r, int32_t tune, uint3
     d->oneshot = r->oneshot;
     r->wave->refs += 2;
     int32_t ratio = cents2ratio(r->finetune + tune + ((int32_t)note - r->unity) * 100);
-    d->base = (int32_t)((uint32_t)(r->rate * (uint32_t)ratio) / s->rate);
+    d->base = da_base(s, r->rate, ratio);
     d->inc = d->base;
     d->big = r->len > 0x7ffff;
     if (r->loopend - r->loopstart > 0x7ffff) d->oneshot = 1;
@@ -1410,7 +1428,7 @@ static inline __attribute__((always_inline)) uint32_t mix_multi_(v_da *d, int16_
                 int16_t *o = bufs[i] + k;
                 const uint32_t gi = (uint32_t)g[i];
                 uint32_t j = 0;
-#ifdef __SSE2__
+#ifdef MS_SSE2
                 const __m128i vgi = _mm_set1_epi32((int32_t)gi);
                 const __m128i vsh = _mm_cvtsi32_si128(sh);
                 for (; j + 8 <= len; j += 8) {
@@ -1455,7 +1473,7 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
 {
     msynth *s = d->synth;
     if (n == 0) {
-        d->inc = cents2ratio(pitch) * d->base >> 12;
+        d->inc = da_step(d, pitch);
         d->lastpitch = pitch;
         d->b0 = b0; d->a1 = a1; d->a2 = a2;
         return 1;
@@ -1481,7 +1499,7 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
     if ((maxdelta >> 1) == 0 || (step = (n * 8) / (maxdelta >> 1)) > 0x200) step = 0x200;
     else if (step == 0) step = 1;
     step = (step + 3) & ~3u;
-    int32_t target = cents2ratio(pitch) * d->base >> 12;
+    int32_t target = da_step(d, pitch);
     mixargs m;
     memset(&m, 0, sizeof(m));
     m.step = (int32_t)step;
@@ -2543,7 +2561,7 @@ static void da_start_wave(v_da *d, msynth *s, ms_wartic *a, int32_t pitch, uint6
     d->src.loopstart = 0; d->src.loopend = w->len;
     d->data = w->data;
     d->oneshot = 1;
-    d->base = (int32_t)((uint32_t)(cents2ratio(pitch) * w->rate) / s->rate);
+    d->base = da_base(s, w->rate, cents2ratio(pitch));
     d->inc = d->base;
     d->lastpitch = 0;
     d->played = 0;

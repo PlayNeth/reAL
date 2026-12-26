@@ -81,7 +81,7 @@ $HOST_CC $SAN_WRAP -ffp-contract=off -o "$OUT/test_wavesrev" tests/test_wavesrev
 $HOST_CC $SAN_WRAP -ffp-contract=off -Isrc -o "$OUT/test_dsfx" tests/test_dsfx.c src/dsfx.c src/i3dl2.c src/music/wavesrev.c -lm
 # (the reference kernels take minutes to build under UBSan: AddressSanitizer alone)
 $HOST_CC -O1 -g -fsanitize=address -std=gnu11 -fwrapv -ffp-contract=off -DI3DL2_REFERENCE -Isrc -o "$OUT/test_i3dl2" tests/test_i3dl2.c -lm
-$HOST_CC $SAN_WRAP -o "$OUT/test_msynth" tests/test_msynth.c src/music/msynth.c -lm
+$HOST_CC $SAN_WRAP -o "$OUT/test_msynth" tests/test_msynth.c tests/msynth_ref.c src/music/msynth.c -lm
 
 if command -v python3 >/dev/null 2>&1; then
     python3 tools/mkdls.py "$OUT/tmp/test.dls"
@@ -135,6 +135,7 @@ open(sys.argv[1], 'wb').write(buf)
     "$OUT/test_dsfx" --self
     "$OUT/test_i3dl2"
     "$OUT/test_msynth" --self
+    "$OUT/test_sf2" --self
     "$OUT/test_perf" --self
     echo "test_wavesrev + test_dsfx (all 9 effects) + test_msynth + test_perf: ok"
 fi

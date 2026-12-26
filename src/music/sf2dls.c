@@ -156,17 +156,21 @@ static void apply_zone(gens *g, const sf_gen *list, int from, int to, int relati
 /* ------------------------------------------------------------------ output buffer */
 /* written in two passes: the first only measures (b NULL, measure set), the second fills a buffer of the exact size
  * (a 32-bit game has no room for growing a several-hundred-MB buffer by doubling) */
-typedef struct { uint8_t *b; size_t n, cap; int measure, failed; } out;
+typedef struct { uint8_t *b; size_t n, cap; int measure, failed; } out;     /* failed: FAIL_* */
+enum { FAIL_MEM = 1, FAIL_ZONES };
+/* every preset zone meets every zone of its instrument: a damaged file can ask for billions of pairs (the largest fonts
+ * have some hundred thousand), so past this many it is refused */
+#define MAX_ZONE_PAIRS (1 << 22)
 
 static void put(out *o, const void *p, size_t n)
 {
-    if (o->measure) { o->n += n; return; }
+    if (o->measure) { if (n > 0x7fffffff - o->n) o->failed = FAIL_MEM; else o->n += n; return; }   /* (no size_t wrap) */
     if (o->failed) return;
     if (o->n + n > o->cap) {
         size_t c = o->cap ? o->cap : 65536;
         while (c < o->n + n) c *= 2;
         uint8_t *nb = realloc(o->b, c);
-        if (!nb) { o->failed = 1; return; }
+        if (!nb) { o->failed = FAIL_MEM; return; }
         o->b = nb; o->cap = c;
     }
     if (p) memcpy(o->b + o->n, p, n); else memset(o->b + o->n, 0, n);
@@ -330,7 +334,8 @@ void *sf2_to_dls(const void *data, size_t size, size_t *outsize, int *ninstr)
     o.cap = m.n;
     int ninst = o.b ? emit(&o, &f) : 0;
     free_sf2(&f);
-    if (!o.b || o.failed || o.n != m.n) { free(o.b); if (outsize) *outsize = m.n; return NULL; }
+    /* (the size only where memory was what lacked) */
+    if (!o.b || o.failed || o.n != m.n) { free(o.b); if (outsize) *outsize = m.failed == FAIL_ZONES ? 0 : m.n; return NULL; }
     *outsize = o.n;
     if (ninstr) *ninstr = ninst;
     return o.b;
@@ -342,7 +347,7 @@ static int emit(out *op, sf2 *fp)
     sf2 f = *fp;
     wavelist wl = { 0 };
     wl.head = malloc((f.nsh ? f.nsh : 1) * sizeof(int));
-    if (!wl.head) { o.failed = 1; *op = o; return 0; }
+    if (!wl.head) { o.failed = FAIL_MEM; *op = o; return 0; }
     for (int i = 0; i < f.nsh; i++) wl.head[i] = -1;
     size_t riff = open_list(&o, FCC('R','I','F','F'), FCC('D','L','S',' '));
     size_t colh = o.n;
@@ -350,8 +355,8 @@ static int emit(out *op, sf2 *fp)
     size_t lins = open_list(&o, FCC('L','I','S','T'), FCC('l','i','n','s'));
     int ninst = 0;
     region *rs = NULL;
-    int rcap = 0;
-    for (int p = 0; p + 1 < f.nph; p++) {
+    int rcap = 0, pairs = 0;
+    for (int p = 0; p + 1 < f.nph && !o.failed; p++) {
         const sf_phdr *ph = &f.ph[p];
         int pb0 = ph->bag, pb1 = f.ph[p + 1].bag;
         if (pb0 >= pb1 || pb1 > f.npb) continue;
@@ -359,7 +364,7 @@ static int emit(out *op, sf2 *fp)
         memset(&pglob, 0, sizeof(pglob));
         pglob.v[G_KEYRANGE] = pglob.v[G_VELRANGE] = 0x7f00;
         int nr = 0;
-        for (int b = pb0; b < pb1; b++) {
+        for (int b = pb0; b < pb1 && !o.failed; b++) {
             int g0 = f.pb[b].gen, g1 = f.pb[b + 1].gen;
             if (g1 > f.npg) g1 = f.npg;
             gens pz = pglob;
@@ -376,6 +381,7 @@ static int emit(out *op, sf2 *fp)
             gens iglob;
             gen_defaults(&iglob);
             for (int z = ib0; z < ib1; z++) {
+                if (++pairs > MAX_ZONE_PAIRS) { o.failed = FAIL_ZONES; break; }
                 int h0 = f.ib[z].gen, h1 = f.ib[z + 1].gen;
                 if (h1 > f.nig) h1 = f.nig;
                 gens iz = iglob;
@@ -419,11 +425,11 @@ static int emit(out *op, sf2 *fp)
                     region *n = realloc(rs, cap * sizeof(*rs));
                     if (n) { rs = n; rcap = cap; }
                 }
-                if (r.wave < 0 || nr == rcap) { o.failed = 1; continue; }     /* out of memory: refused */
+                if (r.wave < 0 || nr == rcap) { o.failed = FAIL_MEM; break; }     /* out of memory: refused */
                 rs[nr++] = r;
             }
         }
-        if (!nr) continue;
+        if (!nr || o.failed) continue;
         size_t ins = open_list(&o, FCC('L','I','S','T'), FCC('i','n','s',' '));
         c = open_chunk(&o, FCC('i','n','s','h'));
         uint32_t bank = ph->bank >= 128 ? 0x80000000u : ((uint32_t)(ph->bank & 0x7f) << 8);

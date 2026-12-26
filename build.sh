@@ -298,7 +298,7 @@ native test_wavesrev "$NW2 $EXACT" tests/test_wavesrev.c src/music/wavesrev.c
 # dsdmo's effects against dsdmo.dll itself: tools/dsfx/cmp.sh
 native test_dsfx "$NW1 $EXACT $REF" tests/test_dsfx.c src/dsfx.c src/i3dl2.c src/music/wavesrev.c
 native test_i3dl2 "$NW2 $EXACT $REF" tests/test_i3dl2.c
-native test_msynth "$NW2" tests/test_msynth.c src/music/msynth.c
+native test_msynth "$NW2" tests/test_msynth.c tests/msynth_ref.c src/music/msynth.c
 flush
 while read -r name objs; do
     # shellcheck disable=SC2086
@@ -328,6 +328,7 @@ run "./build/test_virt tests/gt/virt_gt.bin"
 run "./build/test_dsfx --self"
 run "./build/test_fx --self"
 run "./build/test_msynth --self"
+run "./build/test_sf2 --self"
 run "./build/test_perf --self"
 GT=${REAL_GT:-../re/gt}
 if [ -f "$GT/params.bin" ]; then

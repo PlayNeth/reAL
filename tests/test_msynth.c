@@ -7,6 +7,16 @@
 #include <string.h>
 #include <math.h>
 
+/* the same synth without SSE2 (tests/msynth_ref.c) */
+msynth *ref_new(uint32_t rate, int voices, int groups, int stereo);
+void ref_free(msynth *s);
+int ref_download(msynth *s, const void *buf, uint32_t size, void **handle);
+void ref_midi(msynth *s, int64_t t, const uint8_t *msg, uint32_t len, uint32_t group);
+void ref_read(msynth *s, int16_t **bufs, const uint32_t *busids, const uint32_t *funcs, const int32_t *pitch,
+              uint32_t nbuf, uint32_t frames);
+void ref_set_fixes(msynth *s, uint32_t fixes);
+void ref_set_gain(msynth *s, int32_t mb);
+
 static void *readall(const char *p, long *n)
 {
     FILE *f = fopen(p, "rb");
@@ -30,9 +40,83 @@ static void stats_line(msynth *s, uint32_t pos)
     if (strcmp(l, last)) { printf("stats at %u: %s\n", pos, l); strcpy(last, l); }
 }
 
+/* an instrument over the whole keyboard on one looped or one-shot wave of noise, 16 or 8 bits, with the low-pass or not */
+enum { NLEN = 6000 };
+static int noise_dl(int (*dl)(msynth *, const void *, uint32_t, void **), msynth *s, int bits, int loop, int filter, uint32_t rate)
+{
+    const uint32_t bytes = NLEN * bits / 8, wsz = 24 + 32 + 4 + bytes;
+    uint8_t *b = calloc(1, wsz + 4);
+    uint32_t *u = (uint32_t *)b, seed = 1;
+    void *h;
+    u[0] = 2; u[1] = 7; u[2] = 2; u[3] = wsz; u[4] = 24; u[5] = 56;
+    u[8] = 1; *(uint16_t *)(b + 36) = 1; *(uint16_t *)(b + 38) = 1; u[10] = rate; *(uint16_t *)(b + 50) = (uint16_t)bits;
+    u[14] = bytes;
+    for (uint32_t i = 0; i < bytes; i++) b[60 + i] = (uint8_t)((seed = seed * 1103515245 + 12345) >> 16);
+    int r = dl(s, b, wsz, &h);
+    free(b);
+    /* DMUS_INSTRUMENT, a region, DMUS_ARTICULATION2 and its connections (cutoff, resonance, vibrato) */
+    uint32_t a[64] = { 3, 8, 4, 0, 32, 56, 128, 140 };
+    uint8_t *q = (uint8_t *)a;
+    a[9] = 1; a[10] = 2;
+    q[56 + 2] = 127; q[56 + 6] = 127;
+    a[14 + 7] = 1; a[14 + 8] = 7; a[14 + 9] = 20; q[56 + 0x28] = 60;
+    if (loop) { a[14 + 13] = 1; a[14 + 14] = 16; a[14 + 16] = 100; a[14 + 17] = NLEN - 200; }
+    a[32] = 3;
+    a[35] = 8; a[36] = filter ? 3 : 1;
+    static const uint16_t c[3][3] = { { 9, 0, 3 }, { 0, 0, 0x500 }, { 0, 0, 0x501 } };
+    static const int32_t v[3] = { 50 << 16, 7000 << 16, 200 << 16 };
+    for (int k = 0; k < 3; k++) { memcpy(a + 37 + 3 * k, c[k], 6); a[39 + 3 * k] = (uint32_t)v[k]; }
+    a[3] = 140 + 8 + 12 * a[36];
+    return r < 0 ? r : dl(s, a, a[3], &h);
+}
+static void noise_midi(void (*midi)(msynth *, int64_t, const uint8_t *, uint32_t, uint32_t), msynth *s, int range)
+{
+    const uint8_t m[][3] = { { 0xb0, 101, 0 }, { 0xb0, 100, 0 }, { 0xb0, 6, (uint8_t)range }, { 0xb0, 10, 30 }, { 0xb0, 91, 90 } };
+    for (int k = 0; k < 5; k++) midi(s, 0, m[k], 3, 1);
+    for (int k = 0; k < 24; k++) {
+        const uint8_t on[3] = { 0x90, (uint8_t)(20 + k * 37 % 108), (uint8_t)(60 + k * 3) }, off[3] = { 0x80, on[1], 0 };
+        const uint8_t bend[3] = { 0xe0, 0x7f, (uint8_t)(k * 29 % 128) }, up[3] = { 0xe0, 0x7f, 0x7f };
+        midi(s, k * 700, on, 3, 1);
+        midi(s, k * 700 + 5000, off, 3, 1);
+        midi(s, k * 700 + 350, k % 5 ? bend : up, 3, 1);
+    }
+}
+/* the SSE2 loops against the scalar ones, and steps past 32 bits (a wide bend on high notes: it read before the wave, which
+ * the sanitizers see) */
+static int sse2_and_steps(void)
+{
+    static const uint32_t ids[4] = { 0, 1, 0x40, 0x41 };
+    static const int32_t pitch[4];
+    int fails = 0;
+    for (int c = 0; c < 96; c++) {
+        const uint32_t nb = 1 + (c & 3), rate = c / 32 == 0 ? 11025 : c / 32 == 1 ? 22050 : 96000;
+        const int bits = c & 4 ? 8 : 16, loop = (c >> 3) & 1, filter = (c >> 4) & 1;
+        msynth *s = msynth_new(rate, 32, 1, 1), *r = ref_new(rate, 32, 1, 1);
+        const uint32_t fixes = c % 5 ? MS_FIX_STEP : 0;
+        msynth_set_fixes(s, fixes); ref_set_fixes(r, fixes);
+        msynth_set_gain(s, 0); ref_set_gain(r, 0);
+        const uint32_t wrate = c % 3 ? 44100 : 96000;
+        if (noise_dl(msynth_download, s, bits, loop, filter, wrate) < 0 || noise_dl(ref_download, r, bits, loop, filter, wrate) < 0) fails++;
+        noise_midi(msynth_midi, s, c % 7 * 21); noise_midi(ref_midi, r, c % 7 * 21);
+        int peak = 0, diff = 0;
+        for (int at = 0, n; at < 24000; at += n) {
+            int16_t x[4][256], y[4][256], *bx[4] = { x[0], x[1], x[2], x[3] }, *by[4] = { y[0], y[1], y[2], y[3] };
+            n = 1 + (at * 7 + c) % 256;
+            memset(x, 0, sizeof(x)); memset(y, 0, sizeof(y));
+            msynth_read(s, bx, ids, ids, pitch, nb, (uint32_t)n);
+            ref_read(r, by, ids, ids, pitch, nb, (uint32_t)n);
+            for (uint32_t b = 0; b < nb; b++) for (int i = 0; i < n; i++) if (abs(x[b][i]) > peak) peak = abs(x[b][i]);
+            diff |= memcmp(x, y, sizeof(x)) != 0;
+        }
+        if (diff || peak < 500) { printf("FAIL msynth SSE2 case %d: %s, peak %d\n", c, diff ? "differs" : "same", peak); fails++; }
+        msynth_free(s); ref_free(r);
+    }
+    return fails;
+}
+
 static int self_test(void)
 {
-    int fails = 0;
+    int fails = sse2_and_steps();
     /* 1. msynth_set_lr_gain: independent L/R master attenuation on stereo synth */
     msynth *s = msynth_new(44100, 8, 1, 1);
     if (!s) return 1;

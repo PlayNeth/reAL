@@ -1,18 +1,61 @@
 /* test_sf2 <bank.sf2|.dls> <script.txt> <out.wav> [rate]: renders a MIDI script ("ms status d1 d2" per line) with
- * reDM's synth, every instrument of the bank downloaded (SF2 banks go through the DLS conversion) */
+ * reDM's synth, every instrument of the bank downloaded (SF2 banks go through the DLS conversion)
+ * test_sf2 --self: made-up SoundFonts: a small one converts, one whose zones multiply into billions is refused at once */
 #include "../src/music/dmdls.h"
 #include "../src/music/msynth.h"
 #include "../src/music/sf2dls.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 static msynth *g_syn;
 static int s_dl(void *c, const void *b, uint32_t n, void **h) { int r = msynth_download(g_syn, b, n, h); if (r < 0) fprintf(stderr, "synth refused download (%d)\n", r); return r; }
 static void s_ul(void *c, void *h) { msynth_unload(g_syn, h); }
 static void put16(FILE *f, int v) { fputc(v & 255, f); fputc((v >> 8) & 255, f); }
 static void put32(FILE *f, uint32_t v) { put16(f, v & 0xffff); put16(f, v >> 16); }
+/* one preset of n zones, each naming one instrument of n zones on one sample: n * n regions */
+static void *make_sf2(uint32_t n, size_t *size)
+{
+    uint8_t *f = calloc(1, 512 + 16 * (size_t)n), *p = f;
+#define T(s) (memcpy(p, s, 4), p += 4)
+#define U(x) do { const uint32_t v_ = (uint32_t)(x); memcpy(p, &v_, 4); p += 4; } while (0)
+#define H(x) do { const uint16_t v_ = (uint16_t)(x); memcpy(p, &v_, 2); p += 2; } while (0)
+    T("RIFF"); U(0); T("sfbk");
+    T("LIST"); U(76); T("sdta"); T("smpl"); U(64); p += 64;
+    T("LIST"); uint8_t *ps = p; U(0); T("pdta");
+    T("phdr"); U(76); p += 24; H(0); p += 12; p += 24; H(n); p += 12;
+    for (int k = 0; k < 2; k++) {               /* the preset's zones, then the instrument's */
+        if (k) { T("inst"); U(44); p += 20; H(0); p += 20; H(n); }
+        T(k ? "ibag" : "pbag"); U(4 * (n + 1)); for (uint32_t i = 0; i <= n; i++) { H(i); H(0); }
+        T(k ? "igen" : "pgen"); U(4 * n); for (uint32_t i = 0; i < n; i++) { H(k ? 53 : 41); H(0); }
+    }
+    T("shdr"); U(92); p += 20; U(0); U(32); U(0); U(0); U(22050); p += 6; p += 46;
+    *size = (size_t)(p - f);
+    const uint32_t ld = (uint32_t)(p - ps - 4), rs = (uint32_t)(*size - 8);
+    memcpy(ps, &ld, 4); memcpy(f + 4, &rs, 4);
+    return f;
+}
+static int self_test(void)
+{
+    int fails = 0, ni = 0;
+    size_t n, dn = 0;
+    void *f = make_sf2(4, &n), *d = sf2_to_dls(f, n, &dn, &ni);
+    dm_collection *c = d ? dls_load(d, dn, 1) : NULL;
+    if (!c || ni != 1 || dls_count(c) != 1) { printf("FAIL sf2: a small font does not convert\n"); fails++; }
+    dls_release(c); free(d); free(f);
+    f = make_sf2(60000, &n);
+    const clock_t t0 = clock();
+    dn = 1;
+    d = sf2_to_dls(f, n, &dn, &ni);
+    if (d || dn) { printf("FAIL sf2: 3.6 billion zone pairs not refused (size %zu)\n", dn); fails++; }
+    if (clock() - t0 > 20 * CLOCKS_PER_SEC) { printf("FAIL sf2: refusing them took too long\n"); fails++; }
+    free(d); free(f);
+    if (!fails) printf("test_sf2 --self: all passed\n");
+    return fails != 0;
+}
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--self")) return self_test();
     if (argc < 4) return 2;
     uint32_t rate = argc > 4 ? atoi(argv[4]) : 44100;
     FILE *f = fopen(argv[1], "rb");

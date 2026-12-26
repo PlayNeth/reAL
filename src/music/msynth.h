@@ -63,6 +63,9 @@ int msynth_stop_voice(msynth *s, int64_t t, uint32_t voiceid);
                                  * it (-3: DMUS_E_NOARTICULATION), and it is silent */
 #define MS_FIX_MMX_WRAP 8       /* the MMX mixer uses signed wrap comparison and arithmetic indexing like the scalar
                                  * mixers when a long loop rebases pos negative or past 2^31 */
+#define MS_FIX_STEP 16          /* a pitch whose step does not fit the original's 32-bit sums plays at the highest step that
+                                 * does; without it the sums wrap as the original's (never below 0, as that read
+                                 * before the wave) */
 void msynth_set_fixes(msynth *s, uint32_t fixes);
 
 /* options matching the synth's environment: MMX mixing paths (default on, as on any CPU with MMX; tests only) */
