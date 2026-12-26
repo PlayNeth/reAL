@@ -1402,7 +1402,13 @@ static inline __attribute__((always_inline)) uint32_t mix_multi_(v_da *d, int16_
         cnt = cnt + 1 - batch;
         uint32_t bend = (uint32_t)batch + k;
         if (k >= bend) continue;
-        if (mmx && nb == 2 && (int32_t)k < (int32_t)(bend - 3)) {
+#ifdef MS_SSE2
+        /* (unfiltered, the pairs come to the same as the passes below, which are faster: a gain up to 0x2000 can't saturate) */
+        const int pairs = filter || (uint32_t)g[0] > 0x2000 || (uint32_t)g[1] > 0x2000;
+#else
+        const int pairs = 1;
+#endif
+        if (mmx && nb == 2 && pairs && (int32_t)k < (int32_t)(bend - 3)) {
             do {
                 int32_t s0 = SAMPLE(pos), s1 = SAMPLE(pos + inc);
                 pos += 2 * inc;
@@ -1418,7 +1424,26 @@ static inline __attribute__((always_inline)) uint32_t mix_multi_(v_da *d, int16_
          * A batch is at most a step, 0x200: in pieces all the same if it were ever longer) */
         while (k < bend) {
             const uint32_t len = bend - k < 0x200 ? bend - k : 0x200;
-            for (uint32_t j = 0; j < len; j++) {
+            uint32_t j0 = 0;
+#ifdef MS_SSE2
+            /* a + ((b - a) * f >> 12) = (a * (0x1000 - f) + b * f) >> 12: the pair is one dword of the wave */
+            if (!bits8 && !filter) {
+                const int16_t *w = (const int16_t *)d->data;
+                int32_t pr[4];
+                __m128i vp = _mm_set_epi32(pos + 3 * inc, pos + 2 * inc, pos + inc, pos);
+                const __m128i vi = _mm_set1_epi32(4 * inc), fm = _mm_set1_epi32(0xfff), one = _mm_set1_epi32(0x1000);
+                for (; j0 + 4 <= len; j0 += 4) {
+                    for (int q = 0; q < 4; q++) memcpy(&pr[q], w + ((pos + q * inc) >> 12), 4);
+                    const __m128i s4 = _mm_set_epi32(pr[3], pr[2], pr[1], pr[0]);
+                    const __m128i f = _mm_and_si128(vp, fm);
+                    const __m128i c = _mm_or_si128(_mm_slli_epi32(f, 16), _mm_sub_epi32(one, f));
+                    _mm_storeu_si128((__m128i *)(xs + j0), _mm_srai_epi32(_mm_madd_epi16(s4, c), 12));
+                    vp = _mm_add_epi32(vp, vi);
+                    pos += 4 * inc;
+                }
+            }
+#endif
+            for (uint32_t j = j0; j < len; j++) {
                 int32_t x = SAMPLE(pos);
                 pos += inc;
                 if (filter) { FILTER(x); x = y1; }
@@ -1429,6 +1454,23 @@ static inline __attribute__((always_inline)) uint32_t mix_multi_(v_da *d, int16_
                 const uint32_t gi = (uint32_t)g[i];
                 uint32_t j = 0;
 #ifdef MS_SSE2
+                /* a sample of the wave is 16 bits, and so is a gain: the product's bits sh..sh + 15 out of its halves */
+                if (g[i] == (int16_t)g[i]) {
+                    const __m128i vg = _mm_set1_epi16((int16_t)g[i]);
+                    for (; j + 8 <= len; j += 8) {
+                        const __m128i x0 = _mm_loadu_si128((const __m128i *)(xs + j));
+                        const __m128i x1 = _mm_loadu_si128((const __m128i *)(xs + j + 4));
+                        const __m128i x = _mm_packs_epi32(x0, x1);
+                        if (filter) {   /* (its overshoot past 16 bits: the rest in 32) */
+                            const __m128i e0 = _mm_cmpeq_epi32(x0, _mm_srai_epi32(_mm_unpacklo_epi16(x, x), 16));
+                            const __m128i e1 = _mm_cmpeq_epi32(x1, _mm_srai_epi32(_mm_unpackhi_epi16(x, x), 16));
+                            if (_mm_movemask_epi8(_mm_and_si128(e0, e1)) != 0xffff) break;
+                        }
+                        const __m128i v = _mm_or_si128(_mm_slli_epi16(_mm_mulhi_epi16(x, vg), bits8 ? 11 : 3),
+                                                       _mm_srli_epi16(_mm_mullo_epi16(x, vg), bits8 ? 5 : 13));
+                        _mm_storeu_si128((__m128i *)(o + j), _mm_adds_epi16(_mm_loadu_si128((const __m128i *)(o + j)), v));
+                    }
+                }
                 const __m128i vgi = _mm_set1_epi32((int32_t)gi);
                 const __m128i vsh = _mm_cvtsi32_si128(sh);
                 for (; j + 8 <= len; j += 8) {

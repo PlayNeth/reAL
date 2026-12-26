@@ -1080,6 +1080,9 @@ the start of a file no longer spoils its first line.
 - An audiopath's send whose target buffer had gone fed whichever buffer took its slot; it plays to nothing now.
 - IDirectSoundConnect::AddSource holds the source while it asks for its format (another thread could remove it).
 - A wave's channels are copied in typed loops at download: 13 ms a minute of 44.1 kHz stereo to 4, under the engine lock.
+- `mix_multi`'s SSE2 loops: a 16-bit wave interpolated four samples at a time (`pmaddwd` on each pair of samples), gains
+  in 16 bits, eight at a time. At 22050 Hz, 46 voices of gm.dls on the reverb path take 2.0 ms a second and not 2.6,
+  without it 1.8 and not 3.6; the output is the same (`test_msynth --self`, against the scalar loops).
 - Not done: a port deactivated (`Activate(FALSE)`, a game that lost the focus) only refuses PlayBuffer, and IDirectMusic's
   own Activate doesn't reach a performance's port. dmusic's goes to every port it made (77189c75), each to its synth
   (77191122 / 7719243a to 7748f860), which frees every voice at once (77484ef0), refuses events and reads
