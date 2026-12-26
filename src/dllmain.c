@@ -246,9 +246,13 @@ void *rl_hotpatch(void *fn, void *repl, const char *name, void **orig)
     *(INT32 *)(t + len + 1) = (INT32)((p + len) - (t + len + 5));
     FlushInstructionCache(GetCurrentProcess(), t, 32);
     *(void *volatile *)orig = t;
-    p[0] = 0xE9;
-    *(INT32 *)(p + 1) = (INT32)((BYTE *)repl - (p + 5));
-    for (int i = 5; i < len; i++) p[i] = 0x90;
+    /* (a thread that comes in meanwhile must not jump by half a distance: it turns on the spot, on a jump to itself, until
+     * the jump's first two bytes go in at once, last) */
+    volatile BYTE *v = p;
+    const DWORD dist = (DWORD)((BYTE *)repl - (p + 5));
+    *(volatile WORD *)v = 0xFEEB;
+    for (int i = 2; i < len; i++) v[i] = i < 5 ? (BYTE)(dist >> 8 * (i - 1)) : 0x90;
+    *(volatile WORD *)v = (WORD)(0xE9 | (dist & 0xff) << 8);
     VirtualProtect(p, len, old, &old);
     FlushInstructionCache(GetCurrentProcess(), p, len);
     LOG_INFO("hooked %s (trampoline, %d bytes)", name, len);
