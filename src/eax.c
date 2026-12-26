@@ -858,7 +858,7 @@ static float eax_cone_auto(const eax_geom *g, int32_t extra_mb)
     return (float)((double)lg * 1000.0);
 }
 
-static double occ_mix(float a, float b)       /* max(a b, a + b - 1), kept unrounded as ALchemy's x87 code keeps it */
+static double occ_max(float a, float b)       /* max(a b, a + b - 1), kept unrounded as ALchemy's x87 code keeps it */
 {
     double p = (double)a * b, s = ((double)a + b) - 1.0;
     return s >= p ? s : p;
@@ -902,7 +902,7 @@ void eax3_source_gains(const eax3_buffer *b, const eax3_listener *l, const eax_g
     const double rsum_d = (double)g->rolloff_factor + b->rolloff;
     /* direct (fn 0x1004c890): obstruction and occlusion at LF plus the distance roll-off */
     float a = (float)((double)b->obstruction * b->obstruction_lf);
-    double m = occ_mix(b->occlusion_direct, b->occlusion_lf);
+    double m = occ_max(b->occlusion_direct, b->occlusion_lf);
     float v1 = (float)((double)m * b->occlusion + a);
     float rs = (float)rsum_d;
     float q = (float)((double)rs * X + 1.0);
@@ -918,7 +918,7 @@ void eax3_source_gains(const eax3_buffer *b, const eax3_listener *l, const eax_g
     if (b->flags & EAXB_DIRECTHFAUTO) h = (float)((double)b->outside_volume_hf * g->cone_factor + h);
     out->direct_hf = mb_gain(b->direct_hf + trunc_mb(h));
     /* room: occlusion through the room ratio, exclusion */
-    double m2 = occ_mix(b->occlusion_lf, b->occlusion_room);
+    double m2 = occ_max(b->occlusion_lf, b->occlusion_room);
     float rl = (float)((double)m2 * b->occlusion);
     rl = (float)((double)b->exclusion_lf * b->exclusion + rl);
     float aut = (b->flags & EAXB_ROOMAUTO) ? eax_cone_auto(g, 0) : 0.0f;
@@ -1485,12 +1485,6 @@ int eax4s_get(const eax4_source *s, eax4_context *c, uint32_t id, void *data, ui
 }
 
 /* ------------------------------------------------------------------ source conversion (fn 0x1004e7e0) */
-
-static double occ_max(float a, float b)                    /* max(a b, a + b - 1), kept in extended precision */
-{
-    double p = (double)a * b, s = ((double)a + b) - 1.0;
-    return s >= p ? s : p;
-}
 
 static float mb_gain_nc(int32_t mb) { return mb <= -10000 ? 0.0f : mb_lin(mb); }   /* no clamp at 0 mB */
 static double rs_d(const eax_geom *g, const eax3_buffer *b) { return (double)g->rolloff_factor + b->rolloff; }

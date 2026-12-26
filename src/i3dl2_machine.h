@@ -1,5 +1,5 @@
 /* reAL: the emulated 32-bit machine that runs the I3DL2 kernels translated from XP's dsdmo.dll
- * (tools/i3dl2/asm2c.py -> i3dl2_kernels.inc).  Memory is an arena addressed by 32-bit offsets; the integer
+ * (tools/i3dl2/asm2c.py -> i3dl2.inc).  Memory is an arena addressed by 32-bit offsets; the integer
  * registers and flags are variables; the x87 stack holds long doubles (the x87's own format), so with the control
  * word set to 53-bit precision, round to nearest (x87_enter) the arithmetic is the original's, bit for bit. */
 #ifndef REAL_I3DL2_MACHINE_H
@@ -15,7 +15,6 @@ typedef struct i3m {
     uint32_t res;
     int zf, sf, of, cf, pf;
     uint32_t fsw;          /* the x87 status word's condition codes (C0 C2 C3), for fnstsw */
-    void *user;
     long double S[8];
     int T;
 } i3m;

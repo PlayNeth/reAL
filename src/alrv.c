@@ -16,7 +16,7 @@
 /* ------------------------------------------------------------------ coefficient helpers */
 
 /* one-pole high-pass for room LF (fn 0x1005c210); 1 = bypass */
-float alrv_coef_hp(float g, float f)
+static float alrv_coef_hp(float g, float f)
 {
     if (g == 1.0f || f == 0.0f) return 1.0f;
     float c = (float)cos((float)(f * TWO_PI_F));
@@ -32,7 +32,7 @@ float alrv_coef_hp(float g, float f)
 }
 
 /* one-pole low-pass (applied twice) for room HF (fn 0x1002d860); 1 = bypass */
-float alrv_coef_lp(float g, float f)
+static float alrv_coef_lp(float g, float f)
 {
     if (g == 1.0f) return 1.0f;
     if (f == 0.0f) return 0.0f;
@@ -43,7 +43,7 @@ float alrv_coef_lp(float g, float f)
 }
 
 /* per-line HF damping low-pass (fn 0x10061cf0): g = per-pass gain, f = hf_ref/fs, r = hf ratio */
-float alrv_coef_damp(float g, float f, float r)
+static float alrv_coef_damp(float g, float f, float r)
 {
     float w = (float)(f * TWO_PI_F);
     if (r < 0.1f) r = 0.1f;
@@ -63,7 +63,7 @@ float alrv_coef_damp(float g, float f, float r)
 
 /* per-line LF shelf built from a first-order allpass (fns 0x10061eb0 / 0x10061fe0):
  * y = c1*AP(x) + c0*x.  Low shelf: DC gain g; high shelf: Nyquist gain g. */
-void alrv_coef_shelf(float g, float f, int high, float *c0, float *c1, float *a)
+static void alrv_coef_shelf(float g, float f, int high, float *c0, float *c1, float *a)
 {
     if (g == 1.0f || f == 0.0f) { *c0 = 1.0f; *c1 = 0.0f; *a = 0.0f; return; }
     float h = (g + 1.0f) * 0.5f;

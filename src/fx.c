@@ -733,7 +733,6 @@ typedef struct {
 
 struct rl_fxchain {
     DWORD n;
-    DWORD block;
     const rl_sendops *ops; void *ctx;   /* where sends go */
     int nch;
     fxentry e[1];
@@ -858,7 +857,6 @@ rl_fxchain *rl_fxchain_create(const WAVEFORMATEX *wfx, DWORD count, const DSEFFE
     rl_fxchain *c = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, offsetof(rl_fxchain, e) + count * sizeof(fxentry));
     if (!c) { *phr = DSERR_OUTOFMEMORY; return NULL; }
     c->n = count;
-    c->block = wfx->nBlockAlign;
     WAVEFORMATEX wf = *wfx;
     if (wf.wFormatTag == WAVE_FORMAT_PCM) wf.cbSize = 0;
     DMO_MEDIA_TYPE mt;
@@ -964,7 +962,7 @@ rl_fxchain *rl_fxchain_from_config(const WAVEFORMATEX *wfx, DWORD count, const r
 {
     rl_fxchain *c = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, offsetof(rl_fxchain, e) + (count ? count : 1) * sizeof(fxentry));
     if (!c) { *phr = DSERR_OUTOFMEMORY; return NULL; }
-    c->n = count; c->block = wfx->nBlockAlign; c->ops = ops; c->ctx = ctx; c->nch = wfx->nChannels;
+    c->n = count; c->ops = ops; c->ctx = ctx; c->nch = wfx->nChannels;
     WAVEFORMATEX wf = *wfx;
     wf.cbSize = 0;
     DMO_MEDIA_TYPE mt;

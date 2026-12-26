@@ -1,7 +1,7 @@
 /* reAL: DirectSound's I3DL2 environmental reverb (GUID_DSFX_STANDARD_I3DL2REVERB), Windows XP SP3's dsdmo.dll
  * (5.3.2600.5512) translated instruction for instruction (src/i3dl2.inc, tools/i3dl2/asm2c.py) so that it
- * computes bit for bit what the original does.  Platform independent; x86's x87 is required (the translation
- * keeps the original's x87 arithmetic in long double). */
+ * computes bit for bit what the original does.  Platform independent, but for x86: the set-up code keeps the
+ * original's x87 arithmetic in long double, the process kernels are SSE2 (i3dl2_sse2.h). */
 #ifndef REAL_I3DL2_H
 #define REAL_I3DL2_H
 #include <stdint.h>

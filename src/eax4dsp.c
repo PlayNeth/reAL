@@ -148,7 +148,7 @@ void fxd_process(fx_distortion *d, float *const ch[2], uint32_t n)           /* 
 
 /* ================================================================== shared kernels */
 
-void hsp_hpf_set(hsp_hpf *f, float fr)                       /* fn 0x1006f800 */
+static void hsp_hpf_set(hsp_hpf *f, float fr)                       /* fn 0x1006f800 */
 {
     if (fr == 0.0f) { f->m = f->k = 1.0f; return; }           /* bypass */
     if (!((double)fr < 0.4999499917030334)) { f->m = -1.0f; f->k = 0.0f; f->z = 0.0f; return; }
@@ -168,7 +168,7 @@ static int all_silent(const float *x, uint32_t n)
     return 1;
 }
 
-void hsp_hpf_run(hsp_hpf *f, float *x, uint32_t n)           /* kernel #97: w = x + m w1, y = k (w - w1) */
+static void hsp_hpf_run(hsp_hpf *f, float *x, uint32_t n)           /* kernel #97: w = x + m w1, y = k (w - w1) */
 {
     if (!n) return;
     if (f->k == 1.0f) return;                                  /* bypass: the state is left as it was */

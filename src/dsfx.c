@@ -1013,7 +1013,6 @@ static void waves_process(dsfx *f, void *data, uint32_t n)
     }
 }
 
-static void record(dsfx *f, int i, float v);
 /* the I3DL2 reverb keeps its parameters' values itself (i3dl2.c): each it stored is SetParam's, kept as the others' */
 static void i3dl2_sync(dsfx *f, uint32_t which)
 {
@@ -1118,9 +1117,6 @@ int dsfx_set_format(dsfx *f, unsigned tag, unsigned ch, unsigned rate, unsigned 
         return hr;
     }
     f->tag = tag; f->ch = ch; f->rate = rate; f->bits = bits; f->is8 = bits == 8; f->hasfmt = 1;
-    f->qframes = rate * 3 / 1000;       /* 100070d0 */
-    if (f->qframes < 16) f->qframes = 16;
-    f->qtime = (uint32_t)((uint64_t)f->qframes * 10000000 / rate);
     int hr = set_format_init(f);
     if (hr < 0) f->hasfmt = 0;          /* (reAL: no memory for its lines: not typed, so Process is refused) */
     /* Init sets the parameters again through SetParam, Gargle's excepted (Waves' does it itself) */
@@ -1389,7 +1385,6 @@ static void process(dsfx *f, void *data, uint32_t frames)
     case DSFX_I3DL2: i3dl2_process(f->u.i3, data, frames); break;
     }
 }
-/* 10006d70: whole quanta while more than one is left, then the rest; each with its time */
 int dsfx_param_info(int kind, int i, dsfx_pinfo *o)
 {
     if (kind < 0 || kind >= DSFX_NKINDS || i < 0 || i >= s_nparams[kind]) return DSFX_E_INVALIDARG;
@@ -1398,6 +1393,7 @@ int dsfx_param_info(int kind, int i, dsfx_pinfo *o)
     o->unit = (const uint16_t *)d->unit; o->label = (const uint16_t *)d->label; o->enums = (const uint16_t *)d->enums;
     return DSFX_OK;
 }
+/* 10006d70: whole quanta while more than one is left, then the rest; each with its time */
 void dsfx_process_at(dsfx *f, void *data, uint32_t frames, int64_t t)
 {
     if (!f->hasfmt || !frames) return;

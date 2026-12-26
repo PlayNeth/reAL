@@ -113,10 +113,4 @@ void alrv_reset(alrv *r);
 /* in: mono, out: ALRV_NOUT separate channel buffers, overwritten */
 void alrv_process(alrv *r, const float *in, float *const out[ALRV_NOUT], uint32_t frames);
 
-/* coefficient helpers (exposed for tests) */
-float alrv_coef_hp(float g, float f);
-float alrv_coef_lp(float g, float f);
-float alrv_coef_damp(float g, float f, float r);
-void  alrv_coef_shelf(float g, float f, int high, float *c0, float *c1, float *a);
-
 #endif

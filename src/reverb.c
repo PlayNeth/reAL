@@ -13,37 +13,6 @@ const rl_eax1_preset rl_eax1_presets[26] = {
     { 0.139f, 17.234f, 0.666f }, { 0.486f, 7.563f, 0.806f },
 };
 
-/* per-environment damping constants (.rdata 0x100a7e20 and 0x100a7e88) */
-static const float k_damp1[26] = {
-    0.2066f, 6.0646f, 0.4045f, 0.1654f, 0.9629f, 4.4585f, 0.7055f, 0.4342f, 1.0855f, 0.9916f, 1.4168f, 10.8844f, 0.7055f,
-    0.4629f, 0.1628f, 0.8607f, 0.4856f, 3.6979f, 0.2066f, 0.2066f, 0.2024f, 2.0185f, 37.7223f, 0.4133f, 1.5424f, 0.4133f,
-};
-static const float k_damp2[26] = {
-    -488.2f, -666.7f, -2216.6f, -1408.7f, -666.7f, -533.3f, -685.0f, -1166.7f, 0.0f, -343.8f, -298.7f, -444.4f, -431.7f,
-    -891.6f, -1658.6f, -3873.9f, -1624.2f, -664.6f, -4882.4f, -2000.0f, 0.0f, -162.8f, -444.4f, 0.0f, -509.1f, -1526.8f,
-};
-
-float rl_eax1_damping_to_hf_ratio(uint32_t env, float d)
-{
-    if (env > 25) env = 25;
-    if (d >= 1.0f) return d;
-    if (d < 1.1920929e-07f) d = 1.1920929e-07f;
-    float t = 1.0f / (1.0f - k_damp1[env] * (1.0f - 1.0f / d));
-    if (t > 2.0f) t = 2.0f;
-    else if (t < 0.1f) t = 0.1f;
-    return t;
-}
-
-int rl_eax1_room_hf(uint32_t env, float t)
-{
-    if (env > 25) env = 25;
-    float v = k_damp2[env] * (1.0f / t - 1.0f);
-    int mb = (int)lrintf(v);
-    if (mb > 0) mb = 0;
-    if (mb < -10000) mb = -10000;
-    return mb;
-}
-
 #define CX_TO_REAR 0.7070000171661377f       /* plug: rear pair += centre copy * 0.707 (0x100b54e4) */
 
 /* ------------------------------------------------------------------------- reverb */

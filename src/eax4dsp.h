@@ -33,8 +33,6 @@ void fxd_process(fx_distortion *d, float *const ch[2], uint32_t frames);
  * tables ALchemy picks by CPUID on any machine it runs on; the plain C / MMX one, 0x10071640, differs in bypass: it keeps
  * the last input as its state, the SSE ones leave the state alone, as reAL does) */
 typedef struct hsp_hpf { float m, k, z; } hsp_hpf;
-void hsp_hpf_set(hsp_hpf *f, float f_over_fs);
-void hsp_hpf_run(hsp_hpf *f, float *buf, uint32_t n);
 
 typedef struct fx_ringmod {           /* CPlugRingModulator (offsets from the plug) */
     uint32_t irate;                   /* 0x44 */
@@ -43,7 +41,7 @@ typedef struct fx_ringmod {           /* CPlugRingModulator (offsets from the pl
     uint32_t waveform;                /* 0x58 */
     float phase, inc, two_over_fs;    /* 0x5c oscillator */
     hsp_hpf hp[2];
-    int alchemy_bug;                  /* tests: reproduce ALchemy's left-only processing */
+    int alchemy_bug;                  /* (fixes off) ALchemy's left-only processing */
 } fx_ringmod;
 
 void fxr_init(fx_ringmod *r, uint32_t rate);
@@ -58,7 +56,7 @@ typedef struct fx_fshift {             /* CPlugFrequencyShifter (offsets from th
     float c[6];                       /* 0x50: two 3-stage allpass chains (90 degree phase pair) */
     float st[7];                      /* 0x68: chain states, 0x80 one-sample delay of chain B input */
     float inc, phase;                 /* 0x84 rad/sample, 0x88 samples since wrap */
-    int alchemy_bug;                  /* tests: ALchemy's doubled shift */
+    int alchemy_bug;                  /* (fixes off) ALchemy's doubled shift */
 } fx_fshift;
 
 void fxf_init(fx_fshift *f, uint32_t rate);
@@ -82,7 +80,7 @@ typedef struct fx_agc {               /* CPlugAGCCompressor (offsets from the pl
     float hp[2][2], P[2];             /* 0d8, 118 */
     uint32_t w[2];
     float buf[2][FXA_DLEN];
-    int alchemy_bug;                  /* tests: ALchemy's off -> on look-ahead restore */
+    int alchemy_bug;                  /* (fixes off) ALchemy's off -> on look-ahead restore */
 } fx_agc;
 
 void fxa_init(fx_agc *a, uint32_t rate);

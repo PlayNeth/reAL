@@ -541,8 +541,11 @@ static void test_eax1_conversion(void)
     };
     for (unsigned i = 0; i < sizeof(exp) / sizeof(exp[0]); i++) {
         int e = exp[i].env;
-        float t = rl_eax1_damping_to_hf_ratio(e, rl_eax1_presets[e].damping);
-        int rh = rl_eax1_room_hf(e, t);
+        alrv_props p;
+        alrv_props_default(&p);
+        alrv_props_from_eax1(&p, (uint32_t)e, 1.0f, 1.0f, rl_eax1_presets[e].damping);
+        float t = p.decay_hf;       /* (of a decay of 1 s: the ratio) */
+        int rh = (int)lrintf(2000.0f * log10f(p.room_hf));
         printf("     env %2d: damping %.3f -> hfratio %.3f (preset %.2f), roomHF %d (preset %d)\n",
                e, rl_eax1_presets[e].damping, t, exp[i].hfr, rh, exp[i].roomhf);
         /* only generic and concert hall are fitted to land on the preset (verified); the rest is
