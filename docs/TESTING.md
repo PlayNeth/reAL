@@ -66,7 +66,7 @@ through the newest of those with `cmss=off`, `cmss=on` and `cmssintensity=-100`.
 ## Native unit tests
 
 - `./build.sh` builds the DLLs and the test programs, then builds and runs the native tests with the host's `cc`.
-  `SOFA_TESTS=<libmysofa>/tests ./build.sh` also loads libmysofa's SOFA files.
+  `test_sofa` reads SOFA files it makes itself; `SOFA_TESTS=<libmysofa>/tests ./build.sh` also loads libmysofa's.
 - The tests against ALchemy's captures (`test_alrv`, `test_alrv_params`, `test_eax`, `test_eax4`, `test_fx`) run when
   the captures are in `REAL_GT` (default `../re/gt`). `tools/re/gen_all.sh` makes them from your own copy of
   ALchemy's DLL, see [tools/re/README.md](../tools/re/README.md).

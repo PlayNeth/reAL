@@ -23,8 +23,6 @@ static double rs_kernel(double x)
     return x == 0.0 ? 1.0 : sin(M_PI * x) / (M_PI * x) * w;
 }
 
-#define hfin rl_isfinite_f
-
 /* a coefficient an impulse response can have: finite and below 2^20 in magnitude (larger finite ones overflowed to
  * inf where the lookup and the resampling add them up) */
 static int hcoef(float f)
@@ -49,7 +47,7 @@ int rl_hrtf_load(rl_hrtf_set *set, const void *data, uint32_t size, uint32_t out
     for (uint32_t r = 0; r < nr; r++) {
         if (p + 8 > end) return 0;
         set->ring_el[r] = rdf(p);
-        if (!hfin(set->ring_el[r]) || (r && !(set->ring_el[r] > set->ring_el[r - 1]))) return 0;
+        if (!rl_isfinite_f(set->ring_el[r]) || (r && !(set->ring_el[r] > set->ring_el[r - 1]))) return 0;
         set->ring_naz[r] = rd32(p + 4);
         set->ring_first[r] = n;
         if (!set->ring_naz[r] || set->ring_naz[r] > 1024) return 0;

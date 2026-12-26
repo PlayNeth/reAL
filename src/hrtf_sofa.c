@@ -10,10 +10,11 @@
  *   onset on lose the bass where part of it comes before the onset, as in SADIE's: 7 dB at 100 Hz);
  * - one level for the whole set, the horizontal ring's mean energy at the built-in set's (0.82);
  * - rings of directions: a set measured in rings of elevation (most are) keeps its rings and its azimuths, up to 144 a
- *   ring (2.5 degrees), laid out evenly (between two measured azimuths, the responses are mixed); any other layout (CIPIC's interaural grid) is
- *   sampled onto rings 10 degrees apart from its three nearest measured directions.
+ *   ring (2.5 degrees), laid out evenly (between two measured azimuths, the responses are mixed); any other layout
+ *   (CIPIC's interaural grid) is sampled onto rings 10 degrees apart from its three nearest measured directions.
  * Then it loads as a reAL_hrtf.bin would (rl_hrtf_load: resampled to the output's rate). */
 #include "hrtf.h"
+#include "dsp_util.h"
 #include "sofa/hrtf/mysofa.h"
 #include <math.h>
 #include <stdio.h>
@@ -28,12 +29,6 @@ char *mysofa_getAttribute(struct MYSOFA_ATTRIBUTE *attr, char *name);
 typedef struct { float az, el; int ok; } pos;     /* az clockwise from the front, as reAL counts it */
 typedef struct { float d[2]; float *c[2]; float upside; } resp;
 
-static int isfin(float f)                 /* (by its bits: safe under -ffast-math too) */
-{
-    uint32_t u;
-    memcpy(&u, &f, 4);
-    return (u & 0x7f800000u) != 0x7f800000u;
-}
 static float angle(const pos *a, const pos *b)
 {
     const double r = M_PI / 180.0;
@@ -58,13 +53,6 @@ static int cmp_float(const void *a, const void *b)
     float x = *(const float *)a, y = *(const float *)b;
     return x < y ? -1 : x > y;
 }
-static uint8_t *put32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
-    return p + 4;
-}
-static uint8_t *putf(uint8_t *p, float f) { uint32_t u; memcpy(&u, &f, 4); return put32(p, u); }
-
 /* a direction of the output set: the weighted mix of measured responses */
 typedef struct { int n; int idx[3]; float w[3]; } mix;
 
@@ -250,7 +238,7 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
         !h->SourcePosition.values || h->SourcePosition.elements != M * 3 || !h->DataSamplingRate.values ||
         h->DataSamplingRate.elements < 1) { fail(why, whylen, "its arrays are not the sizes it declares"); goto out; }
     const float frate = h->DataSamplingRate.values[0];
-    if (!isfin(frate) || frate < 8000.0f || frate > 384000.0f) {
+    if (!rl_isfinite_f(frate) || frate < 8000.0f || frate > 384000.0f) {
         fail(why, whylen, "its sampling rate is out of range");
         goto out;
     }
@@ -275,7 +263,8 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
             r = (float)sqrt(xy * xy + (double)v[2] * v[2]);
         } else { az = v[0]; el = v[1]; r = v[2]; }
         dist[m] = r;
-        p[m].ok = isfin(az) && isfin(el) && isfin(r) && el >= -90.5f && el <= 90.5f && fabsf(az) < 1e5f;
+        p[m].ok = rl_isfinite_f(az) && rl_isfinite_f(el) && rl_isfinite_f(r) && el >= -90.5f && el <= 90.5f &&
+                  fabsf(az) < 1e5f;
         if (!p[m].ok) continue;
         az = fmodf(-az, 360.0f);
         p[m].az = az < 0.0f ? az + 360.0f : az >= 360.0f ? 0.0f : az;
@@ -307,7 +296,7 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
             const float *ir = h->DataIR.values + ((size_t)m * R + ch) * N;
             float peak = 0.0f;
             for (uint32_t k = 0; k < N; k++) {
-                if (!isfin(ir[k])) { peak = 0.0f; break; }
+                if (!rl_isfinite_f(ir[k])) { peak = 0.0f; break; }
                 if (fabsf(ir[k]) > peak) peak = fabsf(ir[k]);
             }
             if (!(peak > 0.0f)) p[m].ok = 0;
@@ -433,8 +422,8 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
     }
 
     /* the responses these take: each ear's delay and taps.  Of a long response (a room's) only what is around its onset
-     * counts, 2.7 ms before and 4 ms after the louder ear's first sample above a tenth of its peak */
-    /* (as long a time as 64 taps at 48 kHz; a file above 192 kHz keeps RL_HRTF_MAX_TAPS, a shorter time, and so
+     * counts, 2.7 ms before and 4 ms after the louder ear's first sample above a tenth of its peak.
+     * (The taps: as long a time as 64 taps at 48 kHz; a file above 192 kHz keeps RL_HRTF_MAX_TAPS, a shorter time, and so
      * does its resampling in rl_hrtf_load) */
     uint32_t taps = (uint32_t)ceil(64.0 * rate / 48000.0);
     if (taps > RL_HRTF_MAX_TAPS) taps = RL_HRTF_MAX_TAPS;
@@ -474,7 +463,7 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
             rs[m].upside = (float)upside;
             for (int ch = 0; ch < 2; ch++) {
                 float extra = delays ? delays[ndelay == R ? (uint32_t)ch : m * R + ch] : 0.0f;
-                if (!isfin(extra) || extra < 0.0f || extra > 1e5f) extra = 0.0f;
+                if (!rl_isfinite_f(extra) || extra < 0.0f || extra > 1e5f) extra = 0.0f;
                 rs[m].d[ch] = (float)(w0 + at[ch]) + extra;
             }
         }
@@ -516,20 +505,20 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
     if (!blob) { fail(why, whylen, "out of memory"); goto out; }
     uint8_t *q = blob;
     memcpy(q, "RLHRTF01", 8); q += 8;
-    q = put32(q, rate); q = put32(q, taps); q = put32(q, nrings);
-    for (uint32_t r = 0; r < nrings; r++) { q = putf(q, rings_el[r]); q = put32(q, ring_n[r]); }
+    q = rl_put32(q, rate); q = rl_put32(q, taps); q = rl_put32(q, nrings);
+    for (uint32_t r = 0; r < nrings; r++) { q = rl_putf(q, rings_el[r]); q = rl_put32(q, ring_n[r]); }
     for (uint32_t g = 0; g < ndirs; g++) {
         const mix *x = &grid[g];
         for (int ch = 0; ch < 2; ch++) {
             float d = 0.0f;
             for (int j = 0; j < x->n; j++) d += x->w[j] * rs[x->idx[j]].d[ch];
-            q = putf(q, d);
+            q = rl_putf(q, d);
         }
         for (int ch = 0; ch < 2; ch++)
             for (uint32_t k = 0; k < taps; k++) {
                 float v = 0.0f;
                 for (int j = 0; j < x->n; j++) v += x->w[j] * rs[x->idx[j]].c[ch][k];
-                q = putf(q, v * scale);
+                q = rl_putf(q, v * scale);
             }
     }
     ok = rl_hrtf_load(set, blob, (uint32_t)bsize, out_rate);

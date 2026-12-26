@@ -7,7 +7,7 @@
 
 #include <stdint.h>
 
-#define RL_HRTF_MAX_TAPS 256          /* 64 measured taps at 48 kHz resampled for 192 kHz */
+#define RL_HRTF_MAX_TAPS 256          /* 64 taps at 48 kHz are 272 at 192 kHz: the last 16, all but nothing, are cut */
 #define RL_HRTF_HIST     1024         /* power of two, > taps + max delay */
 #define RL_HRTF_MAX_RINGS 64
 

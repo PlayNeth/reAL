@@ -133,7 +133,6 @@ def main():
         f.write(f"#define KU100_RATE  48000\n#define KU100_TAPS  {TAPS}\n#define KU100_RINGS {len(RINGS)}\n")
         f.write(f"#define KU100_HALF  {len(coef)}\n#define KU100_Q     {q:.4f}f\n\n")
         f.write("static const struct { float el; uint16_t n_az; } ku100_rings[KU100_RINGS] = {\n")
-        f.write("\n".join(rows([]))[:0])
         f.write("    " + " ".join("{ %.1ff, %d }," % r for r in RINGS[:9]) + "\n")
         f.write("    " + " ".join("{ %.1ff, %d }," % r for r in RINGS[9:]) + "\n};\n\n")
         f.write("static const uint8_t ku100_delay[KU100_HALF][2] = {\n")

@@ -6,13 +6,27 @@
 #include <stdint.h>
 #include <string.h>
 
-/* Finite test by bit pattern: safe under -ffast-math (which folds isinf/isnan). */
+/* Finite test by bit pattern: safe under -ffast-math (which folds isinf/isnan; the empty asm keeps clang, told there is no
+ * NaN, from dropping this one). */
 static inline int rl_isfinite_f(float f)
 {
     uint32_t u;
     memcpy(&u, &f, 4);
     __asm__("" : "+r"(u));
     return (u & 0x7f800000u) != 0x7f800000u;
+}
+
+/* A 32-bit integer and a float, little endian, into a file's bytes; return the place after. */
+static inline uint8_t *rl_put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+    return p + 4;
+}
+static inline uint8_t *rl_putf(uint8_t *p, float f)
+{
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    return rl_put32(p, u);
 }
 
 /* Modified Bessel function I0(x) for Kaiser window design. */

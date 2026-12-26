@@ -4,16 +4,11 @@
 #define REAL_SPATIAL_H
 
 #include <stdint.h>
+#include "dsp_util.h"
 
 typedef struct rl_vec3 { float x, y, z; } rl_vec3;
 
-/* finite test by bits: the DLL is built with -ffast-math, which lets isfinite() fold to 1 */
-static inline int rl_finite(float f)
-{
-    union { float f; uint32_t u; } b = { f };
-    __asm__("" : "+r"(b.u));            /* (or clang, told by fast math there is no NaN, drops the test) */
-    return (b.u & 0x7f800000u) != 0x7f800000u;
-}
+#define rl_finite rl_isfinite_f
 
 typedef struct rl_listener3d {
     rl_vec3 pos, vel, front, top;

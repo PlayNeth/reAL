@@ -209,6 +209,11 @@ through the sinc resampler: peaks of 4.2, 32% of the samples cut, the error 8 dB
   above, 32-bit, 10 ms at 48 kHz: 2.8 to 0.3 microseconds in stereo and 6.0 to 2.8 in 7.1 below full scale, 17 to 13
   held down; held down at 192 kHz, 2.5 ms: about 140 to 43.
 
+- After 3.1.0: a float buffer's NaN, infinity or value of 2^20 and above, once resampled, plays as silence
+  (`rl_mix_fixes`; `fixes=false` lets it through). One went round in the EAX reverb for good, the mix was no number, and
+  the limiter silenced every sound until the game changed rooms; the damping filter and CMSS-3D kept it until the voice
+  started again. Whether ALchemy guards against it is not known.
+
 ### Output conversion and dither (`outbits=16`)
 
 **Output conversion** (`src/outconv.c`): when the device's format is 16- or 32-bit integers, the mix is converted as
@@ -250,6 +255,9 @@ unchanged (bit for bit). The output differs from the per-sample path by rounding
   goes on from it (it never goes back, and no notification is skipped); the write cursor while playing is
   unchanged. The DirectMusic sink lines its new buffers up
   with the dry buffer's position, not its play cursor.
+- After 3.1.0: a loop of less than a mix, let run out just after it wrapped, fires its last pass's notifications (only
+  those between the cursor, still before the wrap, and the buffer's end fired).
+
 What the rest costs, from the same benchmark: a heavy scene (64 3D voices with EAX sends, 8 2D streams, the
 reverb) about 10% of one core, 15% with HRTF; the reverb 0.5%; CMSS-3D about 1.4% per voice (off by default). The
 HRTF convolution is already vectorised by the compiler.
@@ -272,6 +280,14 @@ effects are compared by `tests/test_fx.c`):
 - a listener change recomputes the playing 3D buffers (and DirectMusic's sink buffers, whose Doppler pitch the
   synth reads while they are stopped), not every 3D buffer loaded: Play works a stopped one's gains out again.
   At 300 loaded buffers an immediate listener Set went from 98 to 11 us, under the lock the mixer takes.
+
+- After 3.1.0, the output the same again (`tests/test_mixcore.c` and `tests/test_cmss3.c` compare the scalar loops, bit
+  for bit; 32-bit build, per 10 ms): the direct path's HF filter and up to two sends' in one loop (32 voices with EAX
+  damping: 241 -> 210 us with one send, 277 -> 214 with two); the speaker weights of a 3D voice that moves, four at a time
+  (32 voices: 5.1 286 -> 211 us, 7.1 321 -> 212); CMSS-3D's half-band filters, left and right at once, and its table
+  lookups rounded without calling `nearbyint` (a voice: 5.1 83 -> 30 us, stereo speakers 71 -> 30, headphones 55 -> 21).
+- Measured and left alone: the virtualizer's biquads and early reflections on SSE2 are a fifth faster, but not bit for bit
+  what the build with -ffast-math gives.
 
 ### `resampler=bright` (3.0.0)
 
@@ -322,7 +338,8 @@ ALchemy's levels for its direction.
   chunk size that overflowed `int` checked, and a chunk's bytes copied a row at a time (half the reading time).
 - Impulse responses (DataType FIR), two ears; positions spherical or cartesian (SOFA's azimuth turned to reAL's
   clockwise one). A set measured at several distances: the distance most directions have, the farthest of a tie.
-- Each ear's onset becomes a whole-sample delay: the louder ear's first sample above 10% of its peak, less 2; the
+- (To 3.0.0; [minimum phase](#sadie-iis-ku100-in-place-of-kemar-and-the-bass-310) since.) Each ear's onset becomes a
+  whole-sample delay: the louder ear's first sample above 10% of its peak, less 2; the
   other ear's that and the lag (within 1 ms) where the two responses correlate best below 1.5 kHz. The quieter ear's
   own threshold onset was too early on SADIE's sets (low ripple before the sound, a weak far ear: the far ear came
   out 17 samples sooner). Data.Delay is added; delays count from the set's earliest onset. 64 taps at 48 kHz (as
@@ -334,6 +351,9 @@ ALchemy's levels for its direction.
   horizon and fewer towards the poles, each from its three nearest measurements (inverse angular distance). Then
   it is a reAL_hrtf.bin in memory, loaded and resampled to the output by the same code. RL_HRTF_MAX_RINGS went from
   16 to 64.
+- After 3.1.0 a file with deflate but no shuffle is read (it was unshuffled all the same, and refused as "no usable
+  responses"), and arrays of more than 64 chunks; a datatype nested without end and an attribute of 10^12 elements, which
+  overflowed the stack and hung the loader, are refused. `tests/test_sofa.c` makes such files itself.
 - `tests/test_sofa.c` with libmysofa's test files (`SOFA_TESTS=<libmysofa>/tests ./build.sh`): CIPIC, FHK, SADIE
   (H20), LISTEN, MIT KEMAR (both pinnae), Mesh2HRTF, TU Berlin (one ring, four distances), ARI (two subjects),
   and NetCDF-written files load, the near ear louder (11-25 dB) and sooner (32-44 samples at 48 kHz) on either
