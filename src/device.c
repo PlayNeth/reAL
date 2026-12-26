@@ -150,6 +150,12 @@ static void apply_eax4(rl_device *dev)
         eax4_slot *s = &dev->eax4s[k];
         dev->fx_gain[k] = slot_gain(s->volume);
         if (s->type != EAX4FX_REVERB) {
+            /* (the slot's reverb goes too: left as it was, it would go on with its old tail when one is loaded again) */
+            if (k && dev->xreverb[k - 1]) {
+                rl_reverb_free(dev->xreverb[k - 1]);
+                HeapFree(GetProcessHeap(), 0, dev->xreverb[k - 1]);
+                dev->xreverb[k - 1] = NULL;
+            }
             /* any other effect: (re)create its unit when the type or the output rate changed */
             eax4fx_unit *u = dev->fxunit[k];
             uint32_t rate = dev->out_rate ? dev->out_rate : 48000;
@@ -711,6 +717,15 @@ static HRESULT wasapi_open(rl_device *dev, wasapi_out *w)
     if (FAILED(hr)) { LOG_INFO("WASAPI: no MMDeviceEnumerator (%08lx)", (unsigned long)hr); goto fail; }
     hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(w->enumr, eRender, eConsole, &w->mmdev);
     if (FAILED(hr)) { LOG_INFO("WASAPI: no default render endpoint (%08lx)", (unsigned long)hr); goto fail; }
+    LPWSTR id = NULL;
+    if (SUCCEEDED(IMMDevice_GetId(w->mmdev, &id)) && id) {
+        if (!dev->endpoint || lstrcmpW(id, dev->endpoint)) {    /* (what the last device refused, this one may take) */
+            CoTaskMemFree(dev->endpoint);
+            dev->endpoint = id;
+            dev->rate_refused = 0;
+            dev->bits16_refused = FALSE;
+        } else CoTaskMemFree(id);
+    }
     hr = IMMDevice_Activate(w->mmdev, &RL_IID_IAudioClient, CLSCTX_INPROC_SERVER, NULL, (void **)&w->client);
     if (FAILED(hr)) goto fail;
     hr = IAudioClient_GetMixFormat(w->client, &mixfmt);
@@ -739,6 +754,7 @@ static HRESULT wasapi_open(rl_device *dev, wasapi_out *w)
      * dither) and not the sound server's.  Refused: the mix format after all */
     BOOL as16 = !known || (g_cfg.out_bits == 16 && w->fmt != OUT_S16 && !dev->bits16_refused);
     BOOL refused16 = FALSE;             /* 16 bits refused here as a format, at the rate wanted */
+    BOOL refused_rate = FALSE;          /* the rate wanted did not open here */
 again:
     memset(&fmt, 0, sizeof(fmt));
     memcpy(&fmt, mixfmt, mixfmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && mixfmt->cbSize >= 22 ?
@@ -773,7 +789,7 @@ again:
         if (t == 1 && !as16) {      /* (in 16 bits it may be those that were refused: the rate is tried again) */
             LOG_INFO("WASAPI: %lu Hz refused (%08lx), using the device's %lu Hz", (unsigned long)want,
                      (unsigned long)hr, (unsigned long)device_rate);
-            dev->rate_refused = want;
+            refused_rate = TRUE;
         }
     }
     if (FAILED(hr) && as16 && known) {
@@ -786,6 +802,8 @@ again:
     }
     if (FAILED(hr)) { LOG_INFO("WASAPI: Initialize failed (%08lx)", (unsigned long)hr); goto fail; }
     if (as16) w->fmt = OUT_S16;
+    /* (only now that the device's own rate has opened: a device another program holds refuses every rate for a while) */
+    if (refused_rate) dev->rate_refused = want;
     const UINT32 rate = fmt.f.nSamplesPerSec;
     /* (a format the device will not have is not asked for again at each reopening: 16 bits only where the mix format
      * then opened at the rate 16 bits were refused at.  Only at the device's rate, it may have been the rate that was
@@ -919,11 +937,29 @@ void rl_device_addref(rl_device *dev)
     InterlockedIncrement(&dev->ref);
 }
 
+/* Devices shut down, kept for the next one (s_dev_cs): their lock and memory stay.  A thread in one of a buffer's methods
+ * may have read the buffer's device just before the buffer left it (rl_buffer_lock) and take its lock only after the
+ * device has gone; it then finds the buffer elsewhere.  A game makes one device after the other, so this holds one or two */
+static rl_device *s_spare;
+
+/* (s_dev_cs held) */
+static rl_device *device_new(void)
+{
+    rl_device *dev = s_spare;
+    if (dev) {
+        s_spare = dev->next_spare;
+        memset((char *)dev + sizeof(dev->lock), 0, sizeof(*dev) - sizeof(dev->lock));
+        return dev;
+    }
+    dev = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*dev));
+    if (dev) InitializeCriticalSection(&dev->lock);
+    return dev;
+}
+
 /* a device whose thread has ended, or never ran */
 static void device_free(rl_device *dev)
 {
     CloseHandle(dev->quit_event);
-    DeleteCriticalSection(&dev->lock);
     HeapFree(GetProcessHeap(), 0, dev->mixbuf);
     HeapFree(GetProcessHeap(), 0, dev->postbuf);
     HeapFree(GetProcessHeap(), 0, dev->sendbuf);
@@ -934,7 +970,11 @@ static void device_free(rl_device *dev)
     for (rl_echo *e = dev->echoes, *next; e; e = next) { next = e->next; rl_echo_free(e); }
     rl_echo_out_free(&dev->echo_out);
     rl_hrtf_free(&dev->hrtf);
-    HeapFree(GetProcessHeap(), 0, dev);
+    CoTaskMemFree(dev->endpoint);
+    EnterCriticalSection(&s_dev_cs);
+    dev->next_spare = s_spare;
+    s_spare = dev;
+    LeaveCriticalSection(&s_dev_cs);
 }
 
 HRESULT rl_device_acquire(rl_device **out)
@@ -948,9 +988,8 @@ HRESULT rl_device_acquire(rl_device **out)
         return DS_OK;
     }
 
-    rl_device *dev = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*dev));
+    rl_device *dev = device_new();
     if (!dev) { LeaveCriticalSection(&s_dev_cs); return DSERR_OUTOFMEMORY; }
-    InitializeCriticalSection(&dev->lock);
     dev->ref = 1;
     rl_listener_defaults(&dev->listener);
     dev->listener_pending = dev->listener;

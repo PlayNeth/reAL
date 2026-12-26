@@ -100,7 +100,8 @@ HMODULE rl_real_dsound(void);
 typedef struct rl_buffer rl_buffer;
 
 typedef struct rl_device {
-    CRITICAL_SECTION lock;
+    CRITICAL_SECTION lock;        /* (first: a device used again keeps it, device_new in device.c) */
+    struct rl_device *next_spare;
     LONG        ref;              /* number of IDirectSound objects using the device */
     int         wp_owners;        /* of them, at DSSCL_WRITEPRIMARY (lock held): every secondary buffer is lost */
     HANDLE      thread;
@@ -111,6 +112,7 @@ typedef struct rl_device {
     UINT32      device_rate;      /* the device's own (its mix format's) */
     BOOL        bits16_refused;   /* outbits=16: the device would not open in 16 bits */
     UINT32      rate_refused;     /* an outrate= rate the device would not open at (not asked for again) */
+    WCHAR      *endpoint;         /* that device's ID: another one is asked anew (mixer thread) */
     UINT32      out_channels;     /* channels in the mix: layout.n */
     rl_layout   layout;           /* the speaker layout mixed (ALchemy's: stereo, quad, 5.1 or 7.1) */
     rl_layout   dev_layout;       /* the device's own, when different (folded with out_mtx at the output) */
@@ -279,7 +281,7 @@ struct rl_buffer {
 
 /* the buffer's device, its lock taken.  A buffer the game keeps after its DirectSound goes moves to the graveyard
  * device (rl_buffers_orphan), with its old device's lock held: the device read before the lock is taken may not be
- * its device by the time it is, so it is read again under it */
+ * its device by the time it is, so it is read again under it (the old one may even be shut down: its lock is kept) */
 static inline rl_device *rl_buffer_lock(rl_buffer *b)
 {
     for (;;) {
