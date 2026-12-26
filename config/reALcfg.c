@@ -592,7 +592,7 @@ static void ini_keys(const WCHAR *path, const WCHAR *exe, int which, WCHAR *out,
         b[got] = 0;
         int active = which & KEYS_FLAT;
         size_t len = 0;
-        for (char *line = b, *next; line && *line; line = next) {
+        for (char *line = strncmp(b, "\xEF\xBB\xBF", 3) ? b : b + 3, *next; line && *line; line = next) {     /* (a UTF-8 mark) */
             next = strpbrk(line, "\r\n");
             if (next) *next++ = 0;
             while (*line == ' ' || *line == '\t') line++;

@@ -196,7 +196,7 @@ static void fill_caps(MIDIOUTCAPSW *w, MIDIOUTCAPSA *a)
 }
 
 #define TRACE(...) do { if (g_cfg.midi_trace) LOG_INFO(__VA_ARGS__); } while (0)
-static int stream_flush(rm_stream *st);
+static int stream_flush(rm_stream *st, DWORD ms);
 
 /* ------------------------------------------------------------------ midiOut */
 static UINT (WINAPI *o_getnumdevs)(void);
@@ -387,7 +387,7 @@ static MMRESULT WINAPI h_reset(HMIDIOUT h)
     ENTER();
     MMRESULT r;
     rm_midiout *o = ours(h);
-    if (o && o->st) { stream_flush(o->st); o->running = 0; r = 0; }
+    if (o && o->st) { stream_flush(o->st, 200); o->running = 0; r = 0; }
     else if (o) { all_off(); o->running = 0; r = 0; }
     else r = o_reset(h);
     LEAVE();
@@ -619,8 +619,9 @@ static DWORD WINAPI stream_thread(LPVOID p)
 
 /* the callbacks the thread had begun to send are out: a game may free its buffers once Stop, Reset or Close returns, and
  * what their callbacks are given goes with a Close.  Called from one of them, the rest go out here; another thread waits
- * for the stream's to be through, two seconds at most (it may be stuck in one), then sends what is left.  0: still in one */
-static int batch_finish(rm_stream *st)
+ * for the stream's to be through, `ms` at most (it may be stuck in one, or wait for a lock the caller holds), then sends
+ * what is left.  0: still in one */
+static int batch_finish(rm_stream *st, DWORD ms)
 {
     int busy = 0;
     if (GetCurrentThreadId() != GetThreadId(st->thread))
@@ -629,14 +630,14 @@ static int batch_finish(rm_stream *st)
             busy = st->sending;
             LeaveCriticalSection(&st->cs);
             /* (its handle: the thread is gone when the process ends) */
-            if (!busy || GetTickCount() - t0 >= 2000 || WaitForSingleObject(st->thread, 1) == WAIT_OBJECT_0) break;
+            if (!busy || GetTickCount() - t0 >= ms || WaitForSingleObject(st->thread, 1) == WAIT_OBJECT_0) break;
         }
     batch_send(st);
     return !busy;
 }
 
 /* return every queued buffer (Stop / Reset / Close) and silence; position back to 0.  0: a callback is stuck (above) */
-static int stream_flush(rm_stream *st)
+static int stream_flush(rm_stream *st, DWORD ms)
 {
     pending_cb cbs[64];             /* (as many as the queue holds: q[64]) */
     int ncb = 0;
@@ -646,7 +647,7 @@ static int stream_flush(rm_stream *st)
     st->base_us = 0; st->due_us = 0; st->have_due = 0; st->ticks = 0; st->ofs = 0; st->last_us = 0;
     LeaveCriticalSection(&st->cs);
     all_off();
-    const int idle = batch_finish(st);
+    const int idle = batch_finish(st, ms);
     for (int i = 0; i < ncb; i++) callback(st->o, cbs[i].msg, cbs[i].p1);
     return idle;
 }
@@ -780,7 +781,7 @@ static MMRESULT WINAPI hs_stop(HMIDISTRM h)
     ENTER();
     MMRESULT r = 0;
     rm_stream *st = our_stream(h);
-    if (st) { stream_flush(st); SetEvent(st->wake); }
+    if (st) { stream_flush(st, 200); SetEvent(st->wake); }
     else r = s_stop(h);
     LEAVE();
     TRACE("midi: %smidiStreamStop(%p) -> %u", IND, (void *)h, r);
@@ -789,7 +790,7 @@ static MMRESULT WINAPI hs_stop(HMIDISTRM h)
 static void stream_close(rm_midiout *o)
 {
     rm_stream *st = o->st;
-    const int idle = stream_flush(st);
+    const int idle = stream_flush(st, 2000);
     InterlockedExchange(&st->quit, 1);
     SetEvent(st->wake);
     if (GetCurrentThreadId() != GetThreadId(st->thread)) WaitForSingleObject(st->thread, idle ? 2000 : 0);

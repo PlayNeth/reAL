@@ -91,15 +91,18 @@ ini_drop() {    # the line this script wrote, out again
 }
 ini_add() {     # the line, first in [default] (or first of all)
     # (one that holds for every game: outside sections or in [default].  A game's own is read after it, and wins)
-    awk 'BEGIN { on = 1 }
+    LC_ALL=C awk 'BEGIN { on = 1 }
         { l = tolower($0) }
+        FNR == 1 { sub(/^\357\273\277/, "", l) }
         l ~ /^[ \t]*\[/ { on = l ~ /^[ \t]*\[default\]/; next }
         on && l ~ /^[ \t]*realdsound[ \t]*=/ { found = 1 }
         END { exit !found }' "$INI" && return 0
     # (an old Wine keeps only a placeholder there, which can't be loaded under another name)
     grep -q "Wine builtin DLL" "$SYS/dsound.dll.wine" 2>/dev/null || return 0
     cp -p "$INI" "$INI.reAL"
-    L="$REALDS" awk '
+    # (an editor's UTF-8 mark goes: it counts only on the first line, which may not be the first any more)
+    L="$REALDS" LC_ALL=C awk '
+        FNR == 1 { sub(/^\357\273\277/, "") }
         NR == FNR { if (!at && tolower($0) ~ /^[ \t]*\[default\]/) at = FNR; next }
         FNR == 1 && !at { print ENVIRON["L"] }
         { print }

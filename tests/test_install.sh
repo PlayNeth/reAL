@@ -89,6 +89,8 @@ check "one game's realdsound=" '[ "$(grep -c "^realdsound=" "$W/reAL.ini")" = 2 
 check "the ini's rights" '[ "$(ls -l "$W/reAL.ini" | cut -c1-10)" = "-rw-------" ]'
 new; printf '[default]\nrealdsound = C:\\x.dll\n' > "$W/reAL.ini"; inst
 check "one set by hand for all" '[ "$(grep -c "^realdsound" "$W/reAL.ini")" = 1 ]'
+new; printf '\357\273\277[game.exe]\nfixes=false\n' > "$W/reAL.ini"; inst
+check "an ini with a UTF-8 mark" '[ "$(sed -n 2p "$W/reAL.ini")" = "[game.exe]" ] && ! LC_ALL=C grep -q "$(printf "\357\273\277")" "$W/reAL.ini"'
 new; printf '[default]\nlog=1\n' > "$G/ini"; ln -s "$G/ini" "$W/reAL.ini"; inst
 check "an ini that is a link" '[ -L "$W/reAL.ini" ] && grep -q "^realdsound=" "$G/ini" && [ ! -e "$W/reAL.ini.reAL" ]'
 
