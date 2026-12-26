@@ -20,3 +20,4 @@ wave,waveout=on | wocomp.exe                                                  | 
 wave,waveout=on | wocomp.exe split                                            | == 0 failure(s)
 wave,waveout=on,midi=on,midireverb=on,cmss=on | voltest.exe                   | voltest: all passed
 midi=on | streamtest.exe                                                      | callbacks: open 1 done 2 positioncb 1 close 1
+midi=on | streamtest.exe close                                                | close 0, done 2, after the close 0, queued meanwhile 5, closed again 5, still queued 0
