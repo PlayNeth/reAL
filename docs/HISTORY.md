@@ -1578,6 +1578,12 @@ the start of a file no longer spoils its first line.
 - Chord changes reach notes already queued (77309f00): DMUS_NOTEF_REGENERATE notes are played on in the new chord
   when it makes another note, NOINVALIDATE_INSCALE / _INCHORD notes are cut when they no longer fit; a note waiting
   to start is shortened to the chord, a sounding one ended through its tool (`cap.sh regen 20000` matches).
+- A style or pattern track loaded again keeps what the application set in it: the measure and beat notification, the time
+  signature's switch, the seed and the audition. dmstyle's Loads (7741313c, 77414f43) change only the styles or the
+  pattern of the same track info; reDM's began a new one, and the notifications stopped. `test_perf --self`.
+- SetPatternByName lets go of the pattern it replaces: a state holds the one it plays. They had all been kept until the
+  track went, one for each call.
+- Not read: Interactive Music Architecture's styles ('AASY', dmstyle 7740ca94) and bands ('AABN').
 - Open: dmstyle's 09f25101 writes a part's variations to the address its PChannel makes (reDM doesn't).
 
 ### Chord maps and the composer
@@ -1601,6 +1607,10 @@ the start of a file no longer spoils its first line.
   happens (`c10.sgt`), with REDM_NOFIXES too, since Microsoft gives no result to match there.
 - Microsoft's flaws fixed (off with REDM_NOFIXES):
   - ChangeChordMap drops the chord track's chord names, failing or not; reDM keeps them.
+- MIDIToMusic with a key of 245 or more (a chord not filled in) could go round for ever: the walk over the octaves is in
+  bytes (77307ddb), and past 255 it starts again below the note. dmime's does too; reDM's ends after a full round, with
+  no result of Microsoft's to match. Every call that did return gives what it gave.
+- ChangeChordMap took time with the square of the chords (20,000: 1.2 s with the engine locked, now 8 ms).
 - Not emulated: a missing "from" chord in ComposeTransition leaves stack contents in Microsoft's buffer; reDM
   uses the default chord there (which is what the stack held in every test).
 - `python3 tools/sty/cases.py <dir> compose2` writes the chord maps, styles and templates. `tests/comcmp.sh

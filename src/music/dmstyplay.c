@@ -25,7 +25,7 @@ typedef struct {
     mtime_t chordt, nextchordt, nnchordt;       /* +0x18 +0x1c +0x20 */
     dm_chord_key chord;                         /* +0x24 */
     dm_chord_key nextchord;                     /* +0xf0 */
-    dms_pattern *pattern;                       /* +0x1bc */
+    dms_pattern *pattern;                       /* +0x1bc (a reference) */
     uint32_t *partpch;                          /* +0x1c0 */
     uint8_t *var;                               /* +0x1c4 per part: its variation (0xff none) */
     uint32_t *norep;                            /* +0x1c8 per part: variations played (random row) */
@@ -1164,9 +1164,11 @@ static int st_set_pattern(stystate *S, dms_pattern *p, mtime_t t)
         int keep = (p->flags & 1) && S->ti && S->ti->pvar && S->ti->pnorep;
         for (i = 0; i < n; i++) { S->var[i] = keep ? S->ti->pvar[i] : 0xff; S->norep[i] = keep ? S->ti->pnorep[i] : 0; }
         S->nparts = n;
+        dms_pattern_addref(p);
+        dms_pattern_release(S->pattern);        /* (SetPatternByName may have left the state the last to hold it) */
+        S->pattern = p;
     }
     for (int i = 0; i < n; i++) { S->partoff[i] = 0; S->cursor[i] = NULL; }
-    S->pattern = p;
     return DM_OK;
 }
 
@@ -1487,6 +1489,7 @@ static void stytrack_endplay_state(stystate *S)
     free(S->partpch); free(S->var); free(S->norep); free(S->partoff); free(S->mflag); free(S->mute); free(S->cursor);
     free(S->rtab);
     hist_free(&S->hist);
+    dms_pattern_release(S->pattern);
     free(S);
 }
 static void stytrack_endplay(sstrack *e) { stytrack_endplay_state(e->state); e->state = NULL; }
@@ -1763,7 +1766,8 @@ static int patterntrack_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t s
         mtime_t nx = 0;
         S->style = st_style_at(S, start, &nx);
         if (!S->style) hr = STY_E_POINTER;
-        st_set_pattern(S, T->motif, 0);
+        /* (out of memory: the state's pattern no longer goes with the track's arrays, so not played; tried again) */
+        if (st_set_pattern(S, T->motif, 0) < 0) return DM_E_OUTOFMEMORY;
         if (T->pchschanged) st_mute_reset(S);
         S->gen = T->gen;
     }

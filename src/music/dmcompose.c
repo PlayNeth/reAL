@@ -555,8 +555,11 @@ static cnode *compose_steps(composer *cp, const uint8_t *ts, dmc_chordmap *m, co
         find_reuse(steps, s, &s->R);
         compose_span(cp, m->entries, s, &s->R, bpm, cad1, cad2, actmode);
     }
-    cnode *out = NULL;
-    for (cstep *s = steps; s; s = s->next) { clist_append(&out, s->out); s->out = NULL; }
+    cnode *out = NULL, **tail = &out;   /* (the tails kept, here and in dmc_change_chordmap: a walk each time is quadratic) */
+    for (cstep *s = steps; s; s = s->next) {
+        *tail = s->out; s->out = NULL;
+        while (*tail) tail = &(*tail)->next;
+    }
     /* 772846b6: fills, intros and breaks keep only the chord on their measure's first beat */
     for (cstep *s = steps; s; s = s->next) {
         if (s->command != 2 && s->command != 3 && s->command != 4) continue;
@@ -1617,7 +1620,7 @@ int dmc_change_chordmap(dm_segment *seg, int trackscale, dmc_chordmap *cm)
     composer cp = { 0 };
     uint8_t oldkey = (uint8_t)(T->root % 24);
     uint32_t oldscale = T->scale;
-    cnode *list = NULL;
+    cnode *list = NULL, **tail = &list;
     int hr = DM_OK;
     for (const dms_chord *c = T->chords; c; c = c->next) {
         cnode *n = calloc(1, sizeof(*n));
@@ -1638,7 +1641,7 @@ int dmc_change_chordmap(dm_segment *seg, int trackscale, dmc_chordmap *cm)
         k->next = cp.copies; cp.copies = k;
         n->chord = &k->c;
         n->measure = (int16_t)c->measure; n->beat = c->beat; n->silent = c->silent;
-        clist_append(&list, n);
+        *tail = n; tail = &n->next;
     }
     if (list && list->next) list = dms_msort(list, offsetof(cnode, next), cnode_cmp);
     uint8_t newkey = (uint8_t)(cm->scale >> 24);

@@ -5,6 +5,7 @@
 #include "../src/music/dmdls.h"
 #include "../src/music/dmsty.h"
 #include "../src/music/dmi.h"
+#include "../src/music/dmcomp.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -354,8 +355,142 @@ static int st_stamp(void *ctx, void *graph, int owner, void *obj, dm_pmsg *p)
     if (owner == DM_GRAPH_PERF) { g_pf_hits++; return DM_OK; }
     return DM_OK;
 }
+/* MIDIToMusic with the keys that sent the walk over the octaves round for ever (the test hangs if they still do) */
+static int theory_test(void)
+{
+    dm_chord_key k = { .nsub = 1, .scale = 0xab5ab5, .sub[0] = { 0x891, 0xab5ab5, 0xffffff, 0xffffffff, 12, 0, { 0 } } };
+    for (int key = 240; key < 256; key++)
+        for (int pm = 3; pm < 16; pm++)
+            for (int m = 0; m < 128; m++) { uint16_t mv; k.key = (uint8_t)key; dmt_midi_to_music((uint8_t)m, &k, (uint8_t)pm, 1, &mv); }
+    k.key = 12;                         /* (an ordinary one still goes there and back) */
+    uint16_t mv = 0;
+    uint8_t m = 0;
+    return dmt_midi_to_music(64, &k, 14, 1, &mv) == 0 && dmt_music_to_midi(mv, &k, 14, 1, &m) == 0 && m == 64;
+}
+
+/* a pattern track's 'DMPT' chunk: a style header, and a pattern of one part with a note a beat */
+static size_t pattern_chunk(uint8_t *b)
+{
+    size_t n = 0;
+#define U4(v) do { uint32_t v_ = (v); memcpy(b + n, &v_, 4); n += 4; } while (0)
+#define ID(s) do { memcpy(b + n, s, 4); n += 4; } while (0)
+#define ENDS(at) do { uint32_t v_ = (uint32_t)(n - (at) - 4); memcpy(b + (at), &v_, 4); } while (0)
+    ID("RIFF"); size_t form = n; U4(0); ID("DMPT");
+    ID("styh"); U4(12); U4(0x00040404); double tempo = 120; memcpy(b + n, &tempo, 8); n += 8;
+    ID("LIST"); size_t pttn = n; U4(0); ID("pttn");
+    ID("ptnh"); U4(16); U4(0x00040404); U4(0x6401); U4(0x64010001); U4(0);
+    ID("LIST"); size_t part = n; U4(0); ID("part");
+    ID("prth"); U4(0xa0); size_t h = n; memset(b + n, 0, 0xa0); n += 0xa0;
+    b[h] = b[h + 1] = b[h + 2] = 4; memset(b + h + 4, 0xff, 128); b[h + 0x84] = 1; b[h + 0x94] = 1; b[h + 0x96] = 10; b[h + 0x97] = 127;
+    ID("note"); U4(4 + 4 * 0x18); U4(0x18);
+    for (int i = 0; i < 4; i++) { U4(4 * i); U4(0xffffffff); U4(600); U4((60 + i) << 16); U4(100); U4(0); }
+    ENDS(part);
+    ID("LIST"); size_t pref = n; U4(0); ID("pref");
+    ID("prfc"); U4(0x1c); U4(1); U4(0); U4(0); U4(0); U4(0x01000000); U4(100); U4(0);
+    ENDS(pref); ENDS(pttn); ENDS(form);
+    return n;
+}
+static int g_notes, g_beats;
+static void play_ms(dm_perf *pf, int ms)
+{
+    for (int i = 0; i < ms; i++) {
+        g_now += 10000;
+        dm_perf_transport(pf); dm_perf_realtime(pf);
+        for (dm_pmsg *m; (m = dm_perf_get_notification(pf)); dm_perf_free_pmsg(pf, m)) g_beats += m->nf_guid.d1 == 0xd2ac289a;
+    }
+}
+static void note_play(void *ctx, const dm_event *ev, int n)
+{
+    for (int i = 0; i < n; i++) g_notes += ev[i].len >= 3 && (ev[i].data[0] & 0xf0) == 0x90 && ev[i].data[2];
+}
+/* a pattern track while it plays: SetPatternByName lets go of the patterns it replaced, and a Load keeps what the
+ * application set (dmstyle 77414f43 loads into the same track info) */
+static int pattern_test(void)
+{
+    static const dm_guid clsid = { 0xd2ac2897, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+    uint8_t b[1024];
+    size_t n = pattern_chunk(b);
+    dm_track *t = dm_track_create(&clsid);
+    if (!t || dm_track_load_chunk(t, b, n, NULL) < 0) return 0;
+    dms_pattern *src = dms_pattern_copy(((dms_styletrack *)t->data)->motif);
+    dms_part *part = src->prefs->part;
+    dm_segment *s = dm_segment_new();
+    s->length = 100 * 3072;
+    dm_track_addref(t);
+    dm_segment_insert_track(s, t, 0, 1, 0x38, 0);
+    dm_hostops ho = { h_clock, h_msec, h_signal };
+    dm_portops po = { p_latency, note_play };
+    dm_perf *pf = dm_perf_new(&ho, NULL);
+    dm_perf_set_fixes(pf, 0x7f);
+    dm_perf_assign_block(pf, 0, dm_perf_add_port(pf, &po, NULL), 1);
+    dm_perf_add_notification_type(pf, &GUID_NOTIFICATION_MEASUREANDBEAT_);
+    dm_perf_play(pf, s, 0, 0, NULL, NULL);
+    g_notes = g_beats = 0;
+    play_ms(pf, 3000);
+    int ok = g_notes > 3 && g_beats > 3, refs = part->refs;
+    mtime_t len;
+    for (int i = 0; i < 100; i++) { dms_patterntrack_set_pattern(t, NULL, src, &len); if (i % 10 == 0) play_ms(pf, 50); }
+    play_ms(pf, 1000);                  /* (the state takes the last one) */
+    ok = ok && len == 3072 && part->refs == refs;
+    dms_styletrack *T = t->data;
+    T->seed = 7; T->tsset = 1; T->tsenabled = 1;
+    dms_patterntrack_set_variation(t, NULL, 1, 0);
+    if (dm_track_load_chunk(t, b, n, NULL) < 0) ok = 0;
+    T = t->data;
+    ok = ok && T->notify && T->seed == 7 && T->tsset && T->tsenabled && T->au_flags == 1 && !T->au_byguid && !T->au_all;
+    g_notes = g_beats = 0;
+    play_ms(pf, 3000);
+    ok = ok && g_notes > 3 && g_beats > 3;
+    dm_perf_end_states(pf);
+    dm_segment_release(s);
+    dm_track_release(t);
+    ok = ok && src->refs == 1 && part->refs == 1;
+    dms_pattern_release(src);
+    dm_perf_free(pf);
+    return ok;
+}
+
+/* ChangeChordMap keeps the chords' order and times (its list is built from the tail) */
+static int chordmap_test(void)
+{
+    dmc_chordmap *m = dmc_chordmap_new();
+    dmc_sub sub = { 0x91, 0xab5ab5, 0xffffff, 0, 0, 0, 0xffffffff };
+    dmc_subnode sn = { &sub, NULL };
+    dmc_palchord pc[24];
+    memset(pc, 0, sizeof(pc));
+    for (int i = 0; i < 24; i++) { pc[i].c.hasname = 1; pc[i].c.name[0] = (uint16_t)('A' + i); pc[i].c.subs = &sn; m->palette[i] = &pc[i]; }
+    m->scale = 0xab5ab5;
+    static const dm_guid chordid = { 0xd2ac288b, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+    static const dm_guid styleid = { 0xd2ac288d, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+    dm_segment *s = dm_segment_new();
+    dm_track *ct = dm_track_create(&chordid), *st = dm_track_create(&styleid);
+    dms_style *y = calloc(1, sizeof(*y));
+    y->refs = 1; y->ts[0] = y->ts[1] = y->ts[2] = 4;
+    dm_track_setparam(st, PRM_STYLE, 0, y);
+    dms_style_release(y);
+    enum { N = 1000 };
+    dms_chord **pp = &((dms_chordtrack *)ct->data)->chords;
+    for (int i = 0; i < N; i++) {
+        dms_chord *c = calloc(1, sizeof(*c));
+        c->t = i * 768; c->measure = (uint16_t)(i / 4); c->beat = (uint8_t)(i % 4);
+        c->sub = calloc(1, sizeof(*c->sub)); c->nsub = 1; c->sub[0].chord = 0x91; c->sub[0].chordroot = (uint8_t)(i % 12);
+        *pp = c; pp = &c->next;
+    }
+    dm_segment_insert_track(s, ct, 0, 1, 0x38, 0);
+    dm_segment_insert_track(s, st, 0, 1, 0x38, 0);
+    int ok = dmc_change_chordmap(s, 0, m) >= 0, i = 0;
+    for (const dms_chord *c = ((dms_chordtrack *)ct->data)->chords; c; c = c->next, i++)
+        ok = ok && c->t == i * 768 && c->measure == i / 4 && c->beat == i % 4 && c->name[0] == 'A' + i % 12;
+    memset(m->palette, 0, sizeof(m->palette));
+    dmc_chordmap_release(m);
+    dm_segment_release(s);
+    return ok && i == N;
+}
+
 static int self_test(void)
 {
+    int c3 = theory_test(), c4 = pattern_test(), c5 = chordmap_test();
+    if (!c3 || !c4 || !c5) { printf("FAIL test_perf styles: MIDIToMusic %d, pattern track %d, chord map %d\n", c3, c4, c5); return 1; }
     dm_hostops ho = { h_clock, h_msec, h_signal };
     dm_perf *pf = dm_perf_new(&ho, NULL);
     dm_portops po = { p_latency, p_play, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };

@@ -179,7 +179,6 @@ typedef struct {
     uint32_t au_flags, au_part;     /* +0x40 +0x44 the variations to play, on the part with this PChannel */
     dm_guid au_guid;                /* +0x48 or the part with this guid */
     int au_byguid, au_all;          /* +0x58 +0x5c (1, 1: no audition) */
-    dms_pattern **retired; int nretired;    /* patterns replaced (SetPatternByName), kept for the states */
 } dms_styletrack;
 /* GUID_Variations (DMUS_VARIATIONS_PARAM): the parts' PChannels and variations */
 typedef struct { uint32_t n; uint32_t *pchs; uint32_t *vars; } dms_varparam;
@@ -188,6 +187,8 @@ typedef dm_getstyle_fn dms_getstyle_fn;
 /* the 'sttr' list's data (after its type) */
 dms_styletrack *dms_styletrack_load(const uint8_t *p, size_t n, dms_getstyle_fn get, void *ctx, int32_t *hr);
 void dms_styletrack_free(dms_styletrack *T);
+/* the settings a Load leaves alone, from the track's data before it */
+void dms_styletrack_keep(dms_styletrack *T, const dms_styletrack *old);
 dms_styletrack *dms_styletrack_clone(const dms_styletrack *T, mtime_t start, mtime_t end);
 /* the motif track (CMotifTrack 7740ec38) of a style's motif: 7740ecba SetParams; the motif's parts sorted again
  * (77409532) */
@@ -197,7 +198,9 @@ dms_styletrack *dms_patterntrack_load(const uint8_t *p, size_t n, dm_getcoll_fn 
 /* IDirectMusicStyle::GetMotif (77409532): a segment with the motif track (and the motif's band) */
 dm_segment *dms_motif_segment(dms_style *s, dms_pattern *p);
 dms_pattern *dms_pattern_copy(const dms_pattern *p);
-dms_pattern *dms_patterntrack_swap(dms_styletrack *T, dms_pattern *p);   /* (the old one kept by the track) */
+void dms_pattern_addref(dms_pattern *p);
+void dms_pattern_release(dms_pattern *p);
+void dms_patterntrack_swap(dms_styletrack *T, dms_pattern *p);     /* (the caller's reference handed over) */
 /* IDirectMusicPatternTrack (the engine's lock held) */
 struct dm_segstate; struct dm_segment;
 int dms_patterntrack_set_variation(dm_track *t, struct dm_segstate *ss, uint32_t flags, uint32_t part);

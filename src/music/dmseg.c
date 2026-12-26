@@ -1256,6 +1256,7 @@ int dm_track_parse_chunk(const dm_track *t, const uint8_t *p, size_t n, const dm
 void dm_track_set_data(dm_track *t, void *d)
 {
     if (dm_track_replace_hook) dm_track_replace_hook(t, 0);
+    if (t->data && d && (t->kind == TRK_STYLE || t->kind == TRK_PATTERN)) dms_styletrack_keep(d, t->data);
     if (t->data) free_track(t);
     t->data = d;
     if (dm_track_replace_hook) dm_track_replace_hook(t, 1);

@@ -159,6 +159,7 @@ static uint32_t note_mv(uint32_t scale, uint8_t midi, int8_t key, uint32_t chord
     uint8_t bl = 0, oct = 0, pos = 0, sc = 0xff, last, cl, al = root;
     if (midi < root) return 0;
     int32_t lim = (int32_t)midi - 24;
+    int steps = 0;
     while ((int32_t)al < lim) { al += 12; oct++; }
     last = al;
     cl = al;
@@ -197,7 +198,9 @@ static uint32_t note_mv(uint32_t scale, uint8_t midi, int8_t key, uint32_t chord
         al = (uint8_t)(cl + 12);
     next_octave:
         oct++;
-        if (al > midi) break;
+        /* (with a key of 245 or more, cl + 12 passes a byte and starts again below the note: 64 steps bring it back to
+         * where it was, and dmime goes round for ever) */
+        if (al > midi || ++steps > 64) break;
         cl = (uint8_t)(cl + 12);
         if (cl > midi) break;
     }

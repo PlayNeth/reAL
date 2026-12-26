@@ -613,7 +613,8 @@ static void part_release(dms_part *p)
     free(p);
 }
 static void band_free(dm_band *b) { dm_band_release(b); }
-static void pattern_release(dms_pattern *p)
+void dms_pattern_addref(dms_pattern *p) { if (p) __sync_add_and_fetch(&p->refs, 1); }
+void dms_pattern_release(dms_pattern *p)
 {
     if (!p || __sync_sub_and_fetch(&p->refs, 1) > 0) return;
     free(p->rhythm);
@@ -631,14 +632,14 @@ dms_pattern *dms_pattern_copy(const dms_pattern *P)
     *C = *P;
     C->refs = 1; C->rhythm = NULL; C->prefs = NULL; C->markers = NULL;
     if (P->rhythm && P->measures) {
-        if (!(C->rhythm = malloc(P->measures * sizeof(*C->rhythm)))) { C->band = NULL; pattern_release(C); return NULL; }
+        if (!(C->rhythm = malloc(P->measures * sizeof(*C->rhythm)))) { C->band = NULL; dms_pattern_release(C); return NULL; }
         memcpy(C->rhythm, P->rhythm, P->measures * sizeof(*C->rhythm));
     }
     if (C->band) dm_band_addref(C->band);
     dms_partref **pr = &C->prefs;
     for (const dms_partref *r = P->prefs; r; r = r->next) {
         dms_partref *x = malloc(sizeof(*x));
-        if (!x) { pattern_release(C); return NULL; }
+        if (!x) { dms_pattern_release(C); return NULL; }
         *x = *r; x->next = NULL;
         if (x->part) __sync_add_and_fetch(&x->part->refs, 1);
         *pr = x; pr = &x->next;
@@ -646,7 +647,7 @@ dms_pattern *dms_pattern_copy(const dms_pattern *P)
     dms_mtime **mp = &C->markers;
     for (const dms_mtime *m = P->markers; m; m = m->next) {
         dms_mtime *x = malloc(sizeof(*x));
-        if (!x) { pattern_release(C); return NULL; }
+        if (!x) { dms_pattern_release(C); return NULL; }
         *x = *m; x->next = NULL;
         *mp = x; mp = &x->next;
     }
@@ -656,8 +657,8 @@ void dms_style_release(dms_style *s)
 {
     if (!s || __sync_sub_and_fetch(&s->refs, 1) > 0) return;
     for (int i = 0; i < s->nparts; i++) part_release(s->parts[i]);
-    for (int i = 0; i < s->npatterns; i++) pattern_release(s->patterns[i]);
-    for (int i = 0; i < s->nmotifs; i++) pattern_release(s->motifs[i]);
+    for (int i = 0; i < s->npatterns; i++) dms_pattern_release(s->patterns[i]);
+    for (int i = 0; i < s->nmotifs; i++) dms_pattern_release(s->motifs[i]);
     for (int i = 0; i < s->nbands; i++) band_free(s->bands[i]);
     free(s->parts); free(s->patterns); free(s->motifs); free(s->bands); free(s->pchs);
     free(s);
@@ -996,12 +997,12 @@ dms_style *dms_style_load(const uint8_t *data, size_t n, dm_getcoll_fn getcoll, 
                 p->groovelo = 1; p->groovehi = 100; p->destlo = 1; p->desthi = 100;
                 p->measures = 1; p->loopend = -1;
                 int k = load_pattern(p, s, x, getcoll, ctx);
-                if (k < 0) { pattern_release(p); res = k; break; }
+                if (k < 0) { dms_pattern_release(p); res = k; break; }
                 int motif = (p->embellish & 0x10) != 0;
                 dms_pattern ***list = motif ? &s->motifs : &s->patterns;
                 int *cnt = motif ? &s->nmotifs : &s->npatterns;
                 dms_pattern **nl = realloc(*list, (*cnt + 1) * sizeof(*nl));
-                if (!nl) { pattern_release(p); res = DM_E_OUTOFMEMORY; break; }
+                if (!nl) { dms_pattern_release(p); res = DM_E_OUTOFMEMORY; break; }
                 nl[(*cnt)++] = p;
                 *list = nl;
             } else if (type == FCC('p','a','r','t')) {
@@ -1043,9 +1044,7 @@ void dms_styletrack_free(dms_styletrack *T)
     if (!T) return;
     for (dms_stynode *n = T->styles, *x; n; n = x) { x = n->next; dms_style_release(n->style); free(n); }
     free(T->pchs); free(T->pvar); free(T->pnorep); free(T->varbuf);
-    for (int i = 0; i < T->nretired; i++) pattern_release(T->retired[i]);
-    free(T->retired);
-    pattern_release(T->motif);
+    dms_pattern_release(T->motif);
     free(T);
 }
 
@@ -1100,6 +1099,15 @@ int dms_styletrack_pchs(dms_styletrack *T)
     T->pchs = l; T->npchs = n;
     T->pchschanged = 1;
     return 0;
+}
+
+/* 7741313c / 77414f43: a Load brings new styles or a new pattern into the same track info; what the application set in
+ * it stays: the notification, the time signature's switch, the seed and a pattern track's audition */
+void dms_styletrack_keep(dms_styletrack *T, const dms_styletrack *old)
+{
+    T->notify = old->notify; T->tsenabled = old->tsenabled; T->tsset = old->tsset; T->seed = old->seed;
+    T->au_flags = old->au_flags; T->au_part = old->au_part; T->au_guid = old->au_guid;
+    T->au_byguid = old->au_byguid; T->au_all = old->au_all;
 }
 
 /* 77412fbc / 77412b3c: the 'strf' lists ('stmp' time, 'DMRF' reference), appended; then sorted by time */
@@ -1209,21 +1217,21 @@ static dms_pattern *pattern_clone(const dms_pattern *P, mtime_t start, mtime_t e
     if (P->loopend < end - start) C->loopend = P->loopend < 0 ? -1 : P->loopend - start;
     else C->loopend = end - start;
     C->rhythm = calloc(C->measures ? C->measures : 1, sizeof(uint32_t));
-    if (!C->rhythm) { pattern_release(C); return NULL; }
+    if (!C->rhythm) { dms_pattern_release(C); return NULL; }
     for (uint32_t i = 0; i < C->measures; i++)          /* (read past the source's rhythm in the original) */
         C->rhythm[i] = P->rhythm && m0 + i < P->measures ? P->rhythm[m0 + i] : 0;    /* (none without 'rhtm') */
     if (P->band) { C->band = P->band; dm_band_addref(C->band); }
     int32_t glen = grid_len(P->ts);
     for (const dms_partref *r = P->prefs; r; r = r->next) {
-        if (!r->part) { pattern_release(C); return NULL; }
+        if (!r->part) { dms_pattern_release(C); return NULL; }
         dms_partref *n = clone_partref(C, r, r->part->playmode, C->measures);
-        if (!n) { pattern_release(C); return NULL; }
+        if (!n) { dms_pattern_release(C); return NULL; }
         memcpy(n->part->varchoices, r->part->varchoices, sizeof(n->part->varchoices));
         for (const dms_event *e = r->part->events; e; e = e->next) {
             int32_t t = dms_grid_clocks(P->ts, (uint16_t)e->grid);
             if (!glen || t < start || end <= t) continue;
             dms_event *x = malloc(sizeof(*x));
-            if (!x) { pattern_release(C); return NULL; }
+            if (!x) { dms_pattern_release(C); return NULL; }
             *x = *e;
             x->grid = (int16_t)((t - start) / glen);
             x->offset = (int16_t)(e->offset + (t - start) % glen);
@@ -1258,7 +1266,7 @@ dms_styletrack *dms_styletrack_clone(const dms_styletrack *T, mtime_t start, mti
         C->au_byguid = 1; C->au_all = 0;   /* 77413246: (sic) the clone auditions the part on PChannel 0 with no guid */
         C->motif = pattern_clone(T->motif, start, end);    /* 77413246 */
         if (C->motif) motif_vars(C);
-    } else if (T->motif) { C->motif = T->motif; __sync_add_and_fetch(&C->motif->refs, 1); motif_vars(C); }     /* 7740dd73 */
+    } else if (T->motif) { C->motif = T->motif; dms_pattern_addref(C->motif); motif_vars(C); }     /* 7740dd73 */
     dms_styletrack_pchs(C);
     return C;
 }
@@ -1269,7 +1277,7 @@ dms_styletrack *dms_motiftrack_new(dms_style *s, dms_pattern *p)
     dms_styletrack *T = calloc(1, sizeof(*T));
     dms_stynode *nd = calloc(1, sizeof(*nd));
     if (!T || !nd) { free(T); free(nd); return NULL; }
-    T->motif = p; if (p) __sync_add_and_fetch(&p->refs, 1);
+    T->motif = p; dms_pattern_addref(p);
     motif_vars(T);
     nd->style = s; dms_style_addref(s);
     T->styles = nd;
@@ -1278,18 +1286,14 @@ dms_styletrack *dms_motiftrack_new(dms_style *s, dms_pattern *p)
 }
 
 /* ------------------------------------------------------------------ pattern track (CPatternTrack 7741484d) */
-/* 77414d0e / 774147e9: the track's pattern replaced (the old one returned, still referenced) and its variation
- * arrays made again */
-dms_pattern *dms_patterntrack_swap(dms_styletrack *T, dms_pattern *p)
+/* 77414d0e / 774147e9: the track's pattern replaced and its variation arrays made again; the old one stays with the
+ * states still playing it, which take the new one at their next Play */
+void dms_patterntrack_swap(dms_styletrack *T, dms_pattern *p)
 {
-    dms_pattern *old = T->motif;
+    dms_pattern_release(T->motif);
     T->motif = p;
     motif_vars(T);
     free(T->varbuf); T->varbuf = NULL;
-    /* the old one is kept until the track goes: states still playing it take the new one at their next Play */
-    dms_pattern **r = realloc(T->retired, (T->nretired + 1) * sizeof(*r));
-    if (r) { T->retired = r; r[T->nretired++] = old; } else pattern_release(old);
-    return old;
 }
 /* 77414f43 / 77414b48: a 'DMPT' form's data: a private style ('styh') holding the pattern's parts, the pattern itself
  * the track's (not among the style's patterns) */
@@ -1313,8 +1317,8 @@ dms_styletrack *dms_patterntrack_load(const uint8_t *data, size_t n, dm_getcoll_
             p->measures = 1; p->loopend = -1;
             rd x = { c.p + 4, c.e };
             int k = load_pattern(p, s, x, getcoll, ctx);
-            if (k < 0) { pattern_release(p); *hr = k; break; }
-            pattern_release(T->motif);
+            if (k < 0) { dms_pattern_release(p); *hr = k; break; }
+            dms_pattern_release(T->motif);
             T->motif = p;
             motif_vars(T);                      /* 774147e9 */
             break;

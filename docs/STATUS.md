@@ -125,7 +125,7 @@ open:
 - `midisynth=xp` does not have swmidi's [DLS level 1 limits](HISTORY.md#midisynthxp-where-swmidisys-differs), which
   matter only with another collection than gm.dls.
 - reDM:
-  - 'AASE' sections and 'LPTs' templates (Interactive Music Architecture) are
+  - Interactive Music Architecture's 'AASE' sections, 'LPTs' templates, 'AASY' styles and 'AABN' bands are
     [not ported](HISTORY.md#the-segment-object-220-audit).
   - dmstyle's private 09f25101 does not write a part's variations back ([styles](HISTORY.md#styles)).
   - An application's own source or master clock on the sink is
