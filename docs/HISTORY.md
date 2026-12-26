@@ -665,9 +665,9 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 #### Games page
 
 - Games page: the list (kept in `%APPDATA%\reAL\reALcfg.ini`, UTF-16), install and uninstall into a game's folder,
-  and per-game overrides in the game's `reAL.ini`, each "(all games)" unless set: 14 of them since 2.3.0 (Buffers,
-  Duration and the output buffer added, typed, as the README and the example ask for per game), three columns of
-  five, the save button in the last place (2.2.4 laid 11 out three to a column, and the fourth column, `fixes`
+  and per-game overrides in the game's `reAL.ini`, each "(all games)" unless set: 14 of them in 2.3.0 (Buffers,
+  Duration and the output buffer added, typed, as the README and the example ask for per game), 16 with A3D's two, three
+  columns of six, the save button in the last place (2.2.4 laid 11 out three to a column, and the fourth column, `fixes`
   and `enabled`, was off the window's edge). Under them, read-only, what reAL also takes for the game from
   elsewhere, read as reAL's config.c reads it: a `[game.exe]` section of `%WINDIR%\reAL.ini` or of the user's
   file, the keys of the game's own `reAL.ini` outside its `[default]`, and, with reAL installed there, the
@@ -690,7 +690,7 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 
 #### Sound, reDM and reAL pages
 
-- Sound, reDM and reAL pages: every key of `reAL.ini`, kept in `%APPDATA%\reAL\reAL.ini`. What shows for a key the
+- Sound, reDM and reAL pages: every key of `reAL.ini` (A3D's two added after 3.1.0), kept in `%APPDATA%\reAL\reAL.ini`. What shows for a key the
   user's file has not is what holds without it (`%WINDIR%\reAL.ini`, else reAL's default); a key set to just that,
   or emptied, is taken out of the file. `music=`, reDM's switch before 2.0, is read and replaced by `redm=` when
   saved. Paths the system's code page cannot write are refused: reAL reads its ini files in it. Since 2.3.0 a
@@ -759,7 +759,8 @@ the start of a file no longer spoils its first line.
 **waveOut (reAL's `winmm.dll`)**
 - `winmm.dll` (`winmm/`): Windows 11's 193 exports, each a jump to the system's winmm (`winmm/gen.py` makes the
   tables from `winmm/exports.txt`; an export the system's lacks, as Wine's WOW thunks, answers
-  MMSYSERR_NOTSUPPORTED). The first waveOut, midiOut, midiStream or mciSend* call loads reAL (`dsound.dll`, found the
+  MMSYSERR_NOTSUPPORTED). The first waveOut, midiOut, midiStream or mciSend* call, or
+  mixer* call that takes a waveOut handle, loads reAL (`dsound.dll`, found the
   usual way) and takes its waveOut functions (`reAL_winmm_bind`); MIDI and MCI stay the system's, which reAL hooks in
   place as without the proxy (`rl_midi_hook` finds the system's winmm through `reAL_winmm_proxy`). `waveout=false`:
   waveOut stays the system's too.
@@ -830,6 +831,12 @@ the start of a file no longer spoils its first line.
   file, so a prefix whose system DLLs are links into its Wine does not have reAL written through them, and gets
   its links back. Once reAL's winmm is the system's, every later run looks after it too. A Wine with only a
   placeholder `winmm.dll` there is refused for the whole-prefix install (`dsound.dll` is installed as usual).
+- After 3.1.0 (`tests/test_install.sh`, on a made-up prefix with a stand-in for Wine): `--winmm game.exe` keeps a
+  `winmm.dll` the game has of its own (a mod's loader) as `winmm.dll.reAL-backup`, where it was written over; games are
+  found from the folder the script is called from, and looked at before anything is touched; an option it does not know
+  is an error, where it installed for every program; `--app` takes a path by its name; one game's `realdsound=` no longer
+  leaves the others without capture; `--uninstall` takes out only overrides that are `native,builtin`; the ini is
+  replaced whole.
 
 ### waveOut streams
 
@@ -915,6 +922,10 @@ the start of a file no longer spoils its first line.
   waveOutClose return once theirs have run, as Wine's. A callback function is called through a thunk that keeps
   EBX, ESI and EDI and clears the direction flag (Windows 10 and 11's winmm counts on them after a callback).
 
+- A DLL of the game's that closes or resets its stream as the process ends (after 3.1.0): ExitProcess has ended the
+  callback thread by then, and the wait for the last callbacks never did; it ends with that thread.
+  `wotest.exe exit`.
+
 #### waveOut tests
 
 - `tests/test_wavecore.c`: buffers back to back, a write to an idle device, reset, pause and restart to the frame
@@ -963,6 +974,14 @@ the start of a file no longer spoils its first line.
   sinc fitted to kmixer's filter within 0.3 dB, not its table, built only once `midisynth=xp` asks for it). The
   tester heard that 1 to 7 dB at 9 to 11 kHz as "less bright". Vista's and later's audio engine is duller still
   there (Windows 7 and 10: −4 dB at 9 to 10 kHz, −11 at 10 to 10.5), so `vista` keeps reAL's.
+
+- midiStream's callbacks (after 3.1.0): the stream's thread sends those that fall due together one after the other. A stream
+  closed from the first of them had the rest sent after MOM_CLOSE, with what the game had freed; they go out before it now.
+  midiStreamStop and midiOutReset return once the callbacks already begun are through (two seconds at most, as the close),
+  as a game may free its buffers then. A buffer queued again from a MOM_DONE of the close is refused, where it never came
+  back. A stream whose thread cannot be started is not opened. `streamtest.exe close`.
+- The jump into a hooked function's start goes in whole (after 3.1.0, `rl_hotpatch`): it was written in two pieces, and a
+  thread that called the function in between jumped somewhere else. With `dsound.dll` loaded late, music may be playing.
 
 #### `midisynth=xp` without the limiter
 

@@ -72,6 +72,7 @@ through the newest of those with `cmss=off`, `cmss=on` and `cmssintensity=-100`.
   ALchemy's DLL, see [tools/re/README.md](../tools/re/README.md).
 - `tests/san.sh` builds the native tests under AddressSanitizer and UndefinedBehaviorSanitizer and runs them with the
   fuzzers `fuzz_eax4`, `fuzz_dsfx` and `fuzz_hrtf` (`FUZZ_SEED` picks other seeds; `HOST_CC`, `M32=1`).
+- `tests/test_install.sh` runs `install.sh` on made-up prefixes with a stand-in for Wine (`build.sh` runs it too).
 - `UBSAN=1 ./build.sh` makes DLLs with UBSan for the suites under Wine. An AddressSanitizer DLL doesn't run there
   ([why](HISTORY.md#after-223-the-sanitizers-gaps)).
 
@@ -154,7 +155,9 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
 
 - `wotest.exe` and `wocomp.exe` (compressed formats), with reAL's `winmm.dll` and `dsound.dll` beside them and
   `WINEDLLOVERRIDES="winmm,dsound=n,b"`: what they check is under [waveOut tests](HISTORY.md#waveout-tests) and
-  [compressed formats](HISTORY.md#compressed-formats).
+  [compressed formats](HISTORY.md#compressed-formats). `wotest.exe exit` (with `exitclose.dll` too) leaves closing its stream
+  to a DLL as the process ends.
+- `streamtest.exe` (`midi=on`): a midiStream's events, tempo, positions and callbacks; `close` closes it from a callback.
 - `voltest.exe`: the primary's status, the MIDI volume's sides and the mixer calls, with `cmss=on`, `midi=on`,
   `midireverb=on` and `waveout=on` in `reAL.ini`.
 - `WINEPREFIX=... sh tests/a3d.sh`: A3D. It needs a sound output and a display; the echoes as recorded are checked
