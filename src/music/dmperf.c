@@ -893,6 +893,28 @@ static dm_segstate *primary_at(dm_perf *pf, mtime_t mt)
     return NULL;
 }
 
+/* the walk to the next play marker goes through the primary's repeats: an endless loop with no marker inside is walked to
+ * its last pass, millions of the same, with the lock held.  When the marker asked for at t began a pass, and so did
+ * the one a pass before, no marker was met in between, nor will be in the passes that still have one after them: what is
+ * left to the last pass's start (0: walk on).  Only where every answer comes from this one state */
+typedef struct { dm_segstate *ss; uint32_t loops; } markpass;
+static mtime_t marker_skip(dm_perf *pf, mtime_t t, markpass *last)
+{
+    dm_segstate *ss = pf->lists[3];
+    if (!ss || pf->lists[4] || pf->lists[7] || ss->loopstart < 0 ||
+        ss->loopend <= ss->loopstart || ss->length < ss->loopend) return 0;
+    mtime_t s = t, off;
+    uint32_t loops;
+    if (ss_fold(ss, &s, &off, &loops) || s != ss->loopstart) return 0;
+    const int whole = last->ss == ss && loops == last->loops + 1;
+    last->ss = ss; last->loops = loops;
+    if (!whole) return 0;
+    const mtime_t len = ss->loopend - ss->loopstart;
+    uint32_t k = ss->repeats - loops;
+    if (k > (uint32_t)(0x7fffffff - t) / (uint32_t)len) k = (uint32_t)(0x7fffffff - t) / (uint32_t)len;
+    return (mtime_t)(k * (uint32_t)len);
+}
+
 static mtime_t ss_end(dm_segstate *ss, mtime_t start);
 /* 7730959f: a music time resolved by the flags: the next play marker (DMUS_SEGF_MARKER), the end of the primary
  * segment playing (DMUS_SEGF_SEGMENTEND), else the next grid, beat or measure (only with a primary segment, or
@@ -906,10 +928,13 @@ static mtime_t resolve_mt_ex(dm_perf *pf, mtime_t mt, uint32_t flags, mtime_t *r
         if (perf_getparam(pf, PRM_PLAYMARKER, 0xffffffff, 0, mt, &next, &d) >= 0) {
             mtime_t prev = d + mt, found = next + mt, t = mt;
             int hit = 0;
+            markpass pass = { NULL, 0 };
             while (next) {
                 t += next;
                 if (perf_getparam(pf, PRM_PLAYMARKER, 0xffffffff, 0, t, &next, &d) < 0) break;
                 if (d == 0) { hit = 1; found = t; break; }
+                const mtime_t skip = next ? marker_skip(pf, t, &pass) : 0;
+                if (skip) next = skip;
             }
             if (res) { *res = found - prev; return found; }
             if (hit) return found;

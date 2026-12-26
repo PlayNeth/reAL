@@ -1760,7 +1760,9 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
     next beat's time wrapped. Each round queued a message, with the engine lock held, until memory ran out. They stop at
     the last beat there is, with the fixes or without (time signature and style tracks). The file fuzzer had not asked for
     notifications; it does now.
-  - `tests/test_perf.c --self`.
+  - `DMUS_SEGF_MARKER` against an endless loop with no play marker inside walked every repeat with the lock held (0.03 s
+    for a loop of a 4/4 measure, 1.9 s for 24 ticks). The passes that are alike are left out; the time found is the same.
+  - `tests/test_perf.c --self` checks both.
 
 #### Wave files with repeats
 

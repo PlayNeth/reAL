@@ -278,6 +278,72 @@ static int self_closed(void)
     return !ok;
 }
 
+/* the next play marker (DMUS_SEGF_MARKER) against a walk of every repeat: the passes left out may not change it */
+static dm_track *marker_track(int n, int span)
+{
+    static const dm_guid mk = { 0x55a8fd00, 0x4288, 0x11d3, { 0x9b, 0xd1, 0x8a, 0x0d, 0x61, 0xc8, 0x88, 0x35 } };
+    uint8_t b[12 + 8 + 4 + 4 * 3] = "LIST....MARKplay....\4";
+    uint32_t v[3], sz = 4 + 4 * n, all = 12 + sz;
+    for (int i = 0; i < n; i++) v[i] = (uint32_t)(rand() % span);
+    for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) if (v[j] < v[i]) { uint32_t x = v[i]; v[i] = v[j]; v[j] = x; }
+    memcpy(b + 4, &all, 4); memcpy(b + 16, &sz, 4); memcpy(b + 24, v, 4 * n);
+    dm_track *t = dm_track_create(&mk);
+    dm_track_load_chunk(t, b, 24 + 4 * n, NULL);
+    return t;
+}
+static dm_segment *marker_segment(void)
+{
+    dm_segment *s = dm_segment_new();
+    s->length = 1500 + rand() % 3000;
+    if (rand() % 3) {
+        s->loopstart = rand() % 700; s->loopend = s->loopstart + 24 + rand() % 700;
+        s->repeats = 1 + rand() % 60;
+    }
+    if (rand() % 4 == 0) s->playstart = rand() % 600;
+    dm_segment_insert_track(s, marker_track(rand() % 4, s->length), 0, 1, 0x38, 0);
+    return s;
+}
+static mtime_t marker_walk(dm_perf *pf, mtime_t mt)
+{
+    mtime_t next = 0, d = 0, t = mt;
+    if (dm_perf_getparam(pf, PRM_PLAYMARKER, 0, 0xffffffff, 0, mt, &next, &d) < 0) return mt;
+    while (next) {
+        t += next;
+        if (dm_perf_getparam(pf, PRM_PLAYMARKER, 0, 0xffffffff, 0, t, &next, &d) < 0) break;
+        if (d == 0) return t;
+    }
+    return mt;
+}
+static int self_markers(void)
+{
+    int bad = 0, moved = 0;
+    srand(1);
+    for (int i = 0; i < 400 && !bad; i++) {
+        dm_perf *pf = self_perf(i & 1 ? 0x7f : 0, NULL);
+        dm_segment *s[3];
+        for (int k = 0; k < 3; k++) s[k] = marker_segment();
+        dm_segstate *ss[3] = { NULL };
+        dm_perf_play(pf, s[0], 0, 0, NULL, &ss[0]);
+        if (i % 3 == 1) dm_perf_play(pf, s[1], SEGF_QUEUE, 0, NULL, &ss[1]);
+        if (i % 4 >= 2) dm_perf_play(pf, s[2], SEGF_SECONDARY | SEGF_CONTROL, i % 4 == 2 ? 0 : 2000 + rand() % 9000, NULL, &ss[2]);
+        for (int k = 0; k < 6; k++) {
+            self_run(pf, 200 + rand() % 900);
+            const rtime_t rt = g_now + rand() % 20000000;
+            mtime_t mt;
+            rtime_t want;
+            dm_perf_r2m(pf, rt, &mt);
+            const mtime_t w = marker_walk(pf, mt);
+            dm_perf_m2r(pf, w, &want);
+            moved += w != mt;
+            if (dm_perf_resolved_time(pf, rt, SEGF_MARKER | SEGF_REFTIME) != want) bad = i + 1;
+        }
+        for (int k = 0; k < 3; k++) { dm_segstate_release(ss[k]); dm_segment_release(s[k]); }
+        dm_perf_free(pf);
+    }
+    if (bad || moved < 100) { printf("FAIL test_perf: play markers (case %d, %d found)\n", bad, moved); return 1; }
+    return 0;
+}
+
 static int g_st_hits, g_pf_hits;
 static void *st_graph(void *ctx, dm_segstate *ss) { return (void *)1; }
 static void st_graph_rel(void *ctx, void *g) {}
@@ -320,7 +386,7 @@ static int self_test(void)
     dm_segment_release(s7);
     dm_perf_free(pf);
     if (!c1 || !c2) { printf("FAIL test_perf DX6 LAST_TOOL: c1=%d c2=%d\n", c1, c2); return 1; }
-    if (self_beats() || self_closed()) return 1;
+    if (self_beats() || self_closed() || self_markers()) return 1;
     printf("test_perf --self: all passed\n");
     return 0;
 }
