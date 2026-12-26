@@ -68,6 +68,8 @@ void rl_echo_set(rl_echo *e, const rl_echo_to to[RL_ECHOES]);
 /* what the source plays in this period, NULL for nothing.  returns 0 without memory */
 int  rl_echo_feed(rl_echo *e, const rl_echo_out *o, const float *in);
 void rl_echo_run(rl_echo *e, rl_echo_out *o);
+/* tests: 1 damps the echoes one by one, not up to four at once, to compare against */
+extern int rl_echo_one_by_one;
 /* is there more to come without more sound? */
 int  rl_echo_ringing(const rl_echo *e);
 

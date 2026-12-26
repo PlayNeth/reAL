@@ -217,23 +217,54 @@ int rl_echo_feed(rl_echo *e, const rl_echo_out *o, const float *in)
     return 1;
 }
 
-/* n frames of an echo from frame `from` of this period, its level going from g by d a frame */
-static void ray_run(const rl_echo *e, rl_echo_ray *r, rl_echo_out *o, uint32_t from, uint32_t n, float g, float d)
+/* n frames of what an echo repeats, from frame `from` of this period */
+static void ray_read(const rl_echo *e, const rl_echo_ray *r, const rl_echo_out *o, uint32_t from, uint32_t n, float *x)
 {
-    if (!r->n) return;
-    float x[CHUNK];
-    const uint32_t len = fade_len(o), hold = r->hold;
-    r->hold = hold > n ? hold - n : 0;
     const uint32_t at = (e->w - o->frames + from - r->delay) & (e->size - 1), k = e->size - at < n ? e->size - at : n;
     memcpy(x, e->ring + at, k * sizeof(float));
     memcpy(x + k, e->ring, (n - k) * sizeof(float));
-    if (r->a < 1.0f) {
-        float z = r->z;
-        for (uint32_t i = 0; i < n; i++) { z += r->a * (x[i] - z); x[i] = z; }
-        r->z = z;
+}
+/* its low-pass */
+static void ray_damp(rl_echo_ray *r, uint32_t n, float *x)
+{
+    float z = r->z;
+    for (uint32_t i = 0; i < n; i++) { z += r->a * (x[i] - z); x[i] = z; }
+    r->z = z;
+}
+int rl_echo_one_by_one;
+#ifdef __SSE2__
+/* two to four at once, the same to the bit: each sample waits for the one before it, so one alone takes as long as four */
+static void ray_damp4(rl_echo_ray *const *r, float *const *x, uint32_t m, uint32_t n)
+{
+    const uint32_t c = m > 2 ? 2 : 0, d = m > 3 ? 3 : 0;        /* (a place left over does the first one's work again) */
+    float *x0 = x[0], *x1 = x[1], *x2 = x[c], *x3 = x[d], end[4];
+    __m128 z = _mm_setr_ps(r[0]->z, r[1]->z, r[c]->z, r[d]->z);
+    const __m128 a = _mm_setr_ps(r[0]->a, r[1]->a, r[c]->a, r[d]->a);
+    uint32_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        __m128 v0 = _mm_loadu_ps(x0 + i), v1 = _mm_loadu_ps(x1 + i), v2 = _mm_loadu_ps(x2 + i), v3 = _mm_loadu_ps(x3 + i);
+        _MM_TRANSPOSE4_PS(v0, v1, v2, v3);
+        v0 = z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v0, z)));
+        v1 = z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v1, z)));
+        v2 = z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v2, z)));
+        v3 = z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v3, z)));
+        _MM_TRANSPOSE4_PS(v0, v1, v2, v3);
+        _mm_storeu_ps(x0 + i, v0); _mm_storeu_ps(x1 + i, v1); _mm_storeu_ps(x2 + i, v2); _mm_storeu_ps(x3 + i, v3);
     }
+    _mm_storeu_ps(end, z);
+    for (uint32_t k = 0; k < m; k++) { r[k]->z = end[k]; ray_damp(r[k], n - i, x[k] + i); }
+}
+#endif
+/* its silence while it is new */
+static void ray_hold(rl_echo_ray *r, const rl_echo_out *o, uint32_t n, float *x)
+{
+    const uint32_t len = fade_len(o), hold = r->hold;
+    r->hold = hold > n ? hold - n : 0;
     if (hold) for (uint32_t i = 0; i < n; i++) x[i] *= hold > i + len ? 0.0f : hold > i ? 1.0f - (float)(hold - i) / (float)len : 1.0f;
-    if (d != 0.0f || g != 1.0f) for (uint32_t i = 0; i < n; i++) x[i] *= g + d * (float)i;
+}
+/* onto its buses */
+static void ray_add(const rl_echo_ray *r, rl_echo_out *o, uint32_t from, uint32_t n, const float *x)
+{
     for (uint32_t j = 0; j < r->n; j++) {
         float *b = o->bus + (size_t)r->to[j] * o->cap;
         if (!o->used[r->to[j]]) { o->used[r->to[j]] = 1; memset(b, 0, o->frames * sizeof(float)); }
@@ -246,14 +277,51 @@ static void ray_run(const rl_echo *e, rl_echo_ray *r, rl_echo_out *o, uint32_t f
         for (; i < n; i++) b[i] += x[i] * r->w[j];
     }
 }
+/* n frames of an echo that changes in this period, its level going from g by d a frame (or whole: 1, 0) */
+static void ray_fade(const rl_echo *e, rl_echo_ray *r, rl_echo_out *o, uint32_t from, uint32_t n, float g, float d)
+{
+    if (!r->n) return;
+    float x[CHUNK];
+    ray_read(e, r, o, from, n, x);
+    if (r->a < 1.0f) ray_damp(r, n, x);
+    ray_hold(r, o, n, x);
+    if (d != 0.0f) for (uint32_t i = 0; i < n; i++) x[i] *= g + d * (float)i;
+    ray_add(r, o, from, n, x);
+}
+/* the whole period of up to four echoes that stay as they are */
+static void rays_run(const rl_echo *e, rl_echo_ray *const *r, uint32_t m, rl_echo_out *o)
+{
+    float x[4][CHUNK], *dx[4];
+    rl_echo_ray *dr[4];
+    uint32_t dm = 0;
+    for (uint32_t k = 0; k < m; k++) if (r[k]->a < 1.0f) { dr[dm] = r[k]; dx[dm++] = x[k]; }
+    for (uint32_t at = 0, n; at < o->frames; at += n) {
+        n = o->frames - at < CHUNK ? o->frames - at : CHUNK;
+        for (uint32_t k = 0; k < m; k++) ray_read(e, r[k], o, at, n, x[k]);
+#ifdef __SSE2__
+        if (dm > 1 && !rl_echo_one_by_one) ray_damp4(dr, dx, dm, n);
+        else
+#endif
+        for (uint32_t k = 0; k < dm; k++) ray_damp(dr[k], n, dx[k]);
+        for (uint32_t k = 0; k < m; k++) { ray_hold(r[k], o, n, x[k]); ray_add(r[k], o, at, n, x[k]); }     /* (in their order) */
+    }
+}
 
 void rl_echo_run(rl_echo *e, rl_echo_out *o)
 {
     if (!e->ring) return;
     const uint32_t len = fade_len(o);
     const int silent = !rl_echo_ringing(e);
+    rl_echo_ray *still[4];
+    uint32_t m = 0;
     for (int k = 0; k < RL_ECHOES; k++) {
         if (!e->e[k].on && !e->e[k].dirty && !e->e[k].fade) continue;
+        if (!silent && !e->e[k].dirty && !e->e[k].fade) {
+            if (e->e[k].cur.n) still[m++] = &e->e[k].cur;
+            if (m == 4) { rays_run(e, still, m, o); m = 0; }
+            continue;
+        }
+        if (m) { rays_run(e, still, m, o); m = 0; }     /* (those before it first: a sum depends on its order) */
         rl_echo_ray *cur = &e->e[k].cur, *nxt = &e->e[k].nxt;
         for (uint32_t done = 0; done < o->frames; ) {
             if (e->e[k].dirty && !e->e[k].fade) {       /* (one still changing gets there first) */
@@ -275,11 +343,12 @@ void rl_echo_run(rl_echo *e, rl_echo_out *o)
             if (e->e[k].fade) {
                 if (n > e->e[k].fade) n = e->e[k].fade;
                 const float d = 1.0f / (float)len, t = 1.0f - (float)e->e[k].fade * d;
-                ray_run(e, cur, o, done, n, 1.0f - t, -d);
-                ray_run(e, nxt, o, done, n, t, d);
+                ray_fade(e, cur, o, done, n, 1.0f - t, -d);
+                ray_fade(e, nxt, o, done, n, t, d);
                 if (!(e->e[k].fade -= n)) { *cur = *nxt; if (!cur->n && !e->e[k].want.on) e->e[k].on = 0; }
-            } else ray_run(e, cur, o, done, n, 1.0f, 0.0f);
+            } else ray_fade(e, cur, o, done, n, 1.0f, 0.0f);
             done += n;
         }
     }
+    if (m) rays_run(e, still, m, o);
 }

@@ -638,8 +638,9 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
 - Reflections: each polygon the sound is mirrored in, up to 16 a source, looked for every other 33 ms pass. How a card
   plays one is not known, so that part is reAL's own: delay lines with a one-pole low-pass each, crossfaded over 20 ms
   when anything changes, silent for the first 66 ms when new (A3D has its cards mute a new one until the next walk); with an HRTF, into 61 fixed directions that are convolved once for all sources.
-  32 sources of 16 reflections take 8% of a core here, 14% with an HRTF (`build/test_echo bench`), half as much again
-  while all of them change.
+  The low-passes of up to four that stay as they are run at once (SSE2, the same to the bit; those that change are
+  worked out alone). One by one, 32 sources of 16 reflections took 8% of a core here, 14% with an HRTF; now less than
+  half of the one and about three fifths of the other (`build/test_echo bench`).
 - A source goes to its buffer by where it is from A3D's head (head-relative), and a Flush leaves DirectSound3D's
   listener alone: up to 3.1.0 it moved that of the game's own DirectSound3D and EAX sounds, and of two A3D objects the
   last to Flush had it. (A source that starts or stops still commits what the game has deferred, as any 3D buffer's

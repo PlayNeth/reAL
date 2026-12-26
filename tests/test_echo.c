@@ -1,5 +1,6 @@
 /* test_echo - a source's echoes (src/echo.c): each at its time, level, damping and place whatever the period; changes
- * without a step; the tail; another output; every source's together.  `bench`: how long 32 sources of 16 take. */
+ * without a step; damped four at a time as one by one; the tail; another output; every
+ * source's together.  `bench`: how long 32 sources of 16 take. */
 #include "../src/echo.h"
 #include "../src/spatial.h"
 #include <math.h>
@@ -66,6 +67,39 @@ int main(int argc, char **argv)
         CHECK(!rl_echo_ringing(e), "still ringing");
         rl_echo_free(e);
     }
+
+    /* up to four damped at once against one by one: the same to the bit, while they change, come, go and are held back */
+    for (int c = 0; c < 2; c++) {
+        rl_layout l8;
+        rl_layout_init(&l8, c ? RL_LAYOUT_71 : RL_LAYOUT_STEREO);
+        for (int one = 0; one < 2; one++) {
+            float *to = one ? ref : out;
+            memset(to, 0, N * 8 * 4);
+            s_seed = 77 + c;
+            rl_echo_one_by_one = one;
+            rl_echo_out_init(&o, NULL, &l8, 48000);
+            rl_echo *e = rl_echo_new();
+            rl_echo_to t[RL_ECHOES];
+            memset(t, 0, sizeof(t));
+            for (int at = 0, n, p = 0; at < N; at += n, p++) {
+                n = 1 + rnd() % 900;
+                if (n > N - at) n = N - at;
+                if (p % 5 == 0) {
+                    for (int k = 0; k < RL_ECHOES; k++) {
+                        if (rnd() % 3) continue;
+                        put(&t[k], (float)(rnd() % 360), (rnd() % 9600) / 48000.0f, (rnd() % 100) / 100.0f, rnd() % 4 ? (rnd() % 99) / 100.0f : 0);
+                        t[k].on = rnd() % 4 != 0; t[k].id = rnd() % 3; t[k].hold = rnd() % 2 ? 0.02f : 0;
+                    }
+                    rl_echo_set(e, t);
+                }
+                rl_echo_begin(&o, n); rl_echo_feed(e, &o, rnd() % 9 ? in + at : NULL); rl_echo_run(e, &o); rl_echo_end(&o, to + (size_t)at * l8.n);
+            }
+            rl_echo_free(e);
+        }
+        rl_echo_one_by_one = 0;
+        CHECK(!memcmp(out, ref, N * 8 * 4), "%d speakers: four at once are not one by one", (int)l8.n);
+    }
+    rl_echo_out_init(&o, NULL, &st, 48000);
 
     /* a delay longer than all before finds the sound that is that old, and none older than a silence */
     rl_echo_to t[RL_ECHOES];
