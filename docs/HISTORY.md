@@ -138,7 +138,12 @@ rate plays as it is (the same-rate copy, no resampling).
 - The shared stream at another rate than the device's: through Wine, PipeWire switches the device to it when the
   rate is in its allowed rates and nothing else holds the device at another, and resamples otherwise; Windows
   converts (AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM). A rate the device refuses (with or without those flags) falls back
-  to the device's and is not asked for again.
+  to the device's and is not asked for again. After 3.1.0 only once the device's own rate has opened where that one did
+  not (another program holding the device for a moment used to end `outrate=` for the session), and a new default
+  device is asked again.
+- With `fixes`, while no device opens at all (it is unplugged) the sounds play on in time with nothing heard: they end,
+  their notifications come and the cursors move (`reopen` in `src/device.c`; after 3.1.0). They stood still before, as
+  they do with `fixes=false`. What Windows and ALchemy do then was not measured.
 
 ### Inaudible voices
 
@@ -2030,6 +2035,14 @@ isn't the object's changes is changed unconditionally; what a game could see is 
   are flushed as the rest of the log is.
 - **Cheaper, the same output:** the reverb's line wrap, the EAX 4 one-input effects' copy of the bus, script calls
   resolved at load, the composer's valid starts in one walk.
+
+- After 3.1.0:
+  - an EAX 4 slot's reverb goes when the slot takes another effect or none, as the other effects do: it was kept as it
+    stood, and played the rest of its old tail when a reverb was loaded again;
+  - with `fixes`, slot 0's reverb takes the slot's own room again when a game comes back to EAX 4 from another version
+    (whose room the engine they share has). What ALchemy does there is not known;
+  - a device shut down keeps its lock and memory for the next one: a buffer call on one thread while another released
+    the last DirectSound object could take a lock already freed.
 
 #### Resolved since 2.4.0
 

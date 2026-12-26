@@ -126,6 +126,9 @@ void rl_device_eax_use(rl_device *dev, int version)
         dev->eax4_init = TRUE;
         eax4_context_reset(&dev->eax4c);
         eax4_slots_init(dev->eax4s);
+    } else if (g_cfg.fixes) {
+        /* back from another version, whose room slot 0's engine has: the slot's own again (ALchemy: not known) */
+        dev->eax4s[0].reverb.dirty = 0xffffffff;
     }
     dev->reverb_dirty = TRUE;
     update_all_gains(dev);
@@ -864,6 +867,35 @@ fail:
     return FAILED(hr) ? hr : E_FAIL;
 }
 
+/* The output opened again (mixer thread), tried every half second while there is no device.  Meanwhile, with the fixes,
+ * the sounds play on in time with nothing heard: one ends, its notifications come and the cursors move, where a game that
+ * waits for that stood still until there was a device again (what Windows does is not known) */
+static void reopen(rl_device *dev, wasapi_out *w)
+{
+    wasapi_close(w);
+    if (!dev->running || SUCCEEDED(wasapi_open(dev, w))) return;
+    LARGE_INTEGER freq, at, now;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&at);
+    DWORD tried = GetTickCount();
+    while (dev->running) {
+        if (WaitForSingleObject(dev->quit_event, g_cfg.fixes ? 10 : 500) == WAIT_OBJECT_0) return;
+        if (g_cfg.fixes) {
+            const UINT32 step = dev->out_rate / 100 ? dev->out_rate / 100 : 1;
+            QueryPerformanceCounter(&now);
+            /* (the machine asleep, say: that time did not pass for the sounds) */
+            if (now.QuadPart - at.QuadPart > freq.QuadPart) at.QuadPart = now.QuadPart - freq.QuadPart / 100;
+            while (dev->running && (now.QuadPart - at.QuadPart) * dev->out_rate >= step * freq.QuadPart) {
+                mix(dev, step);
+                at.QuadPart += step * freq.QuadPart / dev->out_rate;
+            }
+            if (GetTickCount() - tried < 500) continue;
+        }
+        if (SUCCEEDED(wasapi_open(dev, w))) return;
+        tried = GetTickCount();
+    }
+}
+
 typedef struct { rl_device *dev; HANDLE ready; HRESULT hr; } thread_args;
 
 static DWORD WINAPI render_thread(LPVOID param)
@@ -891,9 +923,7 @@ static DWORD WINAPI render_thread(LPVOID param)
         DWORD r = WaitForMultipleObjects(2, hs, FALSE, 200);
         if (r == WAIT_OBJECT_0) break;
         if (InterlockedExchange(&dev->reopen, 0)) {      /* outrate=game: the game asked for another rate */
-            wasapi_close(&w);
-            while (dev->running && FAILED(wasapi_open(dev, &w)))
-                if (WaitForSingleObject(dev->quit_event, 500) == WAIT_OBJECT_0) break;
+            reopen(dev, &w);
             continue;
         }
 
@@ -905,9 +935,7 @@ static DWORD WINAPI render_thread(LPVOID param)
             LOG_INFO("WASAPI: %s (%08lx), reopening", hr == AUDCLNT_E_DEVICE_INVALIDATED ? "device invalidated" :
                      "the device keeps failing", (unsigned long)hr);
             failures = 0;
-            wasapi_close(&w);
-            while (dev->running && FAILED(wasapi_open(dev, &w)))
-                if (WaitForSingleObject(dev->quit_event, 500) == WAIT_OBJECT_0) break;
+            reopen(dev, &w);
             continue;
         }
         failures = 0;
