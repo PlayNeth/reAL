@@ -395,14 +395,14 @@ static size_t pattern_chunk(uint8_t *b)
     ENDS(pref); ENDS(pttn); ENDS(form);
     return n;
 }
-static int g_notes, g_beats;
+static int g_notes, g_mbeats;
 static void play_ms(dm_perf *pf, int ms)
 {
     for (int i = 0; i < ms; i++) {
         g_now += 10000;
         dm_perf_transport(pf); dm_perf_realtime(pf);
         for (dm_pmsg *m; (m = dm_perf_get_notification(pf)); dm_perf_free_pmsg(pf, m))
-            g_beats += m->nf_guid.d1 == 0xd2ac289a;
+            g_mbeats += m->nf_guid.d1 == 0xd2ac289a;
     }
 }
 static void note_play(void *ctx, const dm_event *ev, int n)
@@ -431,9 +431,9 @@ static int pattern_test(void)
     dm_perf_assign_block(pf, 0, dm_perf_add_port(pf, &po, NULL), 1);
     dm_perf_add_notification_type(pf, &GUID_NOTIFICATION_MEASUREANDBEAT_);
     dm_perf_play(pf, s, 0, 0, NULL, NULL);
-    g_notes = g_beats = 0;
+    g_notes = g_mbeats = 0;
     play_ms(pf, 3000);
-    int ok = g_notes > 3 && g_beats > 3, refs = part->refs;
+    int ok = g_notes > 3 && g_mbeats > 3, refs = part->refs;
     mtime_t len;
     for (int i = 0; i < 100; i++) { dms_patterntrack_set_pattern(t, NULL, src, &len); if (i % 10 == 0) play_ms(pf, 50); }
     play_ms(pf, 1000);                  /* (the state takes the last one) */
@@ -444,9 +444,9 @@ static int pattern_test(void)
     if (dm_track_load_chunk(t, b, n, NULL) < 0) ok = 0;
     T = t->data;
     ok = ok && T->notify && T->seed == 7 && T->tsset && T->tsenabled && T->au_flags == 1 && !T->au_byguid && !T->au_all;
-    g_notes = g_beats = 0;
+    g_notes = g_mbeats = 0;
     play_ms(pf, 3000);
-    ok = ok && g_notes > 3 && g_beats > 3;
+    ok = ok && g_notes > 3 && g_mbeats > 3;
     dm_perf_end_states(pf);
     dm_segment_release(s);
     dm_track_release(t);
