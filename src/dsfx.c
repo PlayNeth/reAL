@@ -1273,6 +1273,7 @@ static void update_params(dsfx *f, int64_t t)
             if (e->s.flags & DSFX_ENVF_CURRENT)
                 for (dsfx_node *o = e->next; o; o = o->next) if (o->s.end <= t) { v0 = o->s.v1; break; }
             v = (e->s.v1 - v0) * x + v0;
+            if (v != v) v = def;        /* (times so far apart that they wrap: the range checks let a NaN through) */
         }
         apply(f, i, &v);
     }

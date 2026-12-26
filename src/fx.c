@@ -316,12 +316,19 @@ static HRESULT WINAPI mo_GetOutputSizeInfo(IMediaObject *i, DWORD s, DWORD *size
 }
 static HRESULT WINAPI mo_GetInputMaxLatency(IMediaObject *i, DWORD s, REFERENCE_TIME *t) { return E_NOTIMPL; }
 static HRESULT WINAPI mo_SetInputMaxLatency(IMediaObject *i, DWORD s, REFERENCE_TIME t) { return E_NOTIMPL; }
+/* (the Waves reverb's works out its coefficients again: at the precision of every other call) */
+static void discontinuity(rl_fx *This)
+{
+    unsigned int cw = rl_fpu_enter();
+    dsfx_discontinuity(This->fx);
+    rl_fpu_leave(cw);
+}
 /* 10005420 -> 10005e50: Discontinuity, and the input buffer let go of */
 static HRESULT WINAPI mo_Flush(IMediaObject *i)
 {
     rl_fx *This = from_mo(i);
     EnterCriticalSection(&This->cs);
-    dsfx_discontinuity(This->fx);
+    discontinuity(This);
     if (This->held) { IMediaBuffer_Release(This->held); This->held = NULL; }
     LeaveCriticalSection(&This->cs);
     return S_OK;
@@ -331,7 +338,7 @@ static HRESULT WINAPI mo_Discontinuity(IMediaObject *i, DWORD s)
     rl_fx *This = from_mo(i);
     if (s) return DMO_E_INVALIDSTREAMINDEX;
     EnterCriticalSection(&This->cs);
-    dsfx_discontinuity(This->fx);
+    discontinuity(This);
     LeaveCriticalSection(&This->cs);
     return S_OK;
 }
@@ -401,7 +408,7 @@ static HRESULT WINAPI mo_ProcessOutput(IMediaObject *i, DWORD f, DWORD n, DMO_OU
         if (p) p += cur;
         max -= cur;
     }
-    if (!This->started) { dsfx_discontinuity(This->fx); This->started = TRUE; }
+    if (!This->started) { discontinuity(This); This->started = TRUE; }
     DWORD ba = This->wf.nBlockAlign, made = 0;
     DWORD frames = This->held ? (This->in_len - This->in_used) / ba : 0;
     if (!frames) hr = S_FALSE;

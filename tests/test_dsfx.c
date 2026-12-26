@@ -72,6 +72,18 @@ static int self_test(void)
 
     if (dsfx_flush_envelope(f, 0, 0, 10000000) < 0 || dsfx_get_param(f, 0) != -1000.0f) fails++;
     dsfx_free(f);
+
+    /* an envelope from so far back that its length wraps: no NaN in the effect (the feedback would keep it) */
+    f = dsfx_new(DSFX_ECHO);
+    seg = (dsfx_envseg){ INT64_MIN + 1, INT64_MAX, 0.0f, 100.0f, DSFX_CURVE_INVSQUARE, 0 };
+    if (!f || dsfx_set_format(f, 3, 1, 44100, 32) < 0 || dsfx_add_envelope(f, 0, 1, &seg) < 0) fails++;
+    float x[64];
+    for (int i = 0; i < 64; i++) x[i] = 0.5f;
+    dsfx_process_at(f, x, 64, 0);
+    int off = 0;
+    for (int i = 0; i < 64; i++) off += !(x[i] >= -1.0f && x[i] <= 1.0f);
+    if (off) { printf("FAIL envelope over all time: %d of 64 samples out of range\n", off); fails++; }
+    dsfx_free(f);
     if (!fails) printf("test_dsfx --self: all passed\n");
     return fails != 0;
 }
