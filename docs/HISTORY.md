@@ -640,11 +640,17 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
   when anything changes, silent for the first 66 ms when new (A3D has its cards mute a new one until the next walk); with an HRTF, into 61 fixed directions that are convolved once for all sources.
   32 sources of 16 reflections take 8% of a core here, 14% with an HRTF (`build/test_echo bench`), half as much again
   while all of them change.
+- A source goes to its buffer by where it is from A3D's head (head-relative), and a Flush leaves DirectSound3D's
+  listener alone: up to 3.1.0 it moved that of the game's own DirectSound3D and EAX sounds, and of two A3D objects the
+  last to Flush had it. (A source that starts or stops still commits what the game has deferred, as any 3D buffer's
+  Play and Stop.) The metre for four or more speakers is A3D's
+  (SetUnitsPerMeter). DSSCL_WRITEPRIMARY does not lose A3D's buffers, which have no Restore. A velocity that is not
+  finite gives no Doppler shift (it gave 100 Hz).
 - `a3dreflections=` scales their level. "Not to reflect" holds for the rest of a Begin block, with the fixes too: Nerf
   Arena Blast gives a wall as one block, small triangles not to reflect first, and with all walls reflecting its weapons
   had far too much echo. Unreal gives each triangle its own block.
 - `tests/a3d.sh` under Wine: the answers, walls, reflections (read from the log at `log=3`, and a click's as recorded), Galaxy's order of calls,
-  and sources released on other threads. `tests/test_echo.c`: the echoes against each worked out one by one.
+  a game's own DirectSound next to it, and sources released on other threads. `tests/test_echo.c`: the echoes against each worked out one by one.
 
 ## Configurator and ini files
 

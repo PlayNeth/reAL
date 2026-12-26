@@ -69,12 +69,11 @@ struct a3d_list {
     BOOL recording, begun, ended, failed, called;
 };
 #define DEPTH 32
+#define BIG 3.4e38f             /* near a float's end: no limit, but finite */
 struct a3d_root {
     const void *vtbl, *vtbl_lst, *vtbl_geom;
     LONG ref;
     IDirectSound *ds;
-    IDirectSoundBuffer *primary;
-    IDirectSound3DListener *lst;
     a3d_source *sources;
     int version;                /* the newest interface asked for: 3 or 4 */
     DWORD features, coop, cs_hand;
@@ -84,6 +83,7 @@ struct a3d_root {
     /* the listener, within its matrix */
     float lpos[3], lvel[3], lfront[3], lup[3], lang[3], lmat[16];
     BOOL by_ang;
+    float head[2][3];           /* front and up at the last Flush that had them */
     /* geometry */
     float stack[DEPTH][16];
     int depth;

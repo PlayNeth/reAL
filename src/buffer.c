@@ -353,7 +353,7 @@ static void route_speakers(rl_buffer *b, BOOL spatial, BOOL use_hrtf, const floa
     float az, el, g[12];
     rl_spatial_direction(&dev->listener, &b->src3d, &az, &el);
     if (az > 180.0f) az -= 360.0f;
-    double dist = (double)rl_spatial_distance(&dev->listener, &b->src3d) * dev->listener.distance_factor;
+    double dist = (double)rl_spatial_distance(&dev->listener, &b->src3d) * (b->is_a3d ? b->a3d_metre : dev->listener.distance_factor);
     rl_speaker_gains3d(lay->mask, lay->n, az, el, dist, g);
     float pl = use_hrtf ? 1.0f : pan[0], pr = use_hrtf ? 1.0f : pan[1];
     memset(v->rt, 0, sizeof(v->rt));

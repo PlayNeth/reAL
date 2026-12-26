@@ -8,6 +8,7 @@
  *   a3dtest.exe [a3dapi.dll] occlude [nocoop]  lists, and walls between a sound and the listener
  *   a3dtest.exe reflect                        walls that send a sound back (reAL's only: they are read in reAL.log, log=3)
  *   a3dtest.exe echo                           a click in a room, over and over: what an echo sounds like, to be recorded
+ *   a3dtest.exe beside                         the game's own DirectSound, and a second A3D object, next to A3D (reAL's only)
  *   a3dtest.exe play [seconds]                 a sound around the listener, as Unreal's Galaxy sets its own up
  *
  * What is not a return value or a getter is read through GetAudibility, a quarter of each ear's gain and half the
@@ -827,6 +828,67 @@ static void galaxy(void)
     ExitProcess(found[0] != found[1]);
 }
 
+/* the game's DirectSound and A3D, neither in the other's way; and a sound that plays at its own rate whatever its velocity */
+static DWORD moved(void *s, int ms)
+{
+    DWORD a = 0, b = 0;
+    CALL(s, SRC_GetWavePosition, P(&a)); Sleep(ms); CALL(s, SRC_GetWavePosition, P(&b));
+    return (b + 88200 - a) % 88200;             /* (source(.., 2): 2 s of 44100 bytes) */
+}
+static void beside(void)
+{
+    int bad = 0;
+#define SAY(what, is) do { const BOOL y_ = (is); printf("  %s: %s\n", what, y_ ? "yes" : "NO"); bad += !y_; } while (0)
+    IDirectSound *ds = NULL;
+    IDirectSoundBuffer *prim = NULL;
+    IDirectSound3DListener *l = NULL;
+    DSBUFFERDESC d = { .dwSize = sizeof(d), .dwFlags = DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRL3D };
+    if (SUCCEEDED(CoCreateInstance(&CLSID_DirectSound, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectSound, (void **)&ds)) &&
+        SUCCEEDED(IDirectSound_Initialize(ds, NULL)) && SUCCEEDED(IDirectSound_CreateSoundBuffer(ds, &d, &prim, NULL)))
+        IDirectSoundBuffer_QueryInterface(prim, &IID_IDirectSound3DListener, (void **)&l);
+    void *other = NULL, *ol = NULL;
+    open_a3d(NULL, &I_A3d4, &other);
+    if (!l || !other || !walls_on(1)) { printf("no DirectSound or no A3D\n"); return; }
+    CALL(other, ROOT_Init, P(NULL), D(0xc2), D(0));
+    CALL(other, 0, P(&I_Listener), P(&ol));
+
+    D3DVECTOR p, f, u;
+    IDirectSound3DListener_SetPosition(l, 10, 20, 30, DS3D_IMMEDIATE);
+    IDirectSound3DListener_SetOrientation(l, 1, 0, 0, 0, 1, 0, DS3D_IMMEDIATE);
+    CALL(g_lst, LST_SetPosition3f, F(1), F(2), F(3));
+    void *s = source(1000, 2);
+    at(s, 1, 2, 5); CALL(s, SRC_Play, D(1));
+    CALL(g_root, ROOT_Flush); CALL(other, ROOT_Flush);
+    IDirectSound3DListener_GetPosition(l, &p);
+    IDirectSound3DListener_GetOrientation(l, &f, &u);
+    SAY("DirectSound's listener stays where it was", p.x == 10 && p.y == 20 && p.z == 30 && f.x == 1 && f.z == 0 && u.y == 1);
+
+    union { DWORD d; float f; } nan = { 0x7fc00000 }, inf = { 0x7f800000 };
+    static const char *const what[3] = { "the sound plays at its rate", "with a velocity of NaN too", "and an infinite one" };
+    for (int k = 0; k < 3; k++) {
+        if (k) CALL(s, SRC_SetVelocity3f, F(k == 1 ? nan.f : inf.f), F(0), F(0));
+        CALL(g_root, ROOT_Flush); Sleep(50);
+        const DWORD n = moved(s, 300);
+        SAY(what[k], n > 6600 && n < 26400);    /* (13230) */
+    }
+    CALL(s, SRC_SetVelocity3f, F(0), F(0), F(0));
+
+    /* the game writes the primary buffer itself: its own buffers are lost, A3D's are not */
+    IDirectSound_SetCooperativeLevel(ds, g_w, DSSCL_WRITEPRIMARY);
+    CALL(g_root, ROOT_Flush);
+    SAY("a sound goes on at DSSCL_WRITEPRIMARY", moved(s, 300) > 0);
+    void *t = source(1000, 2);
+    CALL(t, SRC_Play, D(1)); CALL(g_root, ROOT_Flush); Sleep(50);
+    SAY("one made there plays", moved(t, 300) > 0);
+    IDirectSound_SetCooperativeLevel(ds, g_w, DSSCL_NORMAL);
+    CALL(s, SRC_Stop); CALL(s, SRC_Play, D(1)); CALL(g_root, ROOT_Flush); Sleep(50);
+    SAY("and after it", moved(s, 300) > 0);
+
+    CALL(s, 2); CALL(t, 2); CALL(ol, 2); CALL(other, 2);
+    IDirectSound3DListener_Release(l); IDirectSoundBuffer_Release(prim); IDirectSound_Release(ds);
+    printf("%s\n", bad ? "FAILED" : "ok");
+}
+
 /* sources released on another thread while this one flushes and closes, as Unreal's timer thread does */
 static void *volatile s_give[64];       /* (sources, and from 48 on lists) */
 static volatile LONG s_stop;
@@ -899,9 +961,10 @@ int main(int argc, char **argv)
     const BOOL sing = argc > 1 && !strcmp(argv[1], "play");
     g_nocoop = argc > 1 && !strcmp(argv[argc - 1], "nocoop");
     const BOOL refl = argc > 1 && !strcmp(argv[1], "reflect"), click = argc > 1 && !strcmp(argv[1], "echo");
+    const BOOL two = argc > 1 && !strcmp(argv[1], "beside");
     BOOL walls = FALSE;
     for (int k = 1; k < argc; k++) walls |= !strcmp(argv[k], "occlude");
-    const char *dll = argc > 1 + g_nocoop + walls && !sing && !refl && !click ? argv[1] : NULL;
+    const char *dll = argc > 1 + g_nocoop + walls && !sing && !refl && !click && !two ? argv[1] : NULL;
     g_dll = dll;
     CoInitialize(NULL);
     s_main = GetCurrentThreadId();
@@ -917,11 +980,11 @@ int main(int argc, char **argv)
     HRESULT hr = open_a3d(dll, &I_A3d4, &g_root);
     printf("made %08lx\n", hr);
     if (FAILED(hr) || !g_root) return 1;
-    if (sing) play(argc > 2 ? atoi(argv[2]) : 8); else if (walls) occlude(); else if (refl) reflect(); else if (click) echo(); else compare();
+    if (sing) play(argc > 2 ? atoi(argv[2]) : 8); else if (walls) occlude(); else if (refl) reflect(); else if (click) echo(); else if (two) beside(); else compare();
     if (g_geom) CALL(g_geom, 2);
     if (g_lst) CALL(g_lst, 2);
     printf("released %ld\n", CALL(g_root, 2));
-    if (!sing && !walls && !refl && !click) { orient(dll, 0); orient(dll, 1); }
+    if (!sing && !walls && !refl && !click && !two) { orient(dll, 0); orient(dll, 1); }
     printf("done\n");
     fflush(stdout);
     ExitProcess(0);

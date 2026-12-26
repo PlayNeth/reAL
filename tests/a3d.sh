@@ -13,6 +13,8 @@
 #   mirrors   what walls send back, with the fixes and without, from reAL's log (tests/a3dtest_mirrors.txt)
 #   a3dreflections  half as loud with 50
 #   heard     (with PulseAudio) the echoes of a click as recorded: at their times, after a Stop, a Play and a Release
+#   beside    the game's own DirectSound and a second A3D object next to A3D: its listener, DSSCL_WRITEPRIMARY; and
+#             velocities that are not finite
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
 #   late      DirectSound found by name through COM, as on Windows, and no winmm.dll: A3D not offered at all
@@ -64,6 +66,11 @@ if command -v parec >/dev/null && command -v python3 >/dev/null; then
     done
     [ ! -e "$T/unheard" ]; say heard $?
 else echo "      a3d heard: not run (no parec)"; said=" (but \"heard\" not run: no parec)"; fi
+for v in true false; do
+    put bes$v "a3d=true\nfixes=$v\n"
+    run bes$v beside > "$T/g"; grep -qx ok "$T/g" || { cat "$T/g"; touch "$T/besides"; }
+done
+[ ! -e "$T/besides" ]; say beside $?
 put off 'log=0\n[other.exe]\na3d=true\n'
 run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'

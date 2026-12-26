@@ -343,6 +343,42 @@ static LONGLONG now_us(void)
 
 /* ---------------------------------------------------------------- a frame */
 
+/* what was worked out, to the source's buffer.  at: where it is from the head, as DirectSound's head-relative (x right,
+ * y up, z ahead).  The listener is left alone: the device has one, for the game's own DirectSound3D sounds, and another
+ * A3D object may have its head elsewhere */
+static void source_give(a3d_root *r, a3d_source *s, const float *at, BOOL flat, float gain, float alpha, float dop, BOOL set_echoes)
+{
+    float level = gain;
+    LONG pan = 0;
+    if (s->render & RM_NATIVE) {                                /* two channels straight through: a level for each */
+        const float l = s->pan[0], r2 = s->pan[1], top = l > r2 ? l : r2;
+        level *= top;
+        if (l != r2) pan = l <= 0.0001f * top ? 10000 : r2 <= 0.0001f * top ? -10000 : (LONG)lrintf(2000.0f * log10f(r2 / l));
+    }
+    const LONG vol = !(level > 0.00001f) ? DSBVOLUME_MIN : level >= 1.0f ? 0 : (LONG)lrintf(2000.0f * log10f(level));
+    const float hz = (float)s->fmt.nSamplesPerSec * s->pitch * dop;
+    const DWORD rate = !(hz >= 100.0f) ? 100 : hz > 200000.0f ? 200000 : (DWORD)lrintf(hz);
+    if (vol != s->set_vol) { IDirectSoundBuffer_SetVolume(s->buf, vol); s->set_vol = vol; }
+    if (pan != s->set_pan) { IDirectSoundBuffer_SetPan(s->buf, pan); s->set_pan = pan; }
+    if (rate != s->set_rate) { IDirectSoundBuffer_SetFrequency(s->buf, rate); s->set_rate = rate; }
+    if (s->b3d) {
+        IDirectSound3DBuffer_SetMode(s->b3d, flat ? DS3DMODE_DISABLE : DS3DMODE_HEADRELATIVE, DS3D_DEFERRED);
+        IDirectSound3DBuffer_SetPosition(s->b3d, at[0], at[1], at[2], DS3D_DEFERRED);
+    }
+    rl_buffer *b = rl_buffer_from_iface(s->buf);
+    if (!b) return;
+    rl_device *dev = rl_buffer_lock(b);
+    b->a3d_alpha = alpha;
+    b->a3d_metre = 1.0f / r->units;
+    /* (a sound played again once over: what still sounds of the last time goes on by itself) */
+    if (s->play == P_PENDING && !b->voice.playing && g_cfg.fixes) rl_device_echo_drop(dev, b);
+    if (set_echoes || s->play == P_PENDING) rl_device_echo_set(dev, b, s->echo);
+    b->src3d = b->src3d_pending;            /* (its own only: a commit would take what the game has deferred, too) */
+    b->src3d_dirty = FALSE;
+    rl_buffer_update_gains(b);
+    LeaveCriticalSection(&dev->lock);
+}
+
 /* everything of a source worked out and given to its buffer.  Root locked */
 static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL due)
 {
@@ -396,45 +432,23 @@ static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL du
             vs = vs > lim ? lim : vs < -lim ? -lim : vs;
             vl = vl > lim ? lim : vl < -lim ? -lim : vl;
             if (c != vs) dop = (c - vl) / (c - vs);
+            if (!(dop > 0.0f && dop < BIG)) dop = 1.0f;         /* (a velocity over a time of 0: no shift, not 100 Hz) */
         }
     }
     /* inside the head: both ears alike, wherever it is.  (Aureal's leaves the root's Eq out there: a sound of the
      * listener's own stays clear under water, where the rest is dull) */
     const BOOL inside = d < 0.071f && !(s->render & RM_NATIVE);
-    if (inside) { memcpy(pos, lp, 12); deq = 1.0f; }
+    if (inside) deq = 1.0f;
     float alpha = 1.0f - s->eq_curve * (inside && !g_cfg.fixes ? 1.0f : r->eq_curve) * deq * occ[1];
-    alpha = alpha > 0.99f ? 0.99f : alpha < 0.0f ? 0.0f : alpha;
+    alpha = alpha > 0.0f ? alpha < 0.99f ? alpha : 0.99f : 0.0f;    /* (NaN: 0) */
     const float gain = s->gain * dist * cone * occ[0] * r->out_gain;
     s->alpha = alpha;
     s->audibility = gain * 0.5f + (1.0f - alpha) * 0.5f;
 
-    float level = gain;
-    LONG pan = 0;
-    if (s->render & RM_NATIVE) {                                /* two channels straight through: a level for each */
-        const float l = s->pan[0], r2 = s->pan[1], top = l > r2 ? l : r2;
-        level *= top;
-        if (l != r2) pan = l <= 0.0001f * top ? 10000 : r2 <= 0.0001f * top ? -10000 : (LONG)lrintf(2000.0f * log10f(r2 / l));
-    }
-    const LONG vol = !(level > 0.00001f) ? DSBVOLUME_MIN : level >= 1.0f ? 0 : (LONG)lrintf(2000.0f * log10f(level));
-    float hz = (float)s->fmt.nSamplesPerSec * s->pitch * dop;
-    const DWORD rate = !(hz >= 100.0f) ? 100 : hz > 200000.0f ? 200000 : (DWORD)lrintf(hz);
-    if (vol != s->set_vol) { IDirectSoundBuffer_SetVolume(s->buf, vol); s->set_vol = vol; }
-    if (pan != s->set_pan) { IDirectSoundBuffer_SetPan(s->buf, pan); s->set_pan = pan; }
-    if (rate != s->set_rate) { IDirectSoundBuffer_SetFrequency(s->buf, rate); s->set_rate = rate; }
-    if (s->b3d) {
-        IDirectSound3DBuffer_SetMode(s->b3d, flat ? DS3DMODE_DISABLE : rel ? DS3DMODE_HEADRELATIVE : DS3DMODE_NORMAL, DS3D_DEFERRED);
-        IDirectSound3DBuffer_SetPosition(s->b3d, pos[0], pos[1], pos[2] * zs, DS3D_DEFERRED);
-    }
-    rl_buffer *b = rl_buffer_from_iface(s->buf);
-    if (b) {
-        rl_device *dev = rl_buffer_lock(b);
-        b->a3d_alpha = alpha;
-        /* (a sound played again once over: what still sounds of the last time goes on by itself) */
-        if (s->play == P_PENDING && !b->voice.playing && g_cfg.fixes) rl_device_echo_drop(dev, b);
-        if (set_echoes || s->play == P_PENDING) rl_device_echo_set(dev, b, s->echo);
-        if (!s->b3d) rl_buffer_update_gains(b);                 /* (the others at the commit) */
-        LeaveCriticalSection(&dev->lock);
-    }
+    float at[3] = { 0.0f, 0.0f, 0.0f };
+    if (rel && !inside) set3(at, to[0], to[1], to[2] * zs);
+    else if (!inside) set3(at, dot(to, l->right), dot(to, l->up), dot(to, l->front));
+    source_give(r, s, at, flat, gain, alpha, dop, set_echoes);
 }
 
 static void source_start(a3d_source *s)
@@ -451,36 +465,39 @@ static UINT32 polygons(const a3d_els *g)
     return n;
 }
 
+static BOOL is_unit(const float *v) { const float n = dot(v, v); return n > 0.5f && n < 2.0f; }
+
 void a3d_frame(a3d_root *r)
 {
     const unsigned cw = rl_fpu_enter();
-    const float zs = r->cs_hand ? 1.0f : -1.0f;
     a3d_ears l;
-    float *pos = l.pos, *f = l.front, *u = l.up;
-    xform(r->lmat, r->lpos, 1.0f, pos);
+    const float *pos = l.pos;
+    float *f = l.front, *u = l.up;
+    xform(r->lmat, r->lpos, 1.0f, l.pos);
     xform(r->lmat, r->lvel, 0.0f, l.vel);
     xform(r->lmat, r->lfront, 0.0f, f);
     xform(r->lmat, r->lup, 0.0f, u);
     unit(f); unit(u);
+    if (!is_unit(f) || !is_unit(u)) {                           /* (none, or not finite: the last one) */
+        memcpy(f, r->head[0], sizeof(l.front)); memcpy(u, r->head[1], sizeof(l.up));
+        if (!is_unit(f)) { set3(f, 0.0f, 0.0f, r->cs_hand ? 1.0f : -1.0f); set3(u, 0.0f, 1.0f, 0.0f); }
+    }
+    memcpy(r->head[0], f, sizeof(l.front)); memcpy(r->head[1], u, sizeof(l.up));
     if (r->cs_hand) cross(u, f, l.right); else cross(f, u, l.right);
     unit(l.right);
+    if (!is_unit(l.right)) set3(l.right, 1.0f, 0.0f, 0.0f);     /* (looking along its own up) */
     const LONGLONG t = now_us();
     const float dt = (float)(t - r->t_flush) * 0.000001f;
     if (dt >= 0.0f && dt <= 5.0f) r->dt = dt;                   /* (after a pause: as the frame before) */
     r->t_flush = t;
     const BOOL due = t - r->t_trace >= 33000;
     if (due) r->t_trace = t;
-    if (r->lst) {
-        IDirectSound3DListener_SetPosition(r->lst, pos[0], pos[1], pos[2] * zs, DS3D_DEFERRED);
-        IDirectSound3DListener_SetOrientation(r->lst, f[0], f[1], f[2] * zs, u[0], u[1], u[2] * zs, DS3D_DEFERRED);
-    }
     int n = 0, on = 0;
     for (a3d_source *s = r->sources; s; s = s->next) {
         source_update(r, s, &l, due);
         n++;
         if (s->play) on++;
     }
-    if (r->lst) IDirectSound3DListener_CommitDeferredSettings(r->lst);
     for (a3d_source *s = r->sources; s; s = s->next) source_start(s);
     rl_fpu_leave(cw);
     r->frames++;

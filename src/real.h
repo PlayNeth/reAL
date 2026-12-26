@@ -275,6 +275,7 @@ struct rl_buffer {
     BOOL          listener_ok;      /* the primary: made with CTRL3D (its listener is given only then) */
     BOOL          is_a3d;           /* an A3D source's (a3d.c): a3d_alpha damps its high frequencies, not EAX */
     float         a3d_alpha;        /* the feedback of a one-pole low-pass at 48 kHz, 0 (none) to 0.99 */
+    float         a3d_metre;        /* metres to one of A3D's units */
     rl_echo      *echo;             /* its echoes, once it has had any (the device's: rl_device_echo_drop) */
     BOOL          eax_commit_one;   /* recompute at the next mix (rl_device.eax_commit_some) */
 };

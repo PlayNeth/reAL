@@ -123,6 +123,16 @@ static ULONG WINAPI src_Release(void *p_)
     HeapFree(GetProcessHeap(), 0, s);
     return 0;
 }
+/* a buffer just made is A3D's: EAX and DSSCL_WRITEPRIMARY are nothing to it (an A3D sound has no Restore to come back with) */
+static void source_mark(a3d_source *s)
+{
+    rl_buffer *b = rl_buffer_from_iface(s->buf);
+    if (!b) return;
+    rl_device *dev = rl_buffer_lock(b);
+    b->is_a3d = TRUE;
+    b->lost = FALSE;
+    LeaveCriticalSection(&dev->lock);
+}
 static HRESULT src_alloc(a3d_root *r, a3d_source *s, INT bytes)
 {
     if (bytes < 1) return E_INVALIDARG;
@@ -141,8 +151,7 @@ static HRESULT src_alloc(a3d_root *r, a3d_source *s, INT bytes)
     if (FAILED(IDirectSound_CreateSoundBuffer(r->ds, &d, &s->buf, NULL))) { s->buf = NULL; return ERR(E_CREATEBUF); }
     if (d.dwFlags & DSBCAPS_CTRL3D) IDirectSoundBuffer_QueryInterface(s->buf, &IID_IDirectSound3DBuffer, (void **)&s->b3d);
     s->set_vol = 1; s->set_rate = 0; s->set_pan = 0;
-    rl_buffer *b = rl_buffer_from_iface(s->buf);
-    if (b) b->is_a3d = TRUE;                    /* (not playing yet: nobody reads it) */
+    source_mark(s);
     return S_OK;
 }
 /* a WAVE file in memory: its format and its data */
@@ -349,10 +358,10 @@ static void unangles(const float *f, const float *u, float *a, DWORD left)
     a[2] = side != 0.0f ? atanf(c[1] / side) * d : 0.0f;
 }
 static HRESULT WINAPI src_SetOrientationAngles3f(void *p_, float h, float p, float b)
-{ a3d_source *s = S(p_); set3(s->ang, h, p, b); s->by_ang = TRUE; angles(s->ang, s->front, s->up, s->root ? s->root->cs_hand : 0); return NATIVE_OK; }
+{ SB; set3(s->ang, h, p, b); s->by_ang = TRUE; angles(s->ang, s->front, s->up, r ? r->cs_hand : 0); SE(NATIVE_OK); }
 static HRESULT WINAPI src_GetOrientationAngles3f(void *p_, float *h, float *p, float *b)
-{ a3d_source *s = S(p_); if (!h || !p || !b) return E_POINTER; if (!s->by_ang) unangles(s->front, s->up, s->ang, s->root ? s->root->cs_hand : 0);
-  *h = s->ang[0]; *p = s->ang[1]; *b = s->ang[2]; return S_OK; }
+{ if (!h || !p || !b) return E_POINTER; SB; if (!s->by_ang) unangles(s->front, s->up, s->ang, r ? r->cs_hand : 0);
+  *h = s->ang[0]; *p = s->ang[1]; *b = s->ang[2]; SE(S_OK); }
 static HRESULT WINAPI src_SetOrientationAngles3fv(void *p_, float *v) { return v ? src_SetOrientationAngles3f(p_, v[0], v[1], v[2]) : E_POINTER; }
 static HRESULT WINAPI src_GetOrientationAngles3fv(void *p_, float *v) { return v ? src_GetOrientationAngles3f(p_, v, v + 1, v + 2) : E_POINTER; }
 static HRESULT WINAPI src_SetOrientation6f(void *p_, float a, float b, float c, float d, float e, float f)
@@ -385,7 +394,6 @@ static HRESULT WINAPI src_GetMinMaxDistance(void *p_, float *mn, float *mx, LPDW
 #define NUM(IF, T, NAME, FIELD, LO, HI, RET) \
 static HRESULT WINAPI IF##_Set##NAME(void *p_, float v) { T *s = T##_(p_); if (!(v >= (LO) && v <= (HI))) return E_INVALIDARG; s->FIELD = v; return RET; } \
 static HRESULT WINAPI IF##_Get##NAME(void *p_, float *v) { if (!v) return E_POINTER; *v = T##_(p_)->FIELD; return S_OK; }
-#define BIG 3.4e38f
 NUM(src, a3d_source, Gain, gain, 0.0f, 1.0f, S_OK)
 NUM(src, a3d_source, Pitch, pitch, 0.25f, 4.0f, S_OK)
 NUM(src, a3d_source, DopplerScale, doppler, 0.0f, BIG, NATIVE_OK)
@@ -583,10 +591,8 @@ static void root_close(a3d_root *r)
     r->lists = NULL;
     r->recording = 0;
     els_free(&r->geo); els_free(&r->rec);
-    if (r->lst) IDirectSound3DListener_Release(r->lst);
-    if (r->primary) IDirectSoundBuffer_Release(r->primary);
     if (r->ds) IDirectSound_Release(r->ds);
-    r->lst = NULL; r->primary = NULL; r->ds = NULL;
+    r->ds = NULL;
     LEAVE();
 }
 static ULONG root_release(a3d_root *r)
@@ -680,15 +686,8 @@ static HRESULT WINAPI root_Init(void *p_, GUID *dev, DWORD features, DWORD prefs
     if (SUCCEEDED(hr)) hr = IDirectSound_Initialize(r->ds, NULL);
     if (SUCCEEDED(hr)) {
         IDirectSound_SetCooperativeLevel(r->ds, GetDesktopWindow(), DSSCL_NORMAL);
-        DSBUFFERDESC d;
-        memset(&d, 0, sizeof(d));
-        d.dwSize = sizeof(d);
-        d.dwFlags = DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRL3D;
-        hr = IDirectSound_CreateSoundBuffer(r->ds, &d, &r->primary, NULL);
-    }
-    if (SUCCEEDED(hr)) hr = IDirectSoundBuffer_QueryInterface(r->primary, &IID_IDirectSound3DListener, (void **)&r->lst);
-    if (SUCCEEDED(hr)) r->features = features;
-    else {
+        r->features = features;
+    } else {
         LOG_INFO("A3D: no output (%08lx)", hr);
         root_close(r);
         hr = ERR(23);
@@ -748,8 +747,7 @@ static HRESULT WINAPI root_DuplicateSource(void *p_, void *from, void **out)
         s->occ_rate[0] = s->occ_rate[1] = s->occ_factor = 0.0f; s->occ_list = NULL; s->traces = 0;
         a3d_echoes_off(s); memset(s->wall, 0, sizeof(s->wall)); s->heard[0] = s->heard[1] = 0.0f;
         hr = IDirectSound_DuplicateSoundBuffer(r->ds, o->buf, &s->buf);
-        rl_buffer *b = SUCCEEDED(hr) ? rl_buffer_from_iface(s->buf) : NULL;
-        if (b) b->is_a3d = TRUE;
+        if (SUCCEEDED(hr)) source_mark(s);
         if (SUCCEEDED(hr)) { if (o->b3d) IDirectSoundBuffer_QueryInterface(s->buf, &IID_IDirectSound3DBuffer, (void **)&s->b3d); }
         else { src_Release(s); *out = NULL; hr = ERR(22); }
     }
