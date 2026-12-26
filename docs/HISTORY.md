@@ -1074,6 +1074,9 @@ the start of a file no longer spoils its first line.
   dmsynth's, but never below 0. `test_msynth --self` has it.
 - A damaged SoundFont whose zones multiply (each preset zone meets every zone of its instrument) kept the conversion busy
   for 13 s, holding the collections' lock; past 4 million pairs it is refused. `test_sf2 --self`.
+- The shared reverb of a synth above 67 kHz (InitAudio and CreatePort take up to 96000 Hz) echoed too soon: the delays
+  outgrow the lines dsdmo's Waves reverb has and wrap (the first echo 8 ms on at 96000 Hz, not 32). reDM's has longer
+  ones there with its fixes on (`wavesrev_new_long`); the SetFX effect stays as dsdmo's. `test_wavesrev --self`.
 - An audiopath's send whose target buffer had gone fed whichever buffer took its slot; it plays to nothing now.
 - IDirectSoundConnect::AddSource holds the source while it asks for its format (another thread could remove it).
 - A wave's channels are copied in typed loops at download: 13 ms a minute of 44.1 kHz stereo to 4, under the engine lock.

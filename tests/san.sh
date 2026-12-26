@@ -131,7 +131,7 @@ open(sys.argv[1], 'wb').write(buf)
     for fx in chorus compressor distortion echo flanger gargle i3dl2 parameq wavesreverb; do
         run_san_only "$OUT/test_dsfx" "$fx" "$OUT/tmp/in.raw" "$OUT/tmp/in.raw" 44100 2 16 512
     done
-    "$OUT/test_wavesrev" --help >/dev/null 2>&1 || true
+    "$OUT/test_wavesrev" --self
     "$OUT/test_dsfx" --self
     "$OUT/test_i3dl2"
     "$OUT/test_msynth" --self

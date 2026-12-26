@@ -7,6 +7,9 @@
 typedef struct wavesrev wavesrev;
 
 wavesrev *wavesrev_new(uint32_t rate);
+/* (reAL) with room for the delays above 67 kHz, where dsdmo's wrap: its first echo comes after 8 ms at 96000 Hz, not 32.
+ * For wavesrev_stereo16 only */
+wavesrev *wavesrev_new_long(uint32_t rate);
 void wavesrev_free(wavesrev *w);
 void wavesrev_reset(wavesrev *w);
 /* DSFXWavesReverb: in gain [-96, 0] dB, reverb mix [-96, 0] dB, reverb time [0.001, 3000] ms,

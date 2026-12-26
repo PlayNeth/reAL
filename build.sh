@@ -329,6 +329,7 @@ run "./build/test_dsfx --self"
 run "./build/test_fx --self"
 run "./build/test_msynth --self"
 run "./build/test_sf2 --self"
+run "./build/test_wavesrev --self"
 run "./build/test_perf --self"
 GT=${REAL_GT:-../re/gt}
 if [ -f "$GT/params.bin" ]; then

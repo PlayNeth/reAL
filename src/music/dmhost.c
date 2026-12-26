@@ -620,7 +620,9 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
     if (h->syn) msynth_set_gain(h->syn, 0);
     dls_sink sk = { sink_dl, sink_ul };
     h->dls = dls_port_new(&sk, h);
-    h->rev = wavesrev_new(h->rate);
+    /* fixes of Microsoft's flaws: on, except for comparison runs (REDM_NOFIXES in the environment) */
+    const int fixes = !GetEnvironmentVariableA("REDM_NOFIXES", NULL, 0);
+    h->rev = fixes ? wavesrev_new_long(h->rate) : wavesrev_new(h->rate);
     h->wet_to[0] = h->wet_to[1] = h->wet_at[0] = h->wet_at[1] = 1.0f;
     h->dry = make_buffer(h);
     h->wet = make_buffer(h);
@@ -636,8 +638,6 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
     dm_hostops ho = { host_clock, host_msec, host_signal };
     h->pf = dm_perf_new(&ho, h);
     if (!h->pf) { dm_host_free(h); return NULL; }
-    /* fixes of Microsoft's flaws: on, except for comparison runs (REDM_NOFIXES in the environment) */
-    int fixes = !GetEnvironmentVariableA("REDM_NOFIXES", NULL, 0);
     h->fixes = fixes;
     if (h->pf && fixes) dm_perf_set_fixes(h->pf, DM_FIX_FIRST_TEMPO | DM_FIX_MEASURE_NUMBER | DM_FIX_WAVE_SEEK |
                                           DM_FIX_WAVE_SYNCVAR | DM_FIX_STATE_TRACKCONFIG | DM_FIX_GUARDS |

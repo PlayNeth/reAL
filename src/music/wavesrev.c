@@ -20,10 +20,11 @@ struct wavesrev {
     float f[8]; int32_t k[8];           /* +0x4c..+0x88: pairs (float, Q15) */
     float fnorm; int32_t knorm;         /* +0x8c +0x90 */
     float ingain, mix, time, hfratio;
-    uint32_t *mem;                      /* 0x14008 bytes: two positions, 4 x 4096 delay, 2 x 2048 x 2 all-pass */
+    uint32_t *mem;                      /* 0x14008 bytes: two positions, 4 x 4096 delay, 2 x 1024 x 2 all-pass */
+    int longlines;                      /* reAL: each line twice as long (wavesrev_new_long) */
 };
 
-#define MEM_WORDS (0x14008 / 4)
+#define MEM_WORDS(w) (0x14008 / 4 * ((w)->longlines ? 2 : 1))
 
 static int32_t q15(float x)                      /* 10002eb0 */
 {
@@ -96,11 +97,13 @@ static void init(wavesrev *w, float rate)
     setup(w, 0.0f, -10.0f, 1000.0f, 0.001f);
 }
 
-wavesrev *wavesrev_new(uint32_t rate)
+static wavesrev *make(uint32_t rate, int longer)
 {
     wavesrev *w = calloc(1, sizeof(*w));
     if (!w) return NULL;
-    w->mem = calloc(MEM_WORDS, 4);
+    /* (the longest delay reaches 4096 frames at 67 kHz, the longest all-pass 1024 at 68: 0.0608 and 0.0149 s) */
+    w->longlines = longer && rate > 67000;
+    w->mem = calloc(MEM_WORDS(w), 4);
     if (!w->mem) { free(w); return NULL; }
     w->ingain = 0.0f; w->mix = 0.0f; w->time = 1000.0f; w->hfratio = 0.001f;
     init(w, (float)rate);
@@ -108,11 +111,14 @@ wavesrev *wavesrev_new(uint32_t rate)
     return w;
 }
 
+wavesrev *wavesrev_new(uint32_t rate) { return make(rate, 0); }
+wavesrev *wavesrev_new_long(uint32_t rate) { return make(rate, 1); }
+
 void wavesrev_free(wavesrev *w) { if (w) { free(w->mem); free(w); } }
 
 void wavesrev_reset(wavesrev *w)
 {
-    memset(w->mem, 0, 0x14008);
+    memset(w->mem, 0, MEM_WORDS(w) * 4);
     init(w, w->rate);
     setup(w, w->ingain, w->mix, w->time, w->hfratio);
 }
@@ -130,33 +136,34 @@ int wavesrev_set(wavesrev *w, float ingain, float mix, float time, float hfratio
 #define SH(x) ((int32_t)(x) >> 15)
 
 /* 10003b30 */
-void wavesrev_stereo16(wavesrev *w, int16_t *buf, uint32_t frames)
+static inline __attribute__((always_inline)) void stereo16(wavesrev *w, int16_t *buf, uint32_t frames, uint32_t dm, uint32_t am)
 {
     uint32_t *B = w->mem;
+    const uint32_t ap0 = dm + 3, ap1 = ap0 + am + 1;        /* the all-passes, after the delays */
     uint32_t pa = B[1], p = B[0];
-    uint32_t i18 = (w->d[0] + 4 + p) & 0x3fff, ic = (w->d[1] + 4 + p) & 0x3fff;
-    uint32_t i1c = (p + w->d[2] + 4) & 0x3fff, i10 = (w->d[3] + p + 4) & 0x3fff;
+    uint32_t i18 = (w->d[0] + 4 + p) & dm, ic = (w->d[1] + 4 + p) & dm;
+    uint32_t i1c = (p + w->d[2] + 4) & dm, i10 = (w->d[3] + p + 4) & dm;
     uint32_t L54 = i10 + 5, L44 = ic + 3;
     for (uint32_t n = 0; n < frames; n++) {
         uint32_t L40 = i18 + 2, L4c = i1c + 4;
-        ic = (ic - 4) & 0x3fff; i10 = (i10 - 4) & 0x3fff; i18 = (i18 - 4) & 0x3fff; i1c = (i1c - 4) & 0x3fff;
+        ic = (ic - 4) & dm; i10 = (i10 - 4) & dm; i18 = (i18 - 4) & dm; i1c = (i1c - 4) & dm;
         int32_t x0 = buf[2 * n], x1 = buf[2 * n + 1];
         int32_t kdry = w->kdry;
         int32_t a0 = SH(MUL(w->kwet, x0)), a1 = SH(MUL(w->kwet, x1));
         int32_t g = w->kap;
-        uint32_t q = pa & 0x7ff, r = ((w->ap[0] + pa) & 0x7ff) + 0x4002;
+        uint32_t q = pa & am, r = ((w->ap[0] + pa) & am) + ap0;
         int32_t u8 = SH(MUL(B[ic + 3], g) + MUL(B[r], w->ka0));
         int32_t u10 = SH(MUL(B[r + 1], w->ka0) - MUL(B[i18 + 2], g));
-        B[q + 0x4002] = (uint32_t)(SH(MUL(u10, g)) + (int32_t)B[i18 + 2]);
-        B[q + 0x4003] = (uint32_t)((int32_t)B[ic + 3] - SH(MUL(u8, g)));
+        B[q + ap0] = (uint32_t)(SH(MUL(u10, g)) + (int32_t)B[i18 + 2]);
+        B[q + ap0 + 1] = (uint32_t)((int32_t)B[ic + 3] - SH(MUL(u8, g)));
         B[i18 + 2] = (uint32_t)u8;
         B[ic + 3] = (uint32_t)u10;
         g = w->kap;
-        r = ((w->ap[1] + pa) & 0x7ff) + 0x4802;
+        r = ((w->ap[1] + pa) & am) + ap1;
         u8 = SH(MUL(B[i10 + 5], g) + MUL(B[r], w->ka1));
         u10 = SH(MUL(B[r + 1], w->ka1) - MUL(B[i1c + 4], g));
-        B[q + 0x4802] = (uint32_t)(SH(MUL(u10, g)) + (int32_t)B[i1c + 4]);
-        B[q + 0x4803] = (uint32_t)((int32_t)B[i10 + 5] - SH(MUL(u8, g)));
+        B[q + ap1] = (uint32_t)(SH(MUL(u10, g)) + (int32_t)B[i1c + 4]);
+        B[q + ap1 + 1] = (uint32_t)((int32_t)B[i10 + 5] - SH(MUL(u8, g)));
         B[i1c + 4] = (uint32_t)u8;
         B[i10 + 5] = (uint32_t)u10;
         int32_t o0 = SH(MUL(kdry, x0)) + (int32_t)B[i1c + 4] + (int32_t)B[i18 + 2];
@@ -167,14 +174,19 @@ void wavesrev_stereo16(wavesrev *w, int16_t *buf, uint32_t frames)
         B[P + 2] = (uint32_t)(SH(MUL(w->k[5], B[L4c]) + MUL(w->k[4], B[i1c + 4])) - a1);
         uint32_t v = B[L54];
         L54 = i10 + 5;
-        pa = (pa - 2) & 0x7ff;
+        pa = (pa - 2) & am;
         B[P + 3] = (uint32_t)(SH(MUL(w->k[7], v) + MUL(w->k[6], B[L54])) + a0);
-        p = (p - 4) & 0x3fff;
+        p = (p - 4) & dm;
         buf[2 * n] = (int16_t)(o0 >= 0x8000 ? 0x7fff : o0 < -0x8000 ? -0x8000 : o0);
         buf[2 * n + 1] = (int16_t)(o1 >= 0x8000 ? 0x7fff : o1 < -0x8000 ? -0x8000 : o1);
         L44 = ic + 3;
     }
     B[1] = pa; B[0] = p;
+}
+void wavesrev_stereo16(wavesrev *w, int16_t *buf, uint32_t frames)
+{
+    if (w->longlines) stereo16(w, buf, frames, 0x7fff, 0xfff);
+    else stereo16(w, buf, frames, 0x3fff, 0x7ff);
 }
 
 /* 10003770 */
