@@ -5,6 +5,7 @@
 #include "../src/eax.h"
 #include "../src/spatial.h"
 #include "../src/reverb.h"
+#include "../src/dsp_util.h"
 #include <stdlib.h>
 #include <math.h>
 #include <stdio.h>
@@ -688,6 +689,56 @@ static void test_notify_last_pass(void)
     CHECK(!v.playing && fired[1] && fired[2] && fired[3] == 1);
 }
 
+static int not_finite(const float *x, int n)
+{
+    int bad = 0;
+    for (int i = 0; i < n; i++) bad += !rl_isfinite_f(x[i]);
+    return bad;
+}
+/* one bad sample in a float buffer: nothing of it stays, in the filters, the sends, CMSS-3D, or the filter's replay for
+ * a voice back from silence.  With the fixes off it gets through, as it did */
+static void test_bad_sample(void)
+{
+    static const uint32_t bits[4] = { 0x7fc00000u, 0x7f800000u, 0xff7fffffu, 0x7f000000u };
+    enum { N = 4800 };
+    static float data[N * 6], out[960], bus[480];
+    for (int kind = 0; kind < 4; kind++)            /* mono, CMSS-3D, six channels, muted while it passes */
+        for (int b = 0; b < 4; b++) {
+            const int ch = kind == 1 ? 2 : kind == 2 ? 6 : 1;
+            for (int i = 0; i < N * ch; i++) data[i] = 0.3f * sinf(i * 0.05f);
+            memcpy(&data[1000 * ch], &bits[b], 4);
+            rl_voice v = make_voice(1);
+            v.data = (const uint8_t *)data; v.size = sizeof(float) * N * ch; v.channels = ch; v.block = 4 * ch; v.sfmt = RL_F32;
+            v.rate = 44100; v.interp = RL_INTERP_SINC;
+            v.lp_a = 0.4f; v.send_lp_a[0] = 0.3f; v.send_gain[0] = v.cur_send[0] = 0.5f;
+            if (kind == 1) {
+                v.cmss = rl_cmss3_create(48000, 0x33, 0);
+                for (int k = 0; k < 12; k++) v.cmss_idx[k] = k < 2 ? k : -1;
+            }
+            v.mc_lfe = -1;
+            if (kind == 2) { v.mc_on = 1; for (int k = 0; k < 6; k++) v.mc[k][k & 1] = 0.5f; }
+            if (kind == 3) v.gain[0] = v.gain[1] = v.cur_gain[0] = v.cur_gain[1] = v.send_gain[0] = v.cur_send[0] = 0.0f;
+            float *sends[RL_SENDS] = { bus }, most = 0.0f;
+            int bad = 0;
+            for (int k = 0; k < 20; k++) {
+                if (kind == 3 && k == 3) v.gain[0] = v.gain[1] = 1.0f;
+                memset(out, 0, sizeof(out)); memset(bus, 0, sizeof(bus));
+                rl_voice_mix_n(&v, out, 2, sends, 480, 48000, NULL);
+                bad += not_finite(out, 960) + not_finite(bus, 480);
+                for (int i = 0; i < 960; i++) if (fabsf(out[i]) > most) most = fabsf(out[i]);
+            }
+            CHECK(!bad && most > 0.1f && most < 2.0f);
+            rl_cmss3_destroy(v.cmss);
+        }
+    rl_voice v = make_voice(1);
+    v.data = (const uint8_t *)data; v.size = sizeof(float) * N; v.block = 4; v.sfmt = RL_F32;
+    memcpy(&data[10], &bits[0], 4);
+    rl_mix_fixes = 0;
+    rl_voice_mix(&v, out, NULL, 100, 44100, NULL);
+    rl_mix_fixes = 1;
+    CHECK(not_finite(out, 200) > 0);
+}
+
 int main(void)
 {
     test_send();
@@ -707,6 +758,7 @@ int main(void)
     test_notify_loop();
     test_one_shot_end();
     test_notify_last_pass();
+    test_bad_sample();
     test_u8_stereo();
     test_spatial();
     test_mono3d();

@@ -224,6 +224,7 @@ void rl_config_load(void)
     if ((en = GetEnvironmentVariableW(L"REAL_INI", wide, MAX_PATH)) && en < MAX_PATH && load_wide(wide, s_loaded[n], exe_name)) n++;
     if (GetEnvironmentVariableA("REAL_NOFIXES", NULL, 0)) g_cfg.fixes = 0;
     eax4dsp_fixes = eax_fixes = g_cfg.fixes;    /* (the EAX code is built without the config: eax4dsp.h, eax.h) */
+    rl_mix_fixes = g_cfg.fixes;                 /* (and so is the mixer: mixcore.h) */
     if ((en = GetEnvironmentVariableA("REAL_LOG", path, MAX_PATH)) && en < MAX_PATH)
         g_cfg.log_level = clampi(atoi(path), 0, 3);
 

@@ -129,6 +129,11 @@ void rl_mix_prepare_interp(int interp);
 /* tests: 1 mixes inaudible voices in full (as before reAL skipped them), to compare against */
 extern int rl_mix_no_idle;
 
+/* 1 (default): what comes of a float source, resampled, that is not finite, or 2^20 and above, plays as silence.  It would
+ * stay for good in the filters, CMSS-3D and the reverb, and the limiter silences a mix that is no number: every sound with
+ * it */
+extern int rl_mix_fixes;
+
 /* Start playing (snaps smoothed gains to target if the voice was stopped). */
 void rl_voice_start(rl_voice *v);
 

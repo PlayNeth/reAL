@@ -574,6 +574,28 @@ static __attribute__((noinline)) void wrap_more(uint64_t *pos, uint64_t end, uin
     *wraps += (uint32_t)w;
 }
 
+static inline int bad_sample(float f)       /* (by its bits: fast math folds the comparisons) */
+{
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    __asm__("" : "+r"(u));
+    return (u & 0x7fffffffu) >= 0x49800000u;
+}
+static void drop_bad(float *x, uint32_t n)
+{
+    uint32_t i = 0;
+#ifdef __SSE2__
+    const __m128i mag = _mm_set1_epi32(0x7fffffff), lim = _mm_set1_epi32(0x49800000);
+    for (; i + 4 <= n; i += 4) {
+        const __m128i v = _mm_loadu_si128((const __m128i *)(const void *)(x + i));
+        _mm_storeu_si128((__m128i *)(void *)(x + i), _mm_and_si128(v, _mm_cmplt_epi32(_mm_and_si128(v, mag), lim)));
+    }
+#endif
+    for (; i < n; i++) if (bad_sample(x[i])) x[i] = 0.0f;
+}
+/* whether a voice's samples have to be looked at (rl_mix_fixes) */
+static inline int may_be_bad(const rl_voice *v) { return v->sfmt == RL_F32 && rl_mix_fixes; }
+
 /* source frames at pos, pos + step, ... into l[] and r[] (mono sources: r = l); a one-shot that reaches its
  * end stops after that frame (*ended set) */
 static uint32_t render_src(const rl_voice *v, const sinc_tab *kt, uint64_t *ppos, uint64_t step, uint64_t end,
@@ -657,6 +679,7 @@ static uint32_t render_src(const rl_voice *v, const sinc_tab *kt, uint64_t *ppos
  * mix runs whatever the gains, then has the crossfaded signal to follow, which resume_filter does not replay.
  * (mono: only gain[0] reaches the output, the HRTF path.) */
 int rl_mix_no_idle;
+int rl_mix_fixes = 1;
 
 static int voice_inaudible(const rl_voice *v, float *const *sends, int mono)
 {
@@ -740,6 +763,7 @@ static void resume_filter(const rl_voice *v, const sinc_tab *kt, uint64_t step, 
         float l, r;
         if (kt) read_sinc(v, kt, p, nframes, &l, &r);
         else read_at(v, p, nframes, &l, &r);
+        if (may_be_bad(v)) { if (bad_sample(l)) l = 0.0f; if (bad_sample(r)) r = 0.0f; }
         if (v->mono3d) l = r = 0.5f * (l + r);      /* (as the mix: a positioned stereo voice plays its mean) */
         *z0 += la * (l - *z0);
         *z1 += la * (r - *z1);
@@ -852,6 +876,7 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
             v->xfade_left--;
         }
 
+        if (may_be_bad(v)) { drop_bad(L, n); drop_bad(R, n); }
         if (v->mono3d) {
             uint32_t i = 0;
 #ifdef __SSE2__
@@ -1144,7 +1169,7 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     const sinc_tab *kt = voice_table(v, step);
     uint32_t wraps = 0;
     int stopped = 0;
-    const int nch = v->channels > RL_MAXOUT ? RL_MAXOUT : v->channels;
+    const int nch = v->channels > RL_MAXOUT ? RL_MAXOUT : v->channels, check = may_be_bad(v);
     const uint32_t no = nout > RL_MAXOUT ? RL_MAXOUT : nout;
 
     uint32_t ramp = out_rate / 200;
@@ -1186,6 +1211,7 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
             if (v->xfade_pos >= end && v->looping) v->xfade_pos %= end;
             v->xfade_left--;
         }
+        if (check) for (int c = 0; c < nch; c++) if (bad_sample(x[c])) x[c] = 0.0f;
         if (ns) {
             float m = 0.0f;
             for (int c = 0; c < nch; c++) m += x[c];
