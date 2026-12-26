@@ -1288,6 +1288,10 @@ the start of a file no longer spoils its first line.
   flag, so every item is released). A segment's embedded container is loaded through the loader while the
   segment loads and let go of afterwards (dmime 77313c61).
 - A let-go-of entry stays in its class while it has a place to load from or a name (dmloader's 0xc14 mask).
+- An object that fails to load after content that refers back to it (a script of a language there is no engine for, with a
+  segment whose script track calls it) was freed while the content's entry still listed it, and the next ClearCache or
+  the loader's last Release read it. dmloader does the same (77384ad1). reAL takes the entry out of every such list first
+  (`entry_forget`; `scrtest <dir> cycle`, run by `tests/dsreg.sh`).
 
 #### Locks
 
@@ -1303,6 +1307,10 @@ the start of a file no longer spoils its first line.
       effects' IMediaParams, audiopaths) are released once this thread's outermost hold ends
       (`dm_host_release_later`).
   - A script's Zombie takes the script's lock, so it waits for a routine running on another thread.
+  - A script's Init asks again under the script's lock whether it was done: a script track starting and the game's own
+    Init at once did it twice, and the performance was never let go of.
+  - A segment state's GetObjectInPath holds the state's audiopath while it asks it: a segment ending just then let it go
+    on the transport thread.
 - A track loaded again while it plays: the states playing it end their state on the old data and start a new
   one on the new data, which seeks to where they are (dmime's tracks re-seek when their validate count changes).
   Before, the old data was freed under them.

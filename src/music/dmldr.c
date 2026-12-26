@@ -394,6 +394,15 @@ static void class_remove(lclass *c, lentry *which)
     }
     c->ecur = NULL;
 }
+/* reAL: an entry about to be freed taken out of what refers to it.  An object whose content refers back to it (a script
+ * and a segment with a script track calling it) is among the content's children before its own Load is through; when
+ * that fails, dmloader deletes the entry and leaves it there, for the next ClearCache to walk into */
+static void entry_forget(loader *L, lentry *e)
+{
+    entry_drop_kid(L->root, e);
+    for (lentry *g = L->garbage; g; g = g->next) entry_drop_kid(g, e);
+    for (lclass *c = L->classes; c; c = c->next) for (lentry *x = c->list; x; x = x->next) entry_drop_kid(x, e);
+}
 static void class_free(lclass *c)               /* 7738514e */
 {
     while (c->list) { lentry *e = c->list; c->list = e->next; entry_free(NULL, e); }
@@ -1058,6 +1067,7 @@ static HRESULT getobject(IDirectMusicLoader8 *i, DMUS_OBJECTDESC *desc, REFIID i
     if (FAILED(hr)) {
         ldr_drop(L, obj, FALSE); obj = NULL;
 fail:
+        entry_forget(L, e);
         class_remove(c, e);
         if (D.valid & DMUS_OBJ_URL) hr = E_LDR_FORMATNOTSUPPORTED;
         goto done;

@@ -777,6 +777,19 @@ End Sub
     files['empty.sgt'] = tseg('8f6d1a10-1700-4000-8000-000000000008', 'empty', [], BAR)
     return files
 
+def case_scriptcycle(out):
+    """scripts whose content, a segment with a script track, calls them (tests/scrtest.c cycle): of no known language and
+    without source, which fail to load after their content, and one that loads"""
+    def cyc(k, name, source, lang='AudioVBScript'):
+        g = Segment('8f6d1a10-1900-4000-8000-00000000000%d' % k, name, BAR)
+        g.tempo([(0, 120.0)])
+        g.scripttrack([(0, 0, 0, name + '.spt', 'One')])
+        return script('8f6d1a10-1900-4000-8000-00000000001%d' % k, name, source,
+                      [(CLSID['segment'], 0, 'Short', g.build())], flags=1, lang=lang)
+    src = 'Sub One\nEnd Sub\n'
+    return {'cyc.spt': cyc(1, 'cyc', src, 'NoSuchLanguage'), 'cycnosrc.spt': cyc(2, 'cycnosrc', None),
+            'cycok.spt': cyc(3, 'cycok', src)}
+
 def case_scriptauto(out):
     """scripts driving segments, segment states, audiopaths and an audiopath configuration (tests/scrtest.c auto)"""
     SEG, CFG = CLSID['segment'], 'ee0b9ca0-a81e-11d3-9bd1-0080c7150a74'
@@ -923,7 +936,7 @@ def case_zombie(out):
     return {'zA.sgt': seg('zA', '8f6d1a10-1500-4000-8000-000000000001', 'zB.sgt'),
             'zB.sgt': seg('zB', '8f6d1a10-1500-4000-8000-000000000002', 'zA.sgt')}
 
-CASES = {'zombie': case_zombie, 'toolgraph': case_toolgraph, 'segpath': case_segpath, 'clocktracks': case_clocktracks, 'scripttrack': case_scripttrack, 'scriptref': case_scriptref, 'scriptauto': case_scriptauto, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
+CASES = {'zombie': case_zombie, 'toolgraph': case_toolgraph, 'segpath': case_segpath, 'clocktracks': case_clocktracks, 'scripttrack': case_scripttrack, 'scriptref': case_scriptref, 'scriptauto': case_scriptauto, 'scriptcycle': case_scriptcycle, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
          'wavemute': case_wavemute, 'seqmute': case_seqmute, 'comstyle': case_comstyle, 'loop': case_loop, 'markers': case_markers, 'dx7': case_dx7, 'twostyles': case_twostyles, 'twots': case_twots, 'mute': case_mute, 'long': case_long,
 'basic': case_basic, 'params': case_params, 'mix1': lambda o: case_mix(o, 1), 'mix2': lambda o: case_mix(o, 2),
          'mix3': lambda o: case_mix(o, 3)}

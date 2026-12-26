@@ -189,9 +189,17 @@ static HRESULT st_getobj_do(IDirectMusicSegmentState8 *i, DWORD pch, DWORD stage
     case DMUS_PATH_PERFORMANCE:
         if (!n && !pch) hr = IDirectMusicPerformance8_QueryInterface(&s->perf->IDirectMusicPerformance8_iface, iid, o);
         break;
-    default:
-        if (s->path) hr = IDirectMusicAudioPath_GetObjectInPath(s->path, pch, stage, buf, g, n, iid, o);
+    default: {
+        /* (held: a state that ends lets its path go on the transport thread, under the lock - tops_state_end) */
+        if (s->perf->host) dm_host_lock(s->perf->host);
+        IDirectMusicAudioPath *a = s->path;
+        if (a) IDirectMusicAudioPath_AddRef(a);
+        if (s->perf->host) dm_host_unlock(s->perf->host);
+        if (!a) break;
+        hr = IDirectMusicAudioPath_GetObjectInPath(a, pch, stage, buf, g, n, iid, o);
+        IDirectMusicAudioPath_Release(a);
         break;
+    }
     }
     return hr;
 }

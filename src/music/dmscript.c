@@ -1581,7 +1581,10 @@ static HRESULT WINAPI sc_init(IDirectMusicScript *i, IDirectMusicPerformance *pe
     if (FAILED(hr)) return hr;
     if (s->perf) { hr = s->perf == p8 ? S_OK : S_FALSE; IDirectMusicPerformance8_Release(p8); return hr; }
     EnterCriticalSection(&s->cs);
-    if (s->synerr) {
+    /* (asked again: another thread - a script track's, starting - may have been in here meanwhile, or a Zombie) */
+    if (s->zombie) hr = S_GC;
+    else if (s->perf) hr = s->perf == p8 ? S_OK : S_FALSE;
+    else if (s->synerr) {
         if (err) {
             if (!s->err.wszSourceFile[0] && s->file) wcopy(s->err.wszSourceFile, s->file, 0x104);
             errinfo_copy(err, &s->err);

@@ -12,6 +12,7 @@ music   | vertest.exe                                                         | 
 music   | lockorder.exe comstyle.sgt trk.sgt                                  | ok: stream load 00000000, play 00000000
 music   | lockorder.exe comstyle.sgt trk.sgt release                          | ok: stream load 00000000, play 00000000
 music   | lockorder.exe comstyle.sgt trkvbs.sgt vbs                           | ok: routine 00000000, release done
+music   | scrtest.exe . cycle                                                 | cycle ok
 music   | multiperf.exe 20 basic.sgt comstyle.sgt mix1.sgt trk.sgt long.sgt   | ok: performances
 music   | lockstress.exe 20 basic.sgt comstyle.sgt mix1.sgt trk.sgt           | ok: loads
 wave,waveout=on | wotest.exe                                                  | == 0 failure(s)

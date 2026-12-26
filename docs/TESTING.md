@@ -100,7 +100,7 @@ These run through `comcmp.sh` too:
 | `waveloop.exe` | [repeats and clock-time segments](HISTORY.md#loops-repeats-and-clock-time-segments-found-with-mutated-files-162-to-220) |
 | `porttest.exe` | [port objects](HISTORY.md#port-objects), the sink, downloads and instruments |
 | `trktest.exe` | [lyrics, triggers](HISTORY.md#lyrics-and-segment-trigger-tracks), parameter control, containers, the loader, [tracks on their own](HISTORY.md#track-objects-on-their-own) |
-| `scrtest.exe <dir>` | scripts: [`lang`, `files`, `ref`](HISTORY.md#scripts-stages-1-and-2-audiovbscript), [`auto`](HISTORY.md#scripts-stage-3-automation-objects), [`ole`, `track`](HISTORY.md#scripts-stage-4-vbscript-jscript-the-script-track) |
+| `scrtest.exe <dir>` | scripts: [`lang`, `files`, `ref`](HISTORY.md#scripts-stages-1-and-2-audiovbscript), [`auto`](HISTORY.md#scripts-stage-3-automation-objects), [`ole`, `track`](HISTORY.md#scripts-stage-4-vbscript-jscript-the-script-track); `cycle` is reAL's own |
 | `styletest.exe`, `stylecom.exe` | [styles](HISTORY.md#styles) |
 | `comptest.exe`, `cmapcom.exe`, `theorytest.exe` | [chord maps and the composer](HISTORY.md#chord-maps-and-the-composer) |
 | `vertest.exe` | [a DirectX 6 segment stays one](HISTORY.md#fixes-for-250-and-251-for-300) |

@@ -6,7 +6,9 @@
  *   scrtest <dir> files    the script files of tools/sty/cases.py's 'script' case: content, file names in errors
  *   scrtest <dir> auto     the 'scriptauto' case: scripts driving segments, states and audiopaths
  *   scrtest <dir> ole      VBScript and JScript
- *   scrtest <dir> track    the 'scripttrack' case: segments with a script track */
+ *   scrtest <dir> track    the 'scripttrack' case: segments with a script track
+ *   scrtest <dir> cycle    the 'scriptcycle' case, reAL's own (Microsoft's loader reads freed memory there): a script that
+ *                          fails to load after its content, a segment calling it; then the cache cleared */
 #define COBJMACROS
 #include <windows.h>
 #include <dmusici.h>
@@ -984,6 +986,31 @@ static void tracktest(void)
     Sleep(200);
 }
 
+/* a script of no known language with a segment in it that calls the script: the segment is loaded, and names the script's
+ * entry in the loader, by the time the script fails.  Then what frees or walks the entries; memory the script's entry had
+ * is written over in between, so that a loader still looking at it goes wrong */
+static void cycletest(void)
+{
+    static void *junk[2000];
+    static const WCHAR *const names[] = { L"cyc.spt", L"cyc.spt", L"cycnosrc.spt" };
+    int bad = 0;
+    for (int k = 0; k < 30; k++) {
+        HRESULT hr;
+        IDirectMusicScript *s = load_file(names[k % 3], &hr);
+        if (s || SUCCEEDED(hr)) { printf("%ls loaded (%08lx)\n", names[k % 3], hr); bad = 1; }
+        if (s) IDirectMusicScript_Release(s);
+        for (int j = 0; j < 2000; j++) if ((junk[j] = malloc(64 + j % 400))) memset(junk[j], 0x55, 64 + j % 400);
+        if (k & 1) IDirectMusicLoader8_CollectGarbage(loader);
+        if (k & 2) IDirectMusicLoader8_ClearCache(loader, &GUID_DirectMusicAllTypes);
+        for (int j = 0; j < 2000; j++) free(junk[j]);
+    }
+    HRESULT hr;
+    IDirectMusicScript *s = load_file(L"cycok.spt", &hr);       /* (and the loader still loads) */
+    if (!s) { printf("cycok.spt %08lx\n", hr); bad = 1; }
+    else IDirectMusicScript_Release(s);
+    printf(bad ? "cycle FAILED\n" : "cycle ok\n");
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) { printf("scrtest <dir> lang|files\n"); return 1; }
@@ -1014,6 +1041,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[2], "auto")) autotest();
     else if (!strcmp(argv[2], "ole")) oletest();
     else if (!strcmp(argv[2], "track")) tracktest();
+    else if (!strcmp(argv[2], "cycle")) cycletest();
     IDirectMusicLoader8_Release(loader);
     IDirectMusicPerformance8_CloseDown(perf);
     IDirectMusicPerformance8_Release(perf);
