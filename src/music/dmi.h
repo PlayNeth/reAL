@@ -244,7 +244,6 @@ typedef struct dm_wave {
     dm_guid guid; int hasguid;
     uint32_t vers[2]; int hasvers;
     char name[64];
-    void *wrapper;                  /* the COM object (weak) */
 } dm_wave;
 /* a compressed format's decoder (the host's ACM): fills ch, rate and bits unless set (the 'wavu' format) */
 typedef int (*dm_wave_decoder)(const uint8_t *wfx, uint32_t wfxlen, const uint8_t *in, uint32_t inlen,

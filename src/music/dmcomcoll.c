@@ -204,10 +204,9 @@ static HRESULT WINAPI colo_parse(IDirectMusicObject *i, LPSTREAM s, LPDMUS_OBJEC
     if (FAILED(IStream_Read(s, h, 12, &got)) || got != 12) return DMUS_E_INVALIDFILE;
     if (memcmp(h, "RIFF", 4) || memcmp(h + 8, "DLS ", 4)) return DMUS_E_NOTADLSCOL;
     /* the collection's header chunks only (an instrument set can be large) */
-    DWORD n = riff_u32(h + 4), cap = 12, len = 12;
-    BYTE *b = malloc(4096);
+    DWORD n = riff_u32(h + 4), cap = 4096, len = 12;
+    BYTE *b = malloc(cap);
     if (!b) return E_OUTOFMEMORY;
-    cap = 4096;
     memcpy(b, h, 12);
     for (ULONGLONG used = 4; used + 8 <= n; ) {
         BYTE ch[8];

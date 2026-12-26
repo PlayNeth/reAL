@@ -89,7 +89,6 @@ static BOOL hold(rm_path *a, rm_buf *b)
 static const GUID RM_GUID_Buffer_Reverb = { 0x186cc541, 0xdb29, 0x11d3, { 0x9b, 0xd1, 0x00, 0x80, 0xc7, 0x15, 0x0a, 0x74 } };
 static const GUID RM_GUID_Buffer_Stereo = { 0x186cc545, 0xdb29, 0x11d3, { 0x9b, 0xd1, 0x00, 0x80, 0xc7, 0x15, 0x0a, 0x74 } };
 static const GUID RM_DS3DALG_NO_VIRTUALIZATION = { 0xc241333f, 0x1c1b, 0x11d2, { 0x94, 0xf5, 0x00, 0xc0, 0x4f, 0xc2, 0x8a, 0xca } };
-static const GUID RM_GUID_DSFX_WAVES = { 0x87fc0268, 0x9a55, 0x4360, { 0x95, 0xaa, 0x00, 0x4a, 0x1d, 0x9d, 0xe2, 0x6c } };
 static const GUID RM_GUID_DSFX_I3DL2 = { 0xef985e71, 0xd5c7, 0x42d4, { 0xba, 0x4d, 0x2d, 0x07, 0x3e, 0x2e, 0x96, 0xf4 } };
 
 /* 7731e70c (any) / 773208c7 (a shared one): a buffer by GUID.  The standard stereo and reverb buffers are the host's
@@ -127,7 +126,7 @@ static HRESULT buf_make(rm_perf *p, apc_buffer *c, rm_bref *ref)
     if (c->flags & DMUS_BUFFERF_DEFINED) {
         int hasfx = 0;
         switch (c->type) {
-        case 1: d.nch = 2; func[0] = DSBUSID_REVERB_SEND; d.nfunc = 1; d.flags = 0x480c0; hasfx = 1; fx.cls = RM_GUID_DSFX_WAVES; break;
+        case 1: d.nch = 2; func[0] = DSBUSID_REVERB_SEND; d.nfunc = 1; d.flags = 0x480c0; hasfx = 1; fx.cls = GUID_DSFX_WAVES_REVERB; break;
         case 2:
             d.nch = 2; d.nfunc = 0; d.flags = 0xa0c0; hasfx = 1; fx.cls = RM_GUID_DSFX_I3DL2;
             break;

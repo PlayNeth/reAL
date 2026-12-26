@@ -10,7 +10,6 @@ static rm_segment *unsafe_segment(IUnknown *u)
 
 #define S_ZOMBIE_SEG ((HRESULT)0x08781216)     /* DMUS_S_GARBAGE_COLLECTED: every method but these, InitPlay and
                                                  * IPersistStream's Save and GetSizeMax */
-static const GUID G_SegObjectP = { 0x6a20c217, 0xeb3e, 0x40ec, { 0x9f, 0x3a, 0x92, 0x05, 0x08, 0x70, 0x2b, 0x5e } };
 static HRESULT WINAPI seg_qi(IDirectMusicSegment8 *i, REFIID riid, void **out)
 {
     rm_segment *s = sgm(i);
@@ -25,7 +24,7 @@ static HRESULT WINAPI seg_qi(IDirectMusicSegment8 *i, REFIID riid, void **out)
     else if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IDirectMusicSegment)) *out = &s->IDirectMusicSegment8_iface;
     else if (IsEqualIID(riid, &IID_IDirectMusicObject)) *out = &s->IDirectMusicObject_iface;
     else if (IsEqualIID(riid, &IID_IPersistStream) || IsEqualIID(riid, &IID_IPersist)) *out = &s->IPersistStream_iface;
-    else if (IsEqualIID(riid, &G_SegObjectP)) *out = &s->IDirectMusicObjectP_iface;
+    else if (IsEqualIID(riid, &RM_IID_ObjectP)) *out = &s->IDirectMusicObjectP_iface;
     else if (IsEqualIID(riid, &IID_IDispatch)) {
         if (!rm_auto_once(&s->autod, (IUnknown *)&s->IDirectMusicSegment8_iface, RM_AUTO_SEGMENT)) { *out = NULL; return E_OUTOFMEMORY; }
         *out = s->autod;
@@ -377,8 +376,6 @@ static HRESULT WINAPI seg_compose(IDirectMusicSegment8 *i, MUSIC_TIME t, IDirect
     LOG_CALL("music: Segment::Compose -> %08x", hr);
     return hr;
 }
-static rm_perf *perf_from_unknown(IUnknown *u);
-static rm_path *unsafe_path(IUnknown *u);
 /* 77312338 / 773123e7: SetParam(GUID_DownloadToAudioPath / GUID_UnloadFromAudioPath) on every track; a segment
  * without such tracks succeeds */
 static HRESULT WINAPI seg_download(IDirectMusicSegment8 *i, IUnknown *target)
@@ -563,10 +560,8 @@ static ULONG WINAPI sgp_addref(IPersistStream *i) { return seg_addref(&sgp(i)->I
 static ULONG WINAPI sgp_release(IPersistStream *i) { return seg_release(&sgp(i)->IDirectMusicSegment8_iface); }
 static HRESULT WINAPI sgp_getclass(IPersistStream *i, CLSID *c) { if (sgp(i)->zombie) return S_ZOMBIE_SEG; if (!c) return E_POINTER; *c = CLSID_DirectMusicSegment; return S_OK; }
 static HRESULT WINAPI sgp_isdirty(IPersistStream *i) { return sgp(i)->zombie ? S_ZOMBIE_SEG : S_FALSE; }   /* 773129ea */
-/* 77314148 / 77312ab9: a segment file's tool graph (a 'DMTG' form in the 'DMSG' form): a new graph loads it (its
- * tools are created by class, so they must be registered) and becomes the segment's; if it fails, so does the
- * segment's Load */
-static IDirectMusicGraph *segment_graph_from_data(const BYTE *b, DWORD n, HRESULT *res)
+/* a segment form's ('DMSG') first RIFF form of the type, as a stream of its own; NULL with *res S_OK for none */
+static IStream *segment_form(const BYTE *b, DWORD n, const char *type, HRESULT *res)
 {
     *res = S_OK;
     if (n < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "DMSG", 4)) return NULL;
@@ -574,56 +569,44 @@ static IDirectMusicGraph *segment_graph_from_data(const BYTE *b, DWORD n, HRESUL
     for (DWORD off = 12; off + 12 <= end; ) {
         DWORD sz = riff_u32(b + off + 4);
         if (sz > end - off - 8) break;          /* (a chunk past the form's end: the last; no wrapping round) */
-        if (!memcmp(b + off, "RIFF", 4) && !memcmp(b + off + 8, "DMTG", 4)) {
-            IDirectMusicGraph *g = NULL;
+        if (!memcmp(b + off, "RIFF", 4) && !memcmp(b + off + 8, type, 4)) {
             HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, 8 + sz);
             IStream *st = NULL;
-            if (!hg || FAILED(rm_graph_create(&IID_IDirectMusicGraph, (void **)&g))) {     /* (out of memory: the Load's) */
-                if (hg) GlobalFree(hg);
-                *res = E_OUTOFMEMORY;
-                return NULL;
-            }
+            if (!hg) { *res = E_OUTOFMEMORY; return NULL; }
             memcpy(GlobalLock(hg), b + off, 8 + sz);
             GlobalUnlock(hg);
-            if (SUCCEEDED(CreateStreamOnHGlobal(hg, TRUE, &st))) {
-                HRESULT hr = rm_graph_load(g, st);
-                if (FAILED(hr)) LOG_INFO("music: a segment's tool graph: Load %08lx", hr);
-                *res = hr;
-                IStream_Release(st);
-            } else { GlobalFree(hg); *res = E_OUTOFMEMORY; }
-            return g;
+            if (FAILED(*res = CreateStreamOnHGlobal(hg, TRUE, &st))) { GlobalFree(hg); return NULL; }
+            return st;
         }
         off += 8 + sz + (sz & 1);
     }
     return NULL;
 }
+/* 77314148 / 77312ab9: a segment file's tool graph (a 'DMTG' form in the 'DMSG' form): a new graph loads it (its
+ * tools are created by class, so they must be registered) and becomes the segment's; if it fails, so does the
+ * segment's Load */
+static IDirectMusicGraph *segment_graph_from_data(const BYTE *b, DWORD n, HRESULT *res)
+{
+    IStream *st = segment_form(b, n, "DMTG", res);
+    IDirectMusicGraph *g = NULL;
+    if (!st) return NULL;
+    if (SUCCEEDED(*res = rm_graph_create(&IID_IDirectMusicGraph, (void **)&g)) && FAILED(*res = rm_graph_load(g, st)))
+        LOG_INFO("music: a segment's tool graph: Load %08lx", *res);
+    IStream_Release(st);
+    return g;
+}
 /* 77312b28: a segment form's audiopath configuration ('DMAP'), made and loaded; NULL with *res S_OK for none */
 static IUnknown *segment_apcfg_from_data(const BYTE *b, DWORD n, HRESULT *res)
 {
-    *res = S_OK;
-    if (n < 12 || memcmp(b, "RIFF", 4) || memcmp(b + 8, "DMSG", 4)) return NULL;
-    DWORD fsz = riff_u32(b + 4), end = fsz > n - 8 ? n : 8 + fsz;
-    for (DWORD off = 12; off + 12 <= end; ) {
-        DWORD sz = riff_u32(b + off + 4);
-        if (sz > end - off - 8) break;
-        if (!memcmp(b + off, "RIFF", 4) && !memcmp(b + off + 8, "DMAP", 4)) {
-            IPersistStream *ps = NULL;
-            IStream *st = NULL;
-            HGLOBAL hg = GlobalAlloc(GMEM_MOVEABLE, 8 + sz);
-            if (!hg) { *res = E_OUTOFMEMORY; return NULL; }
-            if (FAILED(*res = rm_apcfg_create(&IID_IPersistStream, (void **)&ps))) { GlobalFree(hg); return NULL; }
-            memcpy(GlobalLock(hg), b + off, 8 + sz);
-            GlobalUnlock(hg);
-            if (SUCCEEDED(*res = CreateStreamOnHGlobal(hg, TRUE, &st))) {
-                *res = IPersistStream_Load(ps, st);
-                IStream_Release(st);
-            } else GlobalFree(hg);
-            if (FAILED(*res)) { IPersistStream_Release(ps); return NULL; }
-            return (IUnknown *)ps;
-        }
-        off += 8 + sz + (sz & 1);
+    IStream *st = segment_form(b, n, "DMAP", res);
+    IPersistStream *ps = NULL;
+    if (!st) return NULL;
+    if (SUCCEEDED(*res = rm_apcfg_create(&IID_IPersistStream, (void **)&ps)) && FAILED(*res = IPersistStream_Load(ps, st))) {
+        IPersistStream_Release(ps);
+        ps = NULL;
     }
-    return NULL;
+    IStream_Release(st);
+    return (IUnknown *)ps;
 }
 /* 77313c61: a segment form's embedded containers ('DMCN' forms), loaded through the loader from the segment's own
  * stream so that the objects in them can be found while the tracks load; let go of when the segment is loaded */
@@ -793,7 +776,7 @@ static ULONG WINAPI wvo_release(IDirectMusicObject *i)
 {
     rm_wave *w = wvo(i);
     LONG r = InterlockedDecrement(&w->ref);
-    if (!r) { if (w->w) { if (w->w->wrapper == w) w->w->wrapper = NULL; dm_wave_release(w->w); } free(w); }
+    if (!r) { dm_wave_release(w->w); free(w); }
     return r;
 }
 /* 6c782466 */
@@ -868,9 +851,7 @@ static HRESULT WINAPI wvp_load(IPersistStream *i, IStream *st)
     if (!w) return E_INVALIDARG;
     dm_engine_lock();                   /* (loader_getwave reads o->w under it) */
     dm_wave *old = o->w;
-    if (old && old->wrapper == o) old->wrapper = NULL;
     o->w = w;
-    w->wrapper = o;
     wave_desc(o);
     dm_engine_unlock();
     dm_wave_release(old);
@@ -890,7 +871,7 @@ static rm_wave *new_wave(dm_wave *w)
     o->desc.dwSize = sizeof(o->desc);
     o->desc.dwValidData = DMUS_OBJ_CLASS;
     o->desc.guidClass = RM_CLSID_DirectSoundWave;
-    if (w) { o->w = w; w->wrapper = o; wave_desc(o); }
+    if (w) { o->w = w; wave_desc(o); }
     return o;
 }
 

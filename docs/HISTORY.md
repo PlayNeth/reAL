@@ -1613,6 +1613,8 @@ the start of a file no longer spoils its first line.
   the old one's tail: a game queuing its next piece on the "almost end" notification had the two overlap.
 - Stop and StopEx with `DMUS_SEGF_DEFAULT` stop at the segment's default resolution, or the state's segment's
   (7730e143); reDM stopped at once. dmscript's Stop asks for that by default.
+- StopEx takes the low 32 bits of its time as a music time, with DMUS_SEGF_REFTIME too (77304b26 pushes that half and
+  the flags to Stop, 7730e080, which has no test of the flag): so does reDM.
 - StopEx on an audiopath stops the states on it that can be stopped and answers E_INVALIDARG when there was none
   (77304bfb); PlaySegmentEx with an audiopath as pFrom stops them too (it had no effect).
 - The segment state's GetRepeats is the state's own count (773159da: the segment's when it was made, limited so

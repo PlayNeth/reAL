@@ -94,7 +94,6 @@ typedef struct {
     LONG ref;
     dm_audiopath *ap;
     rm_perf *perf;
-    DWORD type, npch;
     /* a path made from a configuration (77320f10): its buffers (+0x58 the top-level ones, +0x54 the ports') */
     BOOL cfg;
     struct rm_bref *top; DWORD ntop;

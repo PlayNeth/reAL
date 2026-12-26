@@ -915,7 +915,6 @@ static HRESULT check_set(exec *x, const VARIANT *v, int set, int off, EXCEPINFO 
     if (!set) return rt_error(ei, 0, L"Type mismatch: '", name_of(x, off), L"'.  Likely cause is missing Set statement.");
     return rt_error(ei, 0, L"Object required: '", name_of(x, off), L"'");
 }
-/* 0040deec (to VT_DISPATCH / VT_UNKNOWN / VT_I4, dmscript's own conversions) */
 /* 0040ddac / 0040de35: dmscript's own VariantClear and VariantCopy (no arrays or references) */
 static HRESULT avs_clear(VARIANT *v)
 {
@@ -940,6 +939,7 @@ HRESULT avs_copy(VARIANT *d, const VARIANT *s)
     *d = *s;
     return S_OK;
 }
+/* 0040deec (to VT_DISPATCH / VT_UNKNOWN / VT_I4, dmscript's own conversions) */
 HRESULT avs_convert(VARIANT *d, VARIANT *s, VARTYPE vt)
 {
     VARTYPE from = V_VT(s);
@@ -1069,7 +1069,7 @@ static HRESULT eval(exec *x, VARIANT *out, int e, EXCEPINFO *ei, int frame);
 
 /* how deep routines (of any script, the calls between scripts included) run on this thread: a script calling
  * itself for ever stops with a runtime error before the thread's stack runs out. A call level's stack use depends
- * on what the routine nests (an If in a Do in a Select ... each a level of run), so the stack is bounded too: the
+ * on what the routine nests (Ifs in Ifs, calls in arguments: each a level of run or eval), so the stack is bounded too: the
  * outermost call notes how low this thread's stack may go, STACKSPARE short of the end of the thread's reserved
  * stack (however large the thread's reserve; FALLBACKSTACK below the outermost call if that cannot be found).  A
  * plain call level takes some 230 to 280 bytes (run, eval, call_do, call_routine) */

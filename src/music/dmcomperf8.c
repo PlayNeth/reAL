@@ -605,6 +605,8 @@ static HRESULT WINAPI pf_playex(IDirectMusicPerformance8 *i, IUnknown *src, WCHA
     IDirectMusicSegmentState_Release(s1);
     return pf_play(p, src, flags & (DMUS_SEGF_SECONDARY | DMUS_SEGF_CONTROL), end, out, NULL, path);
 }
+/* 77304b26: Stop with the time's low 32 bits, a music time whatever the flags say: neither it nor Stop (7730e080) looks
+ * at DMUS_SEGF_REFTIME */
 static HRESULT WINAPI pf_stopex(IDirectMusicPerformance8 *i, IUnknown *obj, __int64 t, DWORD f)
 {
     rm_perf *p = prf(i);
@@ -647,62 +649,21 @@ static rm_buf *path_find(rm_path *a, const rm_pcfg *pc, const GUID *g)
     return buf_find(a->perf, g, FALSE, 0);
 }
 
-/* 77320f10: an audiopath from a configuration: the top-level buffers, then each port configuration's buffers and
- * PChannel maps (77320dd5), then the PChannels (7731f19b): on a port with the audiopath feature, each map's PChannels
- * on its buffers' buses; otherwise the port configuration's PChannels as they are */
-static HRESULT cfg_path(rm_perf *p, apc *c, BOOL act, rm_path **out)
+/* 7731f19b: a configured path's PChannels, its buffers and maps made: on a port with the audiopath feature, each map's
+ * PChannels on its buffers' buses; otherwise the port configuration's PChannels as they are; and the engine's path */
+static HRESULT cfg_pchannels(rm_perf *p, apc *c, rm_path *a, BOOL act)
 {
-    *out = NULL;
-    rm_path *a = calloc(1, sizeof(*a));
-    if (!a) return E_OUTOFMEMORY;
-    a->perf = p; a->cfg = TRUE;
-    HRESULT hr = S_OK;
-    a->top = calloc(c->nbufs + 1, sizeof(rm_bref));
-    a->ports = calloc(c->nports + 1, sizeof(rm_pcfg));
-    if (!a->top || !a->ports) hr = E_OUTOFMEMORY;
-    /* the performance's buffer list and the buffers' counts, under the engine lock (another thread may be making or
-     * letting go of a path) */
-    if (p->host) dm_host_lock(p->host);
-    for (DWORD i = 0; SUCCEEDED(hr) && i < c->nbufs; i++) {
-        hr = buf_make(p, &c->bufs[i], &a->top[a->ntop]);
-        if (SUCCEEDED(hr) && !hold(a, a->top[a->ntop].b)) { buf_release(p, a->top[a->ntop].b); hr = E_OUTOFMEMORY; }
-        if (SUCCEEDED(hr)) a->ntop++;
-    }
-    for (DWORD k = 0; SUCCEEDED(hr) && k < c->nports; k++) {
-        apc_port *cp = &c->ports[k];
-        rm_pcfg *pc = &a->ports[a->nports++];
-        pc->port = cp->h.guidPort; pc->base = cp->h.dwPChannelBase; pc->count = cp->h.dwPChannelCount;
-        pc->bufs = calloc(cp->nbufs + 1, sizeof(rm_bref));
-        pc->maps = calloc(cp->nmaps + 1, sizeof(rm_pmap));
-        if (!pc->bufs || !pc->maps) { hr = E_OUTOFMEMORY; break; }
-        for (DWORD i = 0; SUCCEEDED(hr) && i < cp->nbufs; i++) {
-            hr = buf_make(p, &cp->bufs[i], &pc->bufs[pc->nbufs]);
-            if (SUCCEEDED(hr) && !hold(a, pc->bufs[pc->nbufs].b)) { buf_release(p, pc->bufs[pc->nbufs].b); hr = E_OUTOFMEMORY; }
-            if (SUCCEEDED(hr)) pc->nbufs++;
-        }
-        for (DWORD m = 0; SUCCEEDED(hr) && m < cp->nmaps; m++) {
-            rm_pmap *pm = &pc->maps[pc->nmaps++];
-            pm->base = cp->maps[m].base; pm->count = cp->maps[m].count; pm->nbuf = cp->maps[m].nbuf;
-            if (pm->nbuf > 0xffffu) { pm->nbuf = 0; hr = E_INVALIDARG; break; }   /* (a broken count: nbuf + 1 would wrap) */
-            pm->b = calloc(pm->nbuf + 1, sizeof(rm_buf *));
-            if (!pm->b) { hr = E_OUTOFMEMORY; break; }
-            for (DWORD i = 0; i < pm->nbuf; i++)        /* (a reference the path can't keep is let go: no leak) */
-                if ((pm->b[i] = path_find(a, pc, &cp->maps[m].bufs[i])) && !hold(a, pm->b[i])) { buf_release(p, pm->b[i]); pm->b[i] = NULL; }
-        }
-    }
-    if (p->host) dm_host_unlock(p->host);
-    /* the PChannels */
     ULONGLONG total64 = 0;
     for (DWORD k = 0; k < c->nports; k++) {
         total64 += c->ports[k].h.dwPChannelCount;
         for (DWORD m = 0; m < c->ports[k].nmaps; m++) total64 += c->ports[k].maps[m].count;
     }
-    if (total64 > 0x100000 && SUCCEEDED(hr)) hr = E_INVALIDARG;    /* (broken counts: the arrays below would wrap) */
-    DWORD total = total64 > 0x100000 ? 0 : (DWORD)total64;
+    if (total64 > 0x100000) return E_INVALIDARG;    /* (broken counts: the arrays below would wrap) */
+    DWORD total = (DWORD)total64;
     uint32_t *virt = malloc((total + 1) * sizeof(uint32_t)), *nbus = calloc(total + 1, sizeof(uint32_t));
     uint32_t *buses = calloc(total + 1, 32 * sizeof(uint32_t));
     int *drum = calloc(total + 1, sizeof(int));
-    if (SUCCEEDED(hr) && (!virt || !nbus || !buses || !drum)) hr = E_OUTOFMEMORY;
+    HRESULT hr = !virt || !nbus || !buses || !drum ? E_OUTOFMEMORY : S_OK;
     DWORD n = 0;
     for (DWORD k = 0; SUCCEEDED(hr) && k < c->nports; k++) {
         apc_port *cp = &c->ports[k];
@@ -744,6 +705,53 @@ static HRESULT cfg_path(rm_perf *p, apc *c, BOOL act, rm_path **out)
         if (!a->ap) hr = E_OUTOFMEMORY;
     }
     free(virt); free(nbus); free(buses); free(drum);
+    return hr;
+}
+
+/* 77320f10: an audiopath from a configuration: the top-level buffers, then each port configuration's buffers and
+ * PChannel maps (77320dd5), then the PChannels */
+static HRESULT cfg_path(rm_perf *p, apc *c, BOOL act, rm_path **out)
+{
+    *out = NULL;
+    rm_path *a = calloc(1, sizeof(*a));
+    if (!a) return E_OUTOFMEMORY;
+    a->perf = p; a->cfg = TRUE;
+    HRESULT hr = S_OK;
+    a->top = calloc(c->nbufs + 1, sizeof(rm_bref));
+    a->ports = calloc(c->nports + 1, sizeof(rm_pcfg));
+    if (!a->top || !a->ports) hr = E_OUTOFMEMORY;
+    /* the performance's buffer list and the buffers' counts, under the engine lock (another thread may be making or
+     * letting go of a path) */
+    if (p->host) dm_host_lock(p->host);
+    for (DWORD i = 0; SUCCEEDED(hr) && i < c->nbufs; i++) {
+        hr = buf_make(p, &c->bufs[i], &a->top[a->ntop]);
+        if (SUCCEEDED(hr) && !hold(a, a->top[a->ntop].b)) { buf_release(p, a->top[a->ntop].b); hr = E_OUTOFMEMORY; }
+        if (SUCCEEDED(hr)) a->ntop++;
+    }
+    for (DWORD k = 0; SUCCEEDED(hr) && k < c->nports; k++) {
+        apc_port *cp = &c->ports[k];
+        rm_pcfg *pc = &a->ports[a->nports++];
+        pc->port = cp->h.guidPort; pc->base = cp->h.dwPChannelBase; pc->count = cp->h.dwPChannelCount;
+        pc->bufs = calloc(cp->nbufs + 1, sizeof(rm_bref));
+        pc->maps = calloc(cp->nmaps + 1, sizeof(rm_pmap));
+        if (!pc->bufs || !pc->maps) { hr = E_OUTOFMEMORY; break; }
+        for (DWORD i = 0; SUCCEEDED(hr) && i < cp->nbufs; i++) {
+            hr = buf_make(p, &cp->bufs[i], &pc->bufs[pc->nbufs]);
+            if (SUCCEEDED(hr) && !hold(a, pc->bufs[pc->nbufs].b)) { buf_release(p, pc->bufs[pc->nbufs].b); hr = E_OUTOFMEMORY; }
+            if (SUCCEEDED(hr)) pc->nbufs++;
+        }
+        for (DWORD m = 0; SUCCEEDED(hr) && m < cp->nmaps; m++) {
+            rm_pmap *pm = &pc->maps[pc->nmaps++];
+            pm->base = cp->maps[m].base; pm->count = cp->maps[m].count; pm->nbuf = cp->maps[m].nbuf;
+            if (pm->nbuf > 0xffffu) { pm->nbuf = 0; hr = E_INVALIDARG; break; }   /* (a broken count: nbuf + 1 would wrap) */
+            pm->b = calloc(pm->nbuf + 1, sizeof(rm_buf *));
+            if (!pm->b) { hr = E_OUTOFMEMORY; break; }
+            for (DWORD i = 0; i < pm->nbuf; i++)        /* (a reference the path can't keep is let go: no leak) */
+                if ((pm->b[i] = path_find(a, pc, &cp->maps[m].bufs[i])) && !hold(a, pm->b[i])) { buf_release(p, pm->b[i]); pm->b[i] = NULL; }
+        }
+    }
+    if (p->host) dm_host_unlock(p->host);
+    if (SUCCEEDED(hr)) hr = cfg_pchannels(p, c, a, act);
     if (FAILED(hr)) {
         path_free_config(a);
         free(a);
@@ -752,7 +760,6 @@ static HRESULT cfg_path(rm_perf *p, apc *c, BOOL act, rm_path **out)
     a->IDirectMusicAudioPath_iface.lpVtbl = &ap_vtbl;
     a->IDirectMusicGraph_iface.lpVtbl = &apg_vtbl;
     a->ref = 1;
-    a->npch = n;
     void **w = dm_audiopath_wrapper(a->ap);
     if (!*w) *w = a;
     IDirectMusicPerformance8_AddRef(&p->IDirectMusicPerformance8_iface);
@@ -786,8 +793,6 @@ static HRESULT WINAPI pf_createpath(IDirectMusicPerformance8 *i, IUnknown *cfg, 
  * all PChannels on all of them */
 static HRESULT WINAPI pf_createstdpath(IDirectMusicPerformance8 *i, DWORD type, DWORD npch, BOOL act, IDirectMusicAudioPath **out)
 {
-    static const GUID gstereo = { 0x186cc545, 0xdb29, 0x11d3, { 0x9b, 0xd1, 0x00, 0x80, 0xc7, 0x15, 0x0a, 0x74 } };
-    static const GUID greverb = { 0x186cc541, 0xdb29, 0x11d3, { 0x9b, 0xd1, 0x00, 0x80, 0xc7, 0x15, 0x0a, 0x74 } };
     static const GUID g3d = { 0x186cc546, 0xdb29, 0x11d3, { 0x9b, 0xd1, 0x00, 0x80, 0xc7, 0x15, 0x0a, 0x74 } };
     static const GUID gmono = { 0x186cc547, 0xdb29, 0x11d3, { 0x9b, 0xd1, 0x00, 0x80, 0xc7, 0x15, 0x0a, 0x74 } };
     rm_perf *p = prf(i);
@@ -800,13 +805,15 @@ static HRESULT WINAPI pf_createstdpath(IDirectMusicPerformance8 *i, DWORD type, 
     DWORD nb = 0;
     switch (type) {             /* 7731e7b3: the defined buffers' GUIDs and flags */
     case DMUS_APATH_SHARED_STEREOPLUSREVERB:
-        bufs[0].type = 8; bufs[0].guid = gstereo; bufs[0].flags = DMUS_BUFFERF_DEFINED | DMUS_BUFFERF_SHARED;
-        bufs[1].type = 1; bufs[1].guid = greverb; bufs[1].flags = DMUS_BUFFERF_DEFINED | DMUS_BUFFERF_SHARED;
+        bufs[0].type = 8; bufs[0].guid = RM_GUID_Buffer_Stereo; bufs[0].flags = DMUS_BUFFERF_DEFINED | DMUS_BUFFERF_SHARED;
+        bufs[1].type = 1; bufs[1].guid = RM_GUID_Buffer_Reverb; bufs[1].flags = DMUS_BUFFERF_DEFINED | DMUS_BUFFERF_SHARED;
         nb = 2;
         break;
     case DMUS_APATH_DYNAMIC_3D: bufs[0].type = 4; bufs[0].guid = g3d; bufs[0].flags = DMUS_BUFFERF_DEFINED; nb = 1; break;
     case DMUS_APATH_DYNAMIC_MONO: bufs[0].type = 6; bufs[0].guid = gmono; bufs[0].flags = DMUS_BUFFERF_DEFINED; nb = 1; break;
-    case DMUS_APATH_DYNAMIC_STEREO: bufs[0].type = 7; bufs[0].guid = gstereo; bufs[0].flags = DMUS_BUFFERF_DEFINED; nb = 1; break;
+    case DMUS_APATH_DYNAMIC_STEREO:
+        bufs[0].type = 7; bufs[0].guid = RM_GUID_Buffer_Stereo; bufs[0].flags = DMUS_BUFFERF_DEFINED; nb = 1;
+        break;
     default:
         LOG_INFO("music: CreateStandardAudioPath(type %lu): not a standard type", (unsigned long)type);
         return E_INVALIDARG;
@@ -830,7 +837,6 @@ static HRESULT WINAPI pf_createstdpath(IDirectMusicPerformance8 *i, DWORD type, 
     rm_path *a = NULL;
     HRESULT hr = cfg_path(p, &c, act, &a);
     if (FAILED(hr)) return hr;
-    a->type = type;
     LOG_CALL("music: CreateStandardAudioPath(type %lu, %lu pchannels) -> %p", (unsigned long)type, (unsigned long)npch, (void *)a);
     *out = &a->IDirectMusicAudioPath_iface;
     return S_OK;

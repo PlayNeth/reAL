@@ -251,7 +251,7 @@ static HRESULT WINAPI gx_insert(IDirectMusicGraph *i, IDirectMusicTool *t, DWORD
 static HRESULT WINAPI gx_gettool(IDirectMusicGraph *i, DWORD index, IDirectMusicTool **t) { return E_NOTIMPL; }
 static HRESULT WINAPI gx_remove(IDirectMusicGraph *i, IDirectMusicTool *t) { return E_NOTIMPL; }
 
-/* the performance's graph interface (77307925): not counted (see self_iface) */
+/* the performance's graph interface (77307925): not counted (see pmsg_drop_ifaces) */
 static rm_perf *pgr(IDirectMusicGraph *i) { return impl_from(i, rm_perf, IDirectMusicGraph_iface); }
 static HRESULT WINAPI pf_qi(IDirectMusicPerformance8 *i, REFIID riid, void **out);
 static HRESULT WINAPI pfg_qi(IDirectMusicGraph *i, REFIID r, void **o) { return pf_qi(&pgr(i)->IDirectMusicPerformance8_iface, r, o); }

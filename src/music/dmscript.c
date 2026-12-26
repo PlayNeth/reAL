@@ -37,7 +37,6 @@ static const GUID rm_IID_IActiveScriptParse = { 0xbb1a2ae2, 0xa4f9, 0x11cf, { 0x
 #define S_TRUNC ((HRESULT)0x08781210)                   /* DMUS_S_STRING_TRUNCATED */
 #define LOAD_DISPID 10000000                            /* an unloaded item's (and a script's) "Load" */
 
-static const GUID G_IidObjectP = { 0x6a20c217, 0xeb3e, 0x40ec, { 0x9f, 0x3a, 0x92, 0x05, 0x08, 0x70, 0x2b, 0x5e } };
 static const GUID G_IidLoader8P = { 0x3939facd, 0xf6ed, 0x4619, { 0xbd, 0x16, 0x56, 0x60, 0x3f, 0x01, 0x51, 0xca } };
 static const GUID G_ClsidAudioVBScript = { 0x4ee17959, 0x931e, 0x49e4, { 0xa2, 0xc6, 0x97, 0x7e, 0xcf, 0x36, 0x28, 0xf3 } };
 static const GUID G_ClsidContainer = { 0x9301e380, 0x1f22, 0x11d3, { 0x82, 0x26, 0xd2, 0xfa, 0x76, 0x25, 0x5d, 0x47 } };
@@ -618,7 +617,6 @@ struct proxy {                          /* 00407303: one of the container's obje
 
 typedef struct named_item {             /* the "DirectMusic" item (00402534) */
     IDispatch IDispatch_iface;
-    rm_script *s;
     manager *m;                         /* (reAL: the engine's, whose content and performance it reads) */
 } named_item;
 
@@ -1548,7 +1546,7 @@ static HRESULT WINAPI sc_qi(IDirectMusicScript *i, REFIID r, void **o)       /* 
     if (!o) return E_POINTER;
     if (IsEqualIID(r, &IID_IUnknown) || IsEqualIID(r, &IID_IDirectMusicScript)) *o = &s->IDirectMusicScript_iface;
     else if (IsEqualIID(r, &IID_IDirectMusicObject)) *o = &s->IDirectMusicObject_iface;
-    else if (IsEqualIID(r, &G_IidObjectP)) *o = &s->IDirectMusicObjectP_iface;
+    else if (IsEqualIID(r, &RM_IID_ObjectP)) *o = &s->IDirectMusicObjectP_iface;
     else if (IsEqualIID(r, &IID_IPersistStream) || IsEqualIID(r, &IID_IPersist)) *o = &s->IPersistStream_iface;
     else if (IsEqualIID(r, &IID_IDispatch)) *o = &s->IDispatch_iface;
     else { *o = NULL; return E_NOINTERFACE; }
@@ -2124,7 +2122,6 @@ static HRESULT WINAPI sp_load(IPersistStream *i, IStream *st)
     s->named = calloc(1, sizeof(*s->named));
     if (!s->named) { hr = E_OUTOFMEMORY; goto out; }
     s->named->IDispatch_iface.lpVtbl = (IDispatchVtbl *)&nm_vtbl;
-    s->named->s = s;
     hr = items_build(s, cont, (IUnknown *)ldr);
     IDirectMusicContainer_Release(cont);
     if (FAILED(hr)) goto out;

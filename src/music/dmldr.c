@@ -50,7 +50,7 @@ static const GUID G_IidGetLoader = { 0x68a04844, 0xd13d, 0x11d1, { 0xaf, 0xa6, 0
 static const GUID G_IidLoader = { 0x2ffaaca2, 0x5dca, 0x11d2, { 0xaf, 0xa6, 0x00, 0xaa, 0x00, 0x24, 0xd8, 0xb6 } };
 static const GUID G_IidLoader8 = { 0x19e7c08c, 0x0a44, 0x4e6a, { 0xa1, 0x16, 0x59, 0x5a, 0x7c, 0xd5, 0xde, 0x8c } };
 static const GUID G_IidLoader8P = { 0x3939facd, 0xf6ed, 0x4619, { 0xbd, 0x16, 0x56, 0x60, 0x3f, 0x01, 0x51, 0xca } };
-static const GUID G_IidObjectP = { 0x6a20c217, 0xeb3e, 0x40ec, { 0x9f, 0x3a, 0x92, 0x05, 0x08, 0x70, 0x2b, 0x5e } };
+const GUID RM_IID_ObjectP = { 0x6a20c217, 0xeb3e, 0x40ec, { 0x9f, 0x3a, 0x92, 0x05, 0x08, 0x70, 0x2b, 0x5e } };
 static const GUID G_IidStream = { 0x0000000c, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 static const GUID G_IidUnknown = { 0, 0, 0, { 0xc0, 0, 0, 0, 0, 0, 0, 0x46 } };
 
@@ -197,7 +197,8 @@ typedef struct lentry {
     struct lentry *next;
     ldesc d;
     IDirectMusicObject *obj;
-    DWORD flags;                        /* 0x1000 kept for garbage collection, 0x2000 marked, 2/4/8 scan marks */
+    DWORD flags;                        /* 0x1000 kept for garbage collection, 0x2000 marked (dmloader's scan marks
+                                         * 2/4/8 decide nothing without its cache file: left out) */
     struct { struct lentry **a; DWORD n, cap; } *kids;
     lclass *cls;
 } lentry;
@@ -211,7 +212,6 @@ struct lclass {
     lentry *list;
     DWORD eidx;
     lentry *ecur;
-    BOOL scanned;
 };
 struct loader {
     IDirectMusicLoader8 IDirectMusicLoader8_iface;
@@ -239,7 +239,7 @@ static void trash_run(struct ltrash *t)
         struct ltrash *n = t->next;
         if (t->zombie) {                /* IDirectMusicObjectP::Zombie (77385086) */
             IUnknown *z = NULL;
-            if (SUCCEEDED(IUnknown_QueryInterface(t->u, &G_IidObjectP, (void **)&z)) && z) {
+            if (SUCCEEDED(IUnknown_QueryInterface(t->u, &RM_IID_ObjectP, (void **)&z)) && z) {
                 ((void (WINAPI *)(IUnknown *))((void **)z->lpVtbl)[3])(z);
                 IUnknown_Release(z);
             }
@@ -1149,11 +1149,21 @@ static HRESULT WINAPI ldr_setdir(IDirectMusicLoader8 *i, REFGUID cls, WCHAR *pat
              rl_guid_str(cls, b) : "(null)", path && !IsBadReadPtr(path, 2) ? path : L"(null)", clear, (unsigned long)hr);
     return hr;
 }
+/* 773849cc: a class's own directory; what it knows and has not loaded forgotten if asked for (not the GM set) */
+static void class_setdir(lclass *c, const WCHAR *dir, BOOL clear)
+{
+    ld_set_file(&c->d, dir); c->d.valid |= DMUS_OBJ_FULLPATH;
+    if (clear) for (lentry **pp = &c->list; *pp; ) {
+        lentry *e = *pp;
+        if (!e->obj && !IsEqualGUID(&e->d.obj, &G_DefaultGM)) { *pp = e->next; entry_free(c->ld, e); }
+        else pp = &e->next;
+    }
+    c->ecur = NULL;
+}
 static HRESULT setdir(IDirectMusicLoader8 *i, REFGUID cls, WCHAR *path, BOOL clear)
 {
     loader *L = ldo(i);
-    if (path && IsBadReadPtr(path, 2)) return E_LDR_BADPATH;
-    if (!path) return E_LDR_BADPATH;
+    if (!path || IsBadReadPtr(path, 2)) return E_LDR_BADPATH;
     WCHAR dir[MAX_PATH + 2];
     lstrcpynW(dir, path, MAX_PATH);
     size_t n = wcslen(dir);
@@ -1162,33 +1172,16 @@ static HRESULT setdir(IDirectMusicLoader8 *i, REFGUID cls, WCHAR *path, BOOL cle
     if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return E_LDR_BADPATH;
     ldr_lock(L);
     HRESULT hr = S_OK;
-    lclass *cs[2] = { NULL, NULL };
     if (IsEqualGUID(cls, &G_AllTypes)) {
-        for (lclass *c = L->classes; c; c = c->next) {
-            ld_set_file(&c->d, dir); c->d.valid |= DMUS_OBJ_FULLPATH;      /* 773849cc */
-            if (clear) for (lentry **pp = &c->list; *pp; ) {
-                lentry *e = *pp;
-                if (!e->obj && !IsEqualGUID(&e->d.obj, &G_DefaultGM)) { *pp = e->next; entry_free(L, e); }
-                else pp = &e->next;
-            }
-            c->ecur = NULL;
-        }
+        for (lclass *c = L->classes; c; c = c->next) class_setdir(c, dir, clear);
         lstrcpynW(L->dir, dir, MAX_PATH);
         L->hasdir = TRUE;
     } else {
         ldesc D;
         ld_init(&D);
         D.cls = *cls; D.valid = DMUS_OBJ_CLASS;
-        if (SUCCEEDED(hr = ldr_class(L, &D, &cs[0], TRUE))) {
-            lclass *c = cs[0];
-            ld_set_file(&c->d, dir); c->d.valid |= DMUS_OBJ_FULLPATH;
-            if (clear) for (lentry **pp = &c->list; *pp; ) {
-                lentry *e = *pp;
-                if (!e->obj && !IsEqualGUID(&e->d.obj, &G_DefaultGM)) { *pp = e->next; entry_free(L, e); }
-                else pp = &e->next;
-            }
-            c->ecur = NULL;
-        }
+        lclass *c = NULL;
+        if (SUCCEEDED(hr = ldr_class(L, &D, &c, TRUE))) class_setdir(c, dir, clear);
         ld_free(&D);
     }
     ldr_unlock(L);
@@ -1250,11 +1243,10 @@ static HRESULT class_scan(lclass *c, const WCHAR *ext)
                 D.date = fd.ftLastWriteTime;
                 if (!e) {
                     lentry *n = entry_from(c, &D);
-                    if (n) { n->d.fsize = D.fsize; n->flags |= 0xc; n->next = found; found = n; }
+                    if (n) { n->d.fsize = D.fsize; n->next = found; found = n; }
                 } else {
                     ld_copy(&e->d, &D);
                     e->d.fsize = D.fsize;
-                    e->flags |= 0xc;
                 }
             }
         }
@@ -1264,7 +1256,6 @@ static HRESULT class_scan(lclass *c, const WCHAR *ext)
     FindClose(f);
     while (found) { lentry *n = found->next; found->next = c->list; c->list = found; found = n; }
     c->ecur = NULL;
-    c->scanned = TRUE;
     IDirectMusicObject_Release(obj);
     return hr;
 }
@@ -1273,10 +1264,8 @@ static HRESULT WINAPI ldr_scandir(IDirectMusicLoader8 *i, REFGUID cls, WCHAR *ex
 {
     loader *L = ldo(i);
     if ((ext && IsBadReadPtr(ext, 2)) || (cachefile && IsBadReadPtr(cachefile, 2))) return S_OK;
+    if (IsEqualGUID(cls, &G_AllTypes)) return S_OK;
     ldr_lock(L);
-    for (lclass *c = L->classes; c; c = c->next)
-        for (lentry *e = c->list; e; e = e->next) e->flags = (e->flags & ~0xdu) | 2;     /* 773839c2 */
-    if (IsEqualGUID(cls, &G_AllTypes)) { ldr_unlock(L); return S_OK; }
     ldesc D;
     ld_init(&D);
     D.cls = *cls; D.valid = DMUS_OBJ_CLASS;
@@ -1572,9 +1561,7 @@ HRESULT rm_loader_create(REFIID riid, void **out)
 typedef struct citem {
     struct citem *next;
     IDirectMusicObject *obj;
-    DWORD flags;                        /* (never set: the KEEP flag of 'cobh' is not kept) */
     DMUS_OBJECTDESC desc;
-    BOOL embedded;
     WCHAR *alias;
 } citem;
 typedef struct container {
@@ -1601,7 +1588,7 @@ static void item_free(citem *it)                /* 773868ee */
     free(it->alias);
     free(it);
 }
-/* 773869d3: the objects released from the loader's cache, then let go */
+/* 773869d3: the objects released from the loader's cache (all: the KEEP flag of 'cobh' is never kept), then let go */
 static void ct_release_items(container *c)
 {
     IDirectMusicLoader *l = NULL;
@@ -1614,7 +1601,7 @@ static void ct_release_items(container *c)
         citem *it = c->items;
         c->items = it->next;
         if (it->obj) {
-            if (l && !(it->flags & DMUS_CONTAINED_OBJF_KEEP)) IDirectMusicLoader_ReleaseObject(l, it->obj);
+            if (l) IDirectMusicLoader_ReleaseObject(l, it->obj);
             IDirectMusicObject_Release(it->obj);
             it->obj = NULL;
         }
@@ -1633,7 +1620,7 @@ static HRESULT WINAPI ct_qi(IDirectMusicContainer *i, REFIID r, void **o)      /
     container *c = cto(i);
     if (IsEqualIID(r, &G_IidUnknown) || IsEqualIID(r, &G_IidContainer)) *o = &c->IDirectMusicContainer_iface;
     else if (IsEqualIID(r, &G_IidObject)) *o = &c->IDirectMusicObject_iface;
-    else if (IsEqualIID(r, &G_IidObjectP)) *o = &c->IDirectMusicObjectP_iface;
+    else if (IsEqualIID(r, &RM_IID_ObjectP)) *o = &c->IDirectMusicObjectP_iface;
     else if (IsEqualIID(r, &IID_IPersistStream) || IsEqualIID(r, &IID_IPersist)) *o = &c->IPersistStream_iface;
     else { *o = NULL; return E_NOINTERFACE; }
     InterlockedIncrement(&c->ref);
@@ -1809,7 +1796,6 @@ static HRESULT ct_item(container *c, IStream *s, const rchunk *list, IDirectMusi
             citem *it = calloc(1, sizeof(*it));
             if (!it) { hr = E_OUTOFMEMORY; break; }
             it->desc.dwSize = sizeof(it->desc);
-            it->embedded = !ref;
             if (ref) hr = ref_parse(s, &k, &it->desc);
             else {
                 r_ascend(s, &prev);                 /* (back to where the object's form starts) */

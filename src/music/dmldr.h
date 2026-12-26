@@ -28,6 +28,8 @@ HRESULT rm_desc_parse(IStream *s, DMUS_OBJECTDESC *d, DWORD form, REFCLSID cls);
 /* the same from a form in memory (the data after the form type) */
 void rm_desc_from_form(const BYTE *p, DWORD n, DMUS_OBJECTDESC *d);
 
+/* IDirectMusicObjectP: an object's Zombie, by which the garbage collector breaks a cycle */
+extern const GUID RM_IID_ObjectP;
 /* the loader's private interface (IDirectMusicLoader8P): references the loader's garbage collector follows */
 typedef struct ldr8p_vtbl {
     HRESULT (WINAPI *QueryInterface)(void *, REFIID, void **);
