@@ -34,7 +34,12 @@ static const int k_out_bit[O_N] = { B_FL, B_FR, B_FC, B_BL, B_BR, B_BC, B_SL, B_
 /* ALchemy's float-to-int (x -/+ 0.5 -/+ 1.5e-8, rounded to nearest): truncation for all practical inputs */
 static int rnd_int(double x)
 {
-    return (int)nearbyint(x < 0 ? (x + 0.5) - 1.4999999464748726e-08 : (x - 0.5) + 1.4999999464748726e-08);
+    x = x < 0 ? (x + 0.5) - 1.4999999464748726e-08 : (x - 0.5) + 1.4999999464748726e-08;
+#ifdef __SSE2__
+    return _mm_cvtsd_si32(_mm_set_sd(x));       /* (nearbyint is a call, twice for each bin of each block) */
+#else
+    return (int)nearbyint(x);
+#endif
 }
 
 /* rnd_int as an index into a table of n: a NaN or an out-of-range value (application data that is not finite or
@@ -68,17 +73,6 @@ static inline float hb_chain(float *c, float *s, float x)
     return x;
 }
 
-/* n input frames -> n/2 low-band (to lo) and n/2 high-band (to hi) frames; lo may alias x */
-static void hb_down(hb *h, float *lo, float *hi, const float *x, unsigned n)
-{
-    for (unsigned i = 0; i < n / 2; i++) {
-        float a = hb_chain(h->c, h->s, x[2 * i]);
-        float b = hb_chain(h->c + 4, h->s + 4, x[2 * i + 1]);
-        lo[i] = (a + b) * h->g;
-        hi[i] = (a - b) * h->g;
-    }
-}
-
 /* low band + high band, n frames each -> 2n frames */
 static void hb_comb(hb *h, float *dst, const float *lo, const float *hi, unsigned n)
 {
@@ -97,6 +91,87 @@ static void hb_up(hb *h, float *dst, const float *x, unsigned n)
         dst[2 * i + 1] = hb_chain(h->c + 4, h->s + 4, x[i]);
     }
 }
+
+#ifdef __SSE2__
+/* the same for two channels: four chains take as long as one (lanes: channel 0's two, channel 1's two).
+ * Without SSE2 one channel at a time */
+typedef struct { __m128 c[4], s[4]; } hb4;
+static inline void hb4_load(hb4 *q, const hb *a, const hb *b)
+{
+    for (int i = 0; i < 4; i++) {
+        q->c[i] = _mm_setr_ps(a->c[i], a->c[4 + i], b->c[i], b->c[4 + i]);
+        q->s[i] = _mm_setr_ps(a->s[i], a->s[4 + i], b->s[i], b->s[4 + i]);
+    }
+}
+static inline void hb4_store(const hb4 *q, hb *a, hb *b)
+{
+    for (int i = 0; i < 4; i++) {
+        float t[4];
+        _mm_storeu_ps(t, q->s[i]);
+        a->s[i] = t[0]; a->s[4 + i] = t[1]; b->s[i] = t[2]; b->s[4 + i] = t[3];
+    }
+}
+#define HB4_RUN(x) \
+    y = _mm_add_ps(_mm_mul_ps(c0, x), s0); s0 = _mm_sub_ps(x, _mm_mul_ps(c0, y)); \
+    x = _mm_add_ps(_mm_mul_ps(c1, y), s1); s1 = _mm_sub_ps(y, _mm_mul_ps(c1, x)); \
+    y = _mm_add_ps(_mm_mul_ps(c2, x), s2); s2 = _mm_sub_ps(x, _mm_mul_ps(c2, y)); \
+    x = _mm_add_ps(_mm_mul_ps(c3, y), s3); s3 = _mm_sub_ps(y, _mm_mul_ps(c3, x))
+#define HB4_VARS const __m128 c0 = q.c[0], c1 = q.c[1], c2 = q.c[2], c3 = q.c[3]; \
+    __m128 s0 = q.s[0], s1 = q.s[1], s2 = q.s[2], s3 = q.s[3], y
+#define HB4_END q.s[0] = s0; q.s[1] = s1; q.s[2] = s2; q.s[3] = s3
+/* n input frames -> n/2 low-band (in place) and n/2 high-band (to hi) frames */
+static void hb_down2(hb *h, float *x0, float *x1, float *hi0, float *hi1, unsigned n)
+{
+    hb4 q;
+    hb4_load(&q, &h[0], &h[1]);
+    HB4_VARS;
+    const __m128 g = _mm_set1_ps(h[0].g);
+    for (unsigned i = 0; i < n / 2; i++) {
+        __m128 x = _mm_loadl_pi(_mm_setzero_ps(), (const __m64 *)(const void *)(x0 + 2 * i));
+        x = _mm_loadh_pi(x, (const __m64 *)(const void *)(x1 + 2 * i));
+        HB4_RUN(x);
+        __m128 a = _mm_shuffle_ps(x, x, _MM_SHUFFLE(2, 0, 2, 0)), b = _mm_shuffle_ps(x, x, _MM_SHUFFLE(3, 1, 3, 1));
+        __m128 lo = _mm_mul_ps(_mm_add_ps(a, b), g), hi = _mm_mul_ps(_mm_sub_ps(a, b), g);
+        _mm_store_ss(x0 + i, lo); _mm_store_ss(x1 + i, _mm_shuffle_ps(lo, lo, 1));
+        _mm_store_ss(hi0 + i, hi); _mm_store_ss(hi1 + i, _mm_shuffle_ps(hi, hi, 1));
+    }
+    HB4_END;
+    hb4_store(&q, &h[0], &h[1]);
+}
+/* hb_up / hb_comb of two channels (hi0 NULL: the low bands alone) */
+static void hb_up2(hb *h0, hb *h1, float *d0, float *d1, const float *l0, const float *l1, const float *hi0,
+                   const float *hi1, unsigned n)
+{
+    hb4 q;
+    hb4_load(&q, h0, h1);
+    HB4_VARS;
+    if (hi0) for (unsigned i = 0; i < n; i++) {
+        __m128 l = _mm_unpacklo_ps(_mm_load_ss(l0 + i), _mm_load_ss(l1 + i));
+        __m128 u = _mm_unpacklo_ps(_mm_load_ss(hi0 + i), _mm_load_ss(hi1 + i));
+        __m128 x = _mm_unpacklo_ps(_mm_add_ps(u, l), _mm_sub_ps(l, u));
+        HB4_RUN(x);
+        _mm_storel_pi((__m64 *)(void *)(d0 + 2 * i), x); _mm_storeh_pi((__m64 *)(void *)(d1 + 2 * i), x);
+    } else for (unsigned i = 0; i < n; i++) {
+        __m128 l = _mm_unpacklo_ps(_mm_load_ss(l0 + i), _mm_load_ss(l1 + i));
+        __m128 x = _mm_unpacklo_ps(l, l);
+        HB4_RUN(x);
+        _mm_storel_pi((__m64 *)(void *)(d0 + 2 * i), x); _mm_storeh_pi((__m64 *)(void *)(d1 + 2 * i), x);
+    }
+    HB4_END;
+    hb4_store(&q, h0, h1);
+}
+#else
+/* n input frames -> n/2 low-band (to lo) and n/2 high-band (to hi) frames; lo may alias x */
+static void hb_down(hb *h, float *lo, float *hi, const float *x, unsigned n)
+{
+    for (unsigned i = 0; i < n / 2; i++) {
+        float a = hb_chain(h->c, h->s, x[2 * i]);
+        float b = hb_chain(h->c + 4, h->s + 4, x[2 * i + 1]);
+        lo[i] = (a + b) * h->g;
+        hi[i] = (a - b) * h->g;
+    }
+}
+#endif
 
 /* allpass over a ring (fn 0x1003e330): y = c x + buf[r]; buf[w] = x - c y */
 typedef struct { float *buf; float c; unsigned r, w, len; } apring;
@@ -890,6 +965,31 @@ static void tier_up(rl_cmss3 *c, int t, int o, unsigned len)
     memcpy(c->o[o], c->tmp, 2 * len * sizeof(float));
 }
 
+/* tier_up for two outputs: the front pair, or two others (tmp holds both: 4 len is at most 2 bs) */
+static void tier_up2(rl_cmss3 *c, int t, int o, int p, unsigned len)
+{
+#ifdef __SSE2__
+    float *h0 = NULL, *h1 = NULL, *t1 = c->tmp + 2 * len;
+    if (o == O_FL) {
+        for (int i = 0; i < 2; i++) { float *sw = c->hi[t][i]; c->hi[t][i] = c->hidl[t][i]; c->hidl[t][i] = sw; }
+        h0 = c->hi[t][0]; h1 = c->hi[t][1];
+    }
+    hb_up2(&c->up[t][o], &c->up[t][p], c->tmp, t1, c->o[o], c->o[p], h0, h1, len);
+    memcpy(c->o[o], c->tmp, 2 * len * sizeof(float));
+    memcpy(c->o[p], t1, 2 * len * sizeof(float));
+#else
+    tier_up(c, t, o, len);
+    tier_up(c, t, p, len);
+#endif
+}
+/* the outputs listed, two at a time (the front pair first) */
+static void tiers_up(rl_cmss3 *c, int t, const uint8_t *list, int n, unsigned len)
+{
+    int i = 0;
+    for (; i + 2 <= n; i += 2) tier_up2(c, t, list[i], list[i + 1], len);
+    if (i < n) tier_up(c, t, list[i], len);
+}
+
 static void block(rl_cmss3 *c)
 {
     uint32_t m = c->mask;
@@ -900,10 +1000,12 @@ static void block(rl_cmss3 *c)
     /* split off the high bands, top tier first */
     for (int t = c->tiers - 1; t >= 0; t--) {
         unsigned len = HOP << (t + 1);
-        hb_down(&c->down[t][0], c->tmp, c->hi[t][0], L, len);
-        memcpy(L, c->tmp, len / 2 * sizeof(float));
-        hb_down(&c->down[t][1], c->tmp, c->hi[t][1], R, len);
-        memcpy(R, c->tmp, len / 2 * sizeof(float));
+#ifdef __SSE2__
+        hb_down2(c->down[t], L, R, c->hi[t][0], c->hi[t][1], len);
+#else
+        hb_down(&c->down[t][0], L, c->hi[t][0], L, len);
+        hb_down(&c->down[t][1], R, c->hi[t][1], R, len);
+#endif
     }
 
     /* frames [new half | old half], windowed */
@@ -985,14 +1087,11 @@ static void block(rl_cmss3 *c)
 
     /* back to <= 48 kHz */
     if (c->tiers >= 1) {
-        tier_up(c, 0, O_FL, HOP);
-        tier_up(c, 0, O_FR, HOP);
-        if (m & 0x4)
-            tier_up(c, 0, O_FC, HOP);
-        if (m & 0x630) {
-            tier_up(c, 0, O_BL, HOP);
-            tier_up(c, 0, O_BR, HOP);
-        }
+        uint8_t list[O_N] = { O_FL, O_FR };
+        int nl = 2;
+        if (m & 0x630) { list[nl++] = O_BL; list[nl++] = O_BR; }
+        if (m & 0x4) list[nl++] = O_FC;
+        tiers_up(c, 0, list, nl, HOP);
     }
 
     unsigned n = c->n48;
@@ -1042,9 +1141,10 @@ static void block(rl_cmss3 *c)
     static const uint32_t up_bits[O_N] = { 0, 0, 0x4, 0x10, 0x20, 0x100, 0x200, 0x400 };
     for (int t = 1; t < c->tiers; t++) {
         unsigned len = HOP << t;
-        for (int o = 0; o < O_N; o++)
-            if (o <= O_FR || (m & up_bits[o]))
-                tier_up(c, t, o, len);
+        uint8_t list[O_N];
+        int nl = 0;
+        for (int o = 0; o < O_N; o++) if (o <= O_FR || (m & up_bits[o])) list[nl++] = (uint8_t)o;
+        tiers_up(c, t, list, nl, len);
     }
 }
 
