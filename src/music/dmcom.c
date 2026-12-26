@@ -125,7 +125,7 @@ struct rm_perf {
     rm_port *slot[DM_MAXPORTS];
     BYTE added[DM_MAXPORTS];
     rm_buf *bufs;
-    IDirectMusic8 *dm;
+    IDirectMusic8 *dm;                  /* the one given to Init or InitAudio, or handed out; held until CloseDown */
     BOOL closed;
     BOOL hadport;                           /* a port was added since Init (+0x2c: the port table is not empty) */
     long mastervol; BOOL hasmastervol;      /* +0x33c the master volume set since Init */

@@ -73,12 +73,13 @@ struct rm_port {
     WORD chans;                         /* GetFormat's channels */
     rm_dlrec *dls;                      /* the application's downloads (under the engine lock) */
     struct rm_dlins *ins;               /* its DownloadInstrument downloads, each a reference (engine lock) */
-    const void *maker;                  /* the IDirectMusic that made it (CreatePort), whose Activate activates it */
+    const void *maker;                  /* the IDirectMusic that made it (CreatePort) or its performance has, whose
+                                         * Activate activates it */
     IUnknown *source;                   /* IDirectSoundConnect::AddSource's (held, not read: the synth plays) */
     IReferenceClock *mclock;            /* IDirectSoundConnect::SetMasterClock's (held) */
-    rm_port *mnext;                     /* (the list of CreatePort'ed ports, engine lock) */
+    rm_port *mnext;                     /* (s_made's, engine lock) */
 };
-static rm_port *s_made;                 /* every CreatePort'ed port alive */
+static rm_port *s_made;                 /* every CreatePort'ed port alive, and the performances' own (rm_port_adopt) */
 
 /* a DownloadInstrument download (dmusic's CDownloadedInstrument): an IUnknown the application unloads with
  * UnloadInstrument.  Downloading the same instrument object with the same patch and no key ranges again hands out
@@ -244,6 +245,7 @@ static HRESULT WINAPI dp_PlayBuffer(IDirectMusicPort *i, LPDIRECTMUSICBUFFER b)
     DWORD groups = port_groups(p);      /* (a group beyond the synth's plays nothing, as on dmusic's; 0 is all of them) */
     if (p->own && p->sgroups > groups) groups = p->sgroups;
     dm_host *h = port_hold(p);
+    if (h && !p->active) { port_drop(); free(ev); return DMUS_E_SYNTHINACTIVE; }    /* (deactivated meanwhile) */
     if (h) {
         for (size_t k = 0; k < n; ) {
             evh e;
@@ -421,16 +423,31 @@ static HRESULT WINAPI dp_GetNumChannelGroups(IDirectMusicPort *i, LPDWORD n)
     *n = port_groups(pt(i));
     return S_OK;
 }
-/* S_FALSE when it was so already (dmusic's).  Off, reDM only refuses PlayBuffer; dmsynth (7748f860) also frees every voice
- * at once, refuses the performance's events and has its sink stop: not done, see HISTORY.md */
-static HRESULT WINAPI dp_Activate(IDirectMusicPort *i, WINBOOL on) { return InterlockedExchange(&pt(i)->active, on != 0) == (on != 0) ? S_FALSE : S_OK; }
+static BOOL port_activate(rm_port *p, BOOL on)     /* whether it wasn't so already */
+{
+    dm_engine_lock();
+    BOOL was = InterlockedExchange(&p->active, on != 0);
+    if (p->host) dm_host_activate(p->host, on != 0);
+    dm_engine_unlock();
+    return was != (on != 0);
+}
+void rm_port_renew(rm_port *p)
+{
+    dm_engine_lock();
+    if (p->host) dm_host_renew(p->host);
+    port_activate(p, TRUE);
+    dm_engine_unlock();
+}
+/* S_FALSE when it was so already (dmusic's) */
+static HRESULT WINAPI dp_Activate(IDirectMusicPort *i, WINBOOL on) { return port_activate(pt(i), on) ? S_OK : S_FALSE; }
 
-/* IDirectMusic::Activate (77189c75): every port that IDirectMusic made, activated or not; a DirectMusic never asked for
- * IDirectMusic8 answers S_OK whatever they did, an IDirectMusic8 the first failure (a port's Activate cannot fail) */
+/* IDirectMusic::Activate (77189c75): every port that IDirectMusic made, a performance's own too, activated or not; a
+ * DirectMusic never asked for IDirectMusic8 answers S_OK whatever they did, an IDirectMusic8 the first failure (a port's
+ * Activate cannot fail) */
 HRESULT rm_ports_activate(const void *maker, BOOL on)
 {
     dm_engine_lock();
-    for (rm_port *p = s_made; p; p = p->mnext) if (p->maker == maker) InterlockedExchange(&p->active, on != 0);
+    for (rm_port *p = s_made; p; p = p->mnext) if (p->maker == maker) port_activate(p, on);
     dm_engine_unlock();
     return S_OK;
 }
@@ -439,6 +456,15 @@ void rm_ports_disown(const void *maker)
 {
     dm_engine_lock();
     for (rm_port *p = s_made; p; p = p->mnext) if (p->maker == maker) p->maker = NULL;
+    dm_engine_unlock();
+}
+void rm_port_adopt(rm_port *p, const void *maker)
+{
+    dm_engine_lock();
+    rm_port *q = s_made;
+    while (q && q != p) q = q->mnext;
+    if (!q) { p->mnext = s_made; s_made = p; }
+    p->maker = maker;
     dm_engine_unlock();
 }
 static HRESULT priority(rm_port *p, DWORD g, DWORD c, DWORD *prio, int set)
@@ -746,8 +772,8 @@ static HRESULT WINAPI ss_GetLatencyClock(struct dssink *i, IReferenceClock **c)
     if (!c) return E_INVALIDARG;
     return sink_qi(ss(i), &IID_IReferenceClock, (void **)c);
 }
-/* 6efd7f27 -> 6efd790b: every buffer stopped and cleared, or started (reDM's sink goes on whatever is asked; see
- * dp_Activate) */
+/* 6efd7f27 -> 6efd790b: every buffer stopped and cleared, or started (reDM's sink goes on whatever is asked: a
+ * port's Activate is what silences it, dm_host_activate) */
 static HRESULT WINAPI ss_Activate(struct dssink *i, BOOL on) { return S_OK; }
 static HRESULT WINAPI ss_SampleToRefTime(struct dssink *i, LONGLONG s, REFERENCE_TIME *t)
 {
@@ -1230,7 +1256,7 @@ HRESULT rm_port_create(const void *maker, REFCLSID cls, DMUS_PORTPARAMS *params,
     rm_port *p = rm_port_new(h);
     if (!p) { dm_host_free(h); return E_OUTOFMEMORY; }
     p->own = TRUE;
-    p->active = FALSE;
+    port_activate(p, FALSE);
     p->groups = groups;
     p->sgroups = pp.dwChannelGroups;
     p->chans = (WORD)pp.dwAudioChannels;

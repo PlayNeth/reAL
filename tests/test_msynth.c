@@ -114,9 +114,72 @@ static int sse2_and_steps(void)
     return fails;
 }
 
+/* what a port's Activate uses (dm_host_activate): the peak of n frames of the left bus */
+static int peak_of(msynth *s, uint32_t n)
+{
+    static const uint32_t ids[2] = { 0, 1 };
+    static const int32_t pitch[2];
+    int peak = 0;
+    for (uint32_t k; n; n -= k) {
+        int16_t x[2][256], *b[2] = { x[0], x[1] };
+        k = n > 256 ? 256 : n;
+        memset(x, 0, sizeof(x));
+        msynth_read(s, b, ids, ids, pitch, 2, k);
+        for (uint32_t i = 0; i < k; i++) if (abs(x[0][i]) > peak) peak = abs(x[0][i]);
+    }
+    return peak;
+}
+static int silence_and_delay(void)
+{
+    const uint8_t on[3] = { 0x90, 60, 120 }, off[3] = { 0x80, 60, 0 }, on2[3] = { 0x90, 72, 120 }, low[3] = { 0xb0, 7, 20 };
+    msynth *s = msynth_new(22050, 4, 1, 1);
+    int got[7], fails = 0;
+    msynth_stats st;
+    msynth_set_gain(s, 0);
+    if (noise_dl(msynth_download, s, 16, 1, 0, 22050) < 0) fails++;
+    /* every voice taken, over and over: each is there again */
+    for (int k = 0; k < 20; k++) {
+        const int64_t at = k * 1024;
+        for (uint8_t i = 0; i < 6; i++) { const uint8_t m[3] = { 0x90, (uint8_t)(40 + i), 120 }; msynth_midi(s, at, m, 3, 1); }
+        if (peak_of(s, 512) < 500) fails++;
+        msynth_silence(s);
+        if (peak_of(s, 512)) fails++;
+    }
+    msynth_midi(s, 20480, on, 3, 1);
+    got[0] = peak_of(s, 23000);
+    msynth_get_stats(s, &st);
+    if (st.voices != 1) fails++;
+    msynth_silence(s);                          /* (43480) */
+    msynth_get_stats(s, &st);
+    if (st.voices || st.peak) fails++;
+    /* muted: the note is lost, the volume taken */
+    msynth_mute(s, 1);
+    msynth_midi(s, 43580, on, 3, 1);
+    msynth_midi(s, 43680, low, 3, 1);
+    got[1] = peak_of(s, 2000);
+    msynth_mute(s, 0);
+    got[2] = peak_of(s, 2000);
+    msynth_midi(s, 47480, on2, 3, 1);
+    got[3] = peak_of(s, 2000);
+    msynth_silence(s);
+    /* 10000 samples later: a note and its end, 1000 on and 2000 */
+    msynth_midi(s, 50480, on, 3, 1);
+    msynth_midi(s, 51480, off, 3, 1);
+    msynth_seek(s, 59480);
+    msynth_delay(s, 10000);
+    got[4] = peak_of(s, 900);
+    got[5] = peak_of(s, 1000);
+    peak_of(s, 20000);
+    got[6] = peak_of(s, 2000);
+    if (got[0] < 500 || got[1] || got[2] || got[3] < 10 || got[3] > got[0] / 4 || got[4] || got[5] < 10 || got[6]) fails++;
+    if (fails) printf("FAIL msynth silence, mute, delay: peaks %d %d %d %d %d %d %d\n", got[0], got[1], got[2], got[3], got[4], got[5], got[6]);
+    msynth_free(s);
+    return fails;
+}
+
 static int self_test(void)
 {
-    int fails = sse2_and_steps();
+    int fails = sse2_and_steps() + silence_and_delay();
     /* 1. msynth_set_lr_gain: independent L/R master attenuation on stereo synth */
     msynth *s = msynth_new(44100, 8, 1, 1);
     if (!s) return 1;

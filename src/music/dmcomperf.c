@@ -83,6 +83,8 @@ static void pf_closedown(rm_perf *p)
     p->hasmastervol = FALSE;
     LeaveCriticalSection(&p->gcs);
     if (p->host) dm_host_unlock(p->host);
+    IDirectMusic8 *d = InterlockedExchangePointer((void **)&p->dm, NULL);
+    if (d) IDirectMusic8_Release(d);
 }
 static void pf_teardown(rm_perf *p)
 {
@@ -201,7 +203,15 @@ static HRESULT perf_reopen(rm_perf *p)
 
 static void hand_out_dmusic(rm_perf *p, IDirectMusic **pdm)
 {
-    if (!p->dm) p->dm = new_dmusic();
+    IDirectMusic8 *d = pdm && *pdm ? (IDirectMusic8 *)*pdm : new_dmusic();
+    if (pdm && *pdm) IDirectMusic8_AddRef(d);
+    IDirectMusic8 *old = InterlockedExchangePointer((void **)&p->dm, d);
+    if (old) IDirectMusic8_Release(old);
+    if (p->port) {                      /* made by that IDirectMusic, whose Activate reaches it */
+        rm_dmusic *m = d ? rm_ours((IUnknown *)d, &IID_IDirectMusic, &dmu_vtbl) : NULL;
+        rm_port_adopt(p->port, m);
+        rm_port_renew(p->port);
+    }
     if (pdm && !*pdm && p->dm) { *pdm = (IDirectMusic *)p->dm; IDirectMusic8_AddRef(p->dm); }
 }
 

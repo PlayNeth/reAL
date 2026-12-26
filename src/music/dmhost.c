@@ -108,6 +108,8 @@ struct dm_host {
     dm_perf *pf;
     int dx7port;            /* a DirectX 7 synth port (dmusic's for DMUS_PORTPARAMS without the audiopath feature, and
                              * Init's): no waves (DownloadWave, AllocVoice E_NOTIMPL, 7718c7fe / 7718c858) */
+    int inactive;           /* dm_host_activate */
+    int64_t started;        /* the sample it was last activated at */
     msynth *syn;
     dls_port *dls;
     wavesrev *rev;
@@ -173,9 +175,14 @@ static uint32_t host_msec(void *ctx) { (void)ctx; return timeGetTime(); }
 static void host_signal(void *ctx, int t) { dm_host *h = ctx; SetEvent(h->ev[t]); }
 
 /* ------------------------------------------------------------------ the synth port */
+/* a synth not active takes no events: whatever isn't a note (a program, a volume) is lost with the notes, and the music
+ * comes back with the wrong instruments.  (fixes) it takes them all, muted */
+static int refuses(const dm_host *h) { return h->inactive && !h->fixes; }
+
 static int port_latency(void *ctx, rtime_t *t)
 {
     dm_host *h = ctx;
+    if (refuses(h)) return 0;
     *t = h->rt0 + h->written * 10000000 / h->rate;
     return 1;
 }
@@ -183,6 +190,7 @@ static int port_latency(void *ctx, rtime_t *t)
 static void port_play(void *ctx, const dm_event *ev, int n)
 {
     dm_host *h = ctx;
+    if (refuses(h)) return;
     for (int i = 0; i < n; i++) {
         int64_t t = (ev[i].rt - h->rt0) * h->rate / 10000000;
         msynth_midi(h->syn, t, ev[i].data, ev[i].len, ev[i].group);
@@ -323,6 +331,7 @@ static int port_voice_play(void *ctx, void *voice, rtime_t rt, int32_t pitch, in
 {
     dm_host *h = ctx;
     hvoice *v = voice;
+    if (refuses(h)) return 0;
     for (uint32_t c = 0; c < v->dl->nch; c++)
         msynth_play_voice(h->syn, rt_sample(h, rt), v->id + c, v->group, v->chan, v->dl->artid[c], pitch, vol, v->start, v->ls, v->le);
     return 0;
@@ -399,6 +408,15 @@ static void write_buffer(rl_buffer *b, uint32_t frame, const int16_t *src, uint3
     IDirectSoundBuffer8_Unlock(&b->IDirectSoundBuffer8_iface, p1, n1, p2, n2);
 }
 
+static void clear_buffer(rl_buffer *b)
+{
+    void *p1;
+    DWORD n1;
+    if (FAILED(IDirectSoundBuffer8_Lock(&b->IDirectSoundBuffer8_iface, 0, 0, &p1, &n1, NULL, NULL, DSBLOCK_ENTIREBUFFER))) return;
+    memset(p1, 0, n1);
+    IDirectSoundBuffer8_Unlock(&b->IDirectSoundBuffer8_iface, p1, n1, NULL, 0);
+}
+
 /* the buffers IDirectSoundConnect::CreateSoundBuffer made that the application has let go of: dsound's sink drops a
  * buffer of its own when the buffer goes (only the host's reference left: nobody else can take one) */
 static void hb_reap(dm_host *h)
@@ -469,7 +487,8 @@ static void sink_pass(dm_host *h)
         uint32_t n = (uint32_t)(target - h->written);
         if (n > BLOCK) n = BLOCK;
         for (int k = 0; k < nb; k++) memset(tmp[k], 0, n * sizeof(int16_t));
-        msynth_read(h->syn, bufs, ids, fn, pitch, nb, n);
+        if (refuses(h)) msynth_seek(h->syn, h->written + n);    /* (its synth stands still) */
+        else msynth_read(h->syn, bufs, ids, fn, pitch, nb, n);
         uint32_t at = (uint32_t)(h->written % h->bufframes);
         int16_t dry[BLOCK * 2], v[BLOCK * 2];
         for (int k = 0; k < MAXHB; k++) h->hb[k].hasacc = 0;
@@ -526,6 +545,34 @@ static void sink_pass(dm_host *h)
         }
     }
 }
+
+/* IDirectMusicPort::Activate, to dmsynth's (7748f860): off, it frees every voice (77484ef0) and refuses events, and
+ * dsound's sink stops and clears its buffers (6efd6fb7).  Here the buffers go on, silent: the host's clock is theirs.
+ * On again, that sink counts its samples from 0 once more, so what was still queued comes late by all the time from
+ * one activation to the next: a stray note minutes on.  (fixes) it is played in time, the notes due meanwhile lost. */
+void dm_host_activate(dm_host *h, int on)
+{
+    host_enter(h);
+    if (h->inactive == !on) { host_leave(h); return; }
+    h->inactive = !on;
+    if (h->fixes) msynth_mute(h->syn, !on);
+    if (on) {
+        if (!h->fixes) msynth_delay(h->syn, h->written - h->started);
+        h->started = h->written;
+    } else {
+        const unsigned int cw = rl_fpu_enter();     /* (the reverb's coefficients are worked out again) */
+        msynth_silence(h->syn);
+        wavesrev_reset(h->rev);
+        for (int k = 0; k < MAXHB; k++) if (h->hb[k].b) {
+            rl_fxchain_discontinuity(h->hb[k].fx);
+            clear_buffer(h->hb[k].b);
+        }
+        rl_fpu_leave(cw);
+    }
+    host_leave(h);
+}
+
+void dm_host_renew(dm_host *h) { host_enter(h); h->started = h->written; host_leave(h); }
 
 static DWORD WINAPI sink_thread(LPVOID p)
 {
@@ -1100,7 +1147,7 @@ int64_t dm_host_ref_to_sample(dm_host *h, rtime_t t)
 rtime_t dm_host_latency(dm_host *h)
 {
     host_enter(h);
-    rtime_t t = h->rt0 + h->written * 10000000 / h->rate;
+    rtime_t t = refuses(h) ? 0 : h->rt0 + h->written * 10000000 / h->rate;   /* (dsound's sink, stopped, has none) */
     host_leave(h);
     return t;
 }

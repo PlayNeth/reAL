@@ -12,6 +12,9 @@
 #define msynth_render ref_render
 #define msynth_read ref_read
 #define msynth_seek ref_seek
+#define msynth_silence ref_silence
+#define msynth_mute ref_mute
+#define msynth_delay ref_delay
 #define msynth_take_state ref_take_state
 #define msynth_assign_buses ref_assign_buses
 #define msynth_play_voice ref_play_voice

@@ -1,0 +1,285 @@
+/* acttest - a DirectMusic port deactivated while it plays and activated again, as a game does that loses the focus.
+ *
+ *   acttest port    a CreatePort'ed port: a note held, one due while inactive, one due after; IDirectMusicPort::Activate
+ *   acttest dm      the same by IDirectMusic::Activate
+ *   acttest ctl     as port, for what isn't a note: a volume of 60 and the pedal down before, a volume of 127 due while
+ *                   inactive and one of 20 due after
+ *   acttest perf6   a segment (a scale, a note each 250 ms, over a held one) on a performance: Init and AddPort(NULL)
+ *   acttest own     as perf6, with an IDirectMusic of the application's given to Init
+ *   acttest early   as own, with an Activate(FALSE) before AddPort(NULL)
+ *   acttest added   as own, with a port of CreatePort's, never activated before the end of the inactive stretch
+ *   acttest perf8   the same with InitAudio
+ *   acttest wave    as perf8, with a wave of 8 s (note 69's pitch) in place of the notes
+ *   acttest storm   reAL's own: performances made and let go while two threads switch their IDirectMusic off and on
+ *
+ * Off after 1.6 s, on after 3.1.  What is heard is to be recorded (tests/acttest.py shows it); the marks are in
+ * GetTickCount's time.  Under Microsoft's DLLs and reAL as tests/comcmp.sh does. */
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <dmusici.h>
+#include <dmusicc.h>
+#include <dsound.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+
+DEFINE_GUID(GUID_NULL_, 0,0,0,0,0,0,0,0,0,0,0);
+#define P(...) do { printf(__VA_ARGS__); fflush(stdout); } while (0)
+static DWORD s_t0;
+static IDirectMusic *dm;
+static IDirectMusicPerformance8 *perf;
+static IDirectMusicPort *s_port;
+static IReferenceClock *s_lat, *s_mast;
+
+static void mark(const char *what, HRESULT hr)
+{
+    REFERENCE_TIME a = 0, b = 0;
+    if (s_lat) IReferenceClock_GetTime(s_lat, &a);
+    if (s_mast) IReferenceClock_GetTime(s_mast, &b);
+    DMUS_SYNTHSTATS st;
+    memset(&st, 0, sizeof(st)); st.dwSize = sizeof(st);
+    HRESULT h2 = s_port ? IDirectMusicPort_GetRunningStats(s_port, &st) : E_FAIL;
+    P("%6lu ms  %-24s %08lx", GetTickCount() - s_t0, what, hr);
+    if (s_lat) P("  latency clock %+ld ms", (long)((a - b) / 10000));
+    if (s_port) P("  stats %08lx voices %lu", h2, st.dwVoices);
+    P("\n");
+}
+static void until(DWORD ms) { while (GetTickCount() - s_t0 < ms) Sleep(1); }
+static void steps(DWORD to)
+{
+    DWORD t = GetTickCount() - s_t0;
+    while (t + 250 < to) { t += 250; until(t); mark("", 0); }
+    until(to);
+}
+
+static int build_midi(BYTE *m)
+{
+    static const BYTE head[] = { 'M','T','h','d',0,0,0,6,0,0,0,1,0,240, 'M','T','r','k',0,0,0,0, 0,0xff,0x51,3,0x07,0xa1,0x20,
+                                 0,0xc0,79, 0,0xc1,79, 0,0x91,48,90 };
+    int n = sizeof(head);
+    memcpy(m, head, n);
+    for (int k = 0; k < 28; k++) {      /* (120 a minute, 240 ticks a quarter: 120 ticks are 250 ms) */
+        const BYTE e[] = { 0,0x90,60 + k,100, 110,0x80,60 + k,0, 10 };
+        memcpy(m + n, e, 8); n += 8;
+        m[n++] = 10; m[n++] = 0xb2; m[n++] = 7; m[n++] = 100;     /* (a delta needs an event: a volume on a silent channel) */
+    }
+    const BYTE tail[] = { 0,0x81,48,0, 0,0xff,0x2f,0 };
+    memcpy(m + n, tail, sizeof(tail)); n += sizeof(tail);
+    const int len = n - 22;
+    m[18] = 0; m[19] = 0; m[20] = (BYTE)(len >> 8); m[21] = (BYTE)len;
+    return n;
+}
+
+/* a wave file: a sine of 440 Hz, 8 s at 22050 Hz */
+static int build_wave(BYTE *w)
+{
+    const DWORD n = 22050 * 8, len = 44 + n * 2;
+    const DWORD hd[11] = { 0x46464952, len - 8, 0x45564157, 0x20746d66, 16, 0x00010001, 22050, 44100, 0x00100002, 0x61746164, n * 2 };
+    memcpy(w, hd, 44);
+    for (DWORD i = 0; i < n; i++) ((short *)(w + 44))[i] = (short)(8000 * sin(i * 440 * 2 * 3.14159265358979 / 22050));
+    return (int)len;
+}
+
+static HRESULT activate(int whole, BOOL on)
+{
+    return whole || !s_port ? IDirectMusic_Activate(dm, on) : IDirectMusicPort_Activate(s_port, on);
+}
+
+static void port_test(int whole, int ctl)
+{
+    CoCreateInstance(&CLSID_DirectMusic, NULL, CLSCTX_INPROC, &IID_IDirectMusic, (void **)&dm);
+    if (!dm) return;
+    P("SetDirectSound %08lx\n", IDirectMusic_SetDirectSound(dm, NULL, GetDesktopWindow()));
+    DMUS_PORTPARAMS7 pp;
+    memset(&pp, 0, sizeof(pp)); pp.dwSize = sizeof(pp);
+    HRESULT hr = IDirectMusic_CreatePort(dm, &GUID_NULL_, (DMUS_PORTPARAMS *)&pp, &s_port, NULL);
+    P("CreatePort %08lx\n", hr);
+    if (!s_port) return;
+    P("Activate %08lx\n", activate(whole, TRUE));
+    IDirectMusicLoader8 *ld = NULL;
+    IDirectMusicCollection *c = NULL;
+    IDirectMusicInstrument *in = NULL;
+    IDirectMusicDownloadedInstrument *di = NULL;
+    IDirectMusicBuffer *b = NULL;
+    CoCreateInstance(&CLSID_DirectMusicLoader, NULL, CLSCTX_INPROC, &IID_IDirectMusicLoader8, (void **)&ld);
+    DMUS_OBJECTDESC od;
+    memset(&od, 0, sizeof(od)); od.dwSize = sizeof(od);
+    od.guidClass = CLSID_DirectMusicCollection; od.guidObject = GUID_DefaultGMCollection;
+    od.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_OBJECT;
+    P("the GM set %08lx\n", IDirectMusicLoader8_GetObject(ld, &od, &IID_IDirectMusicCollection, (void **)&c));
+    if (!c) return;
+    P("GetInstrument %08lx\n", IDirectMusicCollection_GetInstrument(c, 79, &in));
+    if (in) { IDirectMusicInstrument_SetPatch(in, 0); P("Download %08lx\n", IDirectMusicPort_DownloadInstrument(s_port, in, &di, NULL, 0)); }
+    DMUS_BUFFERDESC d;
+    memset(&d, 0, sizeof(d)); d.dwSize = sizeof(d); d.cbBuffer = 256;
+    IDirectMusic_CreateMusicBuffer(dm, &d, &b, NULL);
+    IDirectMusicPort_GetLatencyClock(s_port, &s_lat);
+    IDirectMusic_GetMasterClock(dm, NULL, &s_mast);
+    REFERENCE_TIME now = 0;
+    Sleep(2500);        /* (Microsoft's sink takes its time to start under Wine) */
+    IReferenceClock_GetTime(s_mast, &now);
+    s_t0 = GetTickCount();
+    IDirectMusicBuffer_PackStructured(b, now + 1000000, 1, 0x00643c90);                    /* 60 held from 0.1 s */
+    IDirectMusicBuffer_PackStructured(b, now + 22000000, 1, 0x00644390);                   /* 67 due while inactive */
+    IDirectMusicBuffer_PackStructured(b, now + 24000000, 1, 0x00004380);
+    IDirectMusicBuffer_PackStructured(b, now + 42000000, 1, 0x00644a90);                   /* 74 due after */
+    IDirectMusicBuffer_PackStructured(b, now + 48000000, 1, 0x00004a80);
+    if (ctl) {
+        IDirectMusicBuffer_Flush(b);
+        IDirectMusicBuffer_PackStructured(b, now + 500000, 1, 0x003c07b0);
+        IDirectMusicBuffer_PackStructured(b, now + 500000, 1, 0x007f40b0);
+        IDirectMusicBuffer_PackStructured(b, now + 1000000, 1, 0x00645490);                /* 84 for 0.3 s: the pedal holds it */
+        IDirectMusicBuffer_PackStructured(b, now + 4000000, 1, 0x00005480);
+        IDirectMusicBuffer_PackStructured(b, now + 22000000, 1, 0x007f07b0);
+        IDirectMusicBuffer_PackStructured(b, now + 45000000, 1, 0x001407b0);
+    }
+    mark("PlayBuffer", IDirectMusicPort_PlayBuffer(s_port, b));
+    steps(1600);
+    mark("Activate(FALSE)", activate(whole, FALSE));
+    IDirectMusicBuffer_Flush(b);
+    IDirectMusicBuffer_PackStructured(b, 0, 1, 0x00644f90);                                /* 79, refused */
+    mark("PlayBuffer, inactive", IDirectMusicPort_PlayBuffer(s_port, b));
+    steps(3100);
+    mark("Activate(TRUE)", activate(whole, TRUE));
+    IDirectMusicBuffer_Flush(b);
+    IReferenceClock_GetTime(s_mast, &now);
+    IDirectMusicBuffer_PackStructured(b, now + 3000000, 1, 0x00645490);                    /* 84 for 0.3 s, 0.3 s on */
+    IDirectMusicBuffer_PackStructured(b, now + 6000000, 1, 0x00005480);
+    mark("PlayBuffer, active", IDirectMusicPort_PlayBuffer(s_port, b));
+    steps(12000);        /* (longer than anything queued: does it come late?) */
+    IDirectMusicPort_Activate(s_port, FALSE);
+    if (di) IDirectMusicPort_UnloadInstrument(s_port, di);
+}
+
+static void latency(void)
+{
+    REFERENCE_TIME l = 0, n = 0;
+    HRESULT hr = IDirectMusicPerformance8_GetLatencyTime(perf, &l);
+    IDirectMusicPerformance8_GetTime(perf, &n, NULL);
+    P("GetLatencyTime %08lx, %+ld ms from now\n", hr, (long)((l - n) / 10000));
+}
+
+static void perf_test(int dx8, char how)
+{
+    HRESULT hr;
+    CoCreateInstance(&CLSID_DirectMusicPerformance, NULL, CLSCTX_INPROC, &IID_IDirectMusicPerformance8, (void **)&perf);
+    if (how && how != 'w') CoCreateInstance(&CLSID_DirectMusic, NULL, CLSCTX_INPROC, &IID_IDirectMusic, (void **)&dm);
+    if (how && dm) IDirectMusic_SetDirectSound(dm, NULL, GetDesktopWindow());
+    if (dx8) hr = IDirectMusicPerformance8_InitAudio(perf, &dm, NULL, NULL, DMUS_APATH_SHARED_STEREOPLUSREVERB, 64, DMUS_AUDIOF_ALL, NULL);
+    else hr = IDirectMusicPerformance8_Init(perf, &dm, NULL, GetDesktopWindow());
+    P("Init %08lx, the IDirectMusic's references %lu\n", hr, dm ? (IDirectMusic_AddRef(dm), IDirectMusic_Release(dm)) : 0);
+    if (how == 'e') P("Activate %08lx\n", activate(1, FALSE));
+    if (how == 'a') {
+        DMUS_PORTPARAMS7 pp;
+        memset(&pp, 0, sizeof(pp)); pp.dwSize = sizeof(pp);
+        pp.dwValidParams = DMUS_PORTPARAMS_EFFECTS; pp.dwEffectFlags = DMUS_EFFECT_REVERB;
+        P("CreatePort %08lx\n", IDirectMusic_CreatePort(dm, &GUID_NULL_, (DMUS_PORTPARAMS *)&pp, &s_port, NULL));
+        if (!s_port) return;
+        P("AddPort %08lx\n", IDirectMusicPerformance8_AddPort(perf, s_port));
+        P("AssignPChannelBlock %08lx\n", IDirectMusicPerformance8_AssignPChannelBlock(perf, 0, s_port, 1));
+    } else if (!dx8) P("AddPort %08lx\n", IDirectMusicPerformance8_AddPort(perf, NULL));
+    P("PChannelInfo %08lx\n", IDirectMusicPerformance8_PChannelInfo(perf, 0, &s_port, NULL, NULL));
+    if (s_port) IDirectMusicPort_GetLatencyClock(s_port, &s_lat);
+    IDirectMusic_GetMasterClock(dm, NULL, &s_mast);
+    IDirectMusicLoader8 *ld = NULL;
+    IDirectMusicSegment8 *seg = NULL;
+    IDirectMusicSegmentState *ss = NULL;
+    static BYTE m[400000];
+    CoCreateInstance(&CLSID_DirectMusicLoader, NULL, CLSCTX_INPROC, &IID_IDirectMusicLoader8, (void **)&ld);
+    DMUS_OBJECTDESC od;
+    memset(&od, 0, sizeof(od)); od.dwSize = sizeof(od);
+    od.guidClass = CLSID_DirectMusicSegment; od.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY;
+    od.pbMemData = m; od.llMemLength = how == 'w' ? build_wave(m) : build_midi(m);
+    P("GetObject %08lx\n", IDirectMusicLoader8_GetObject(ld, &od, &IID_IDirectMusicSegment8, (void **)&seg));
+    if (!seg) return;
+    if (how != 'w') IDirectMusicSegment8_SetParam(seg, &GUID_StandardMIDIFile, 0xffffffff, 0, 0, perf);
+    P("Download %08lx\n", IDirectMusicSegment8_SetParam(seg, &GUID_Download, 0xffffffff, 0, 0, perf));
+    Sleep(2500);        /* (Microsoft's sink takes its time to start under Wine) */
+    s_t0 = GetTickCount();
+    mark("PlaySegment", IDirectMusicPerformance8_PlaySegment(perf, (IDirectMusicSegment *)seg, 0, 0, &ss));
+    steps(1600);
+    mark("Activate(FALSE)", IDirectMusic_Activate(dm, FALSE));
+    steps(3100);
+    latency();
+    mark("playing", IDirectMusicPerformance8_IsPlaying(perf, NULL, ss));
+    mark("Activate(TRUE)", IDirectMusic_Activate(dm, TRUE));
+    steps(6000);
+    mark("playing", IDirectMusicPerformance8_IsPlaying(perf, NULL, ss));
+    IDirectMusicPerformance8_Stop(perf, NULL, NULL, 0, 0);
+    latency();
+    IDirectMusicPerformance8_CloseDown(perf);
+    P("after CloseDown its references %lu\n", (IDirectMusic_AddRef(dm), IDirectMusic_Release(dm)));
+}
+
+static volatile LONG s_stop, s_turns;
+static DWORD WINAPI switcher(LPVOID p)
+{
+    DWORD r = GetTickCount() ^ (DWORD)(ULONG_PTR)p;
+    CoInitialize(NULL);
+    while (!s_stop) {
+        r = r * 1103515245 + 12345;
+        IDirectMusic_Activate(dm, r >> 16 & 1);
+        InterlockedIncrement(&s_turns);
+        if (r >> 20 & 1) Sleep(r >> 24 & 7);
+    }
+    return 0;
+}
+static void storm(void)
+{
+    static BYTE m[2048];
+    IDirectMusicLoader8 *ld = NULL;
+    IDirectMusicSegment8 *seg = NULL;
+    CoCreateInstance(&CLSID_DirectMusic, NULL, CLSCTX_INPROC, &IID_IDirectMusic, (void **)&dm);
+    CoCreateInstance(&CLSID_DirectMusicLoader, NULL, CLSCTX_INPROC, &IID_IDirectMusicLoader8, (void **)&ld);
+    if (!dm || !ld) return;
+    IDirectMusic_SetDirectSound(dm, NULL, GetDesktopWindow());
+    HANDLE th[2];
+    for (int i = 0; i < 2; i++) th[i] = CreateThread(NULL, 0, switcher, (LPVOID)(ULONG_PTR)(i * 77 + 1), 0, NULL);
+    int bad = 0;
+    for (int k = 0; k < 40; k++) {
+        IDirectMusicPerformance8 *pf = NULL;
+        IDirectMusicSegmentState *ss = NULL;
+        IDirectMusicPort *port = NULL;
+        CoCreateInstance(&CLSID_DirectMusicPerformance, NULL, CLSCTX_INPROC, &IID_IDirectMusicPerformance8, (void **)&pf);
+        for (int again = 0; again < 1 + (k % 3 == 0); again++) {        /* (some initialised again after CloseDown) */
+            HRESULT hr = k & 1 ? IDirectMusicPerformance8_InitAudio(pf, &dm, NULL, NULL, DMUS_APATH_SHARED_STEREOPLUSREVERB, 64, DMUS_AUDIOF_ALL, NULL)
+                               : IDirectMusicPerformance8_Init(pf, &dm, NULL, GetDesktopWindow());
+            if (FAILED(hr) || (!(k & 1) && FAILED(IDirectMusicPerformance8_AddPort(pf, NULL)))) bad++;
+            if (!seg) {
+                DMUS_OBJECTDESC od;
+                memset(&od, 0, sizeof(od)); od.dwSize = sizeof(od);
+                od.guidClass = CLSID_DirectMusicSegment; od.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY;
+                od.pbMemData = m; od.llMemLength = build_midi(m);
+                if (FAILED(IDirectMusicLoader8_GetObject(ld, &od, &IID_IDirectMusicSegment8, (void **)&seg))) { bad++; break; }
+                IDirectMusicSegment8_SetParam(seg, &GUID_StandardMIDIFile, 0xffffffff, 0, 0, pf);
+            }
+            IDirectMusicSegment8_SetParam(seg, &GUID_Download, 0xffffffff, 0, 0, pf);
+            if (FAILED(IDirectMusicPerformance8_PlaySegment(pf, (IDirectMusicSegment *)seg, 0, 0, &ss))) bad++;
+            if (!port) IDirectMusicPerformance8_PChannelInfo(pf, 0, &port, NULL, NULL);
+            Sleep(120);
+            if (ss) { IDirectMusicSegmentState_Release(ss); ss = NULL; }
+            IDirectMusicSegment8_SetParam(seg, &GUID_Unload, 0xffffffff, 0, 0, pf);
+            IDirectMusicPerformance8_CloseDown(pf);
+        }
+        IDirectMusicPerformance8_Release(pf);
+        if (port) { IDirectMusicPort_Activate(port, k & 1); IDirectMusicPort_Release(port); }   /* (it outlives the performance) */
+    }
+    InterlockedExchange(&s_stop, 1);
+    P("storm: %d failed, the switchers %s\n", bad, WaitForMultipleObjects(2, th, TRUE, 5000) == WAIT_TIMEOUT ? "stuck" : "ended");
+    if (s_turns < 1000) P("storm: only %ld turns\n", (long)s_turns);
+}
+
+int main(int argc, char **argv)
+{
+    const char *k = argc > 1 ? argv[1] : "port";
+    IDirectSound *ds = NULL;
+    CoInitialize(NULL);
+    DirectSoundCreate(NULL, &ds, NULL);         /* (reAL is there from the start; reDM comes with it) */
+    if (ds) IDirectSound_SetCooperativeLevel(ds, GetDesktopWindow(), DSSCL_PRIORITY);
+    if (!strcmp(k, "port") || !strcmp(k, "dm") || !strcmp(k, "ctl")) port_test(k[0] == 'd', k[0] == 'c');
+    else if (!strcmp(k, "storm")) storm();
+    else perf_test(!strcmp(k, "perf8") || !strcmp(k, "wave"), k[0] == 'p' ? 0 : k[0]);
+    P("done\n");
+    ExitProcess(0);
+}

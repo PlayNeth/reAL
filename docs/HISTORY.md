@@ -1111,12 +1111,8 @@ the start of a file no longer spoils its first line.
 - `mix_multi`'s SSE2 loops: a 16-bit wave interpolated four samples at a time (`pmaddwd` on each pair of samples), gains
   in 16 bits, eight at a time. At 22050 Hz, 46 voices of gm.dls on the reverb path take 2.0 ms a second and not 2.6,
   without it 1.8 and not 3.6; the output is the same (`test_msynth --self`, against the scalar loops).
-- Not done: a port deactivated (`Activate(FALSE)`, a game that lost the focus) only refuses PlayBuffer, and IDirectMusic's
-  own Activate doesn't reach a performance's port. dmusic's goes to every port it made (77189c75), each to its synth
-  (77191122 / 7719243a to 7748f860), which frees every voice at once (77484ef0), refuses events and reads
-  (DMUS_E_SYNTHINACTIVE) and has dsound's sink stop and clear its buffers (6efd6fb7). Notes already queued stay queued.
-  What isn't known is how it comes back: where the stopped sink's clock and those notes are, and what dmime makes of the
-  refused events. To be measured first.
+- A port deactivated (`Activate(FALSE)`, a game that lost the focus) went on sounding in 3.2.0:
+  [since then](#a-directmusic-port-deactivated-after-320) it falls silent.
 
 ### Notifications and audiopaths
 
@@ -2325,8 +2321,25 @@ once more. Each is told where it belongs; in short:
   `bench_mix` under Wine, 3.1.0 against 3.2.0: CMSS-3D voices 30% cheaper on stereo and 46% on 5.1, 3D voices with an EAX
   send 6 to 10%, a scene of 64 of them 6 to 8%; plain 2D voices as before, within a few percent.
 
-Not done, as what the original does is not known well enough: a DirectMusic port that is deactivated goes on sounding
-(dmsynth frees its voices and stops its sink; what it does with the notes of a reactivation is open).
+### A DirectMusic port deactivated (after 3.2.0)
+
+A game can silence its music by deactivating the port (`IDirectMusicPort::Activate(FALSE)`) or all of its IDirectMusic's
+(`IDirectMusic::Activate(FALSE)`), as when it loses the focus. reDM only refused PlayBuffer then, and played on. Measured
+with Microsoft's DLLs under Wine (`tests/acttest.c`), and now reDM's too:
+- Everything stops at once, held notes, waves and the reverb with them (dmsynth 7748f860 frees every voice, 77484ef0, and
+  dsound's sink stops and clears its buffers, 6efd6fb7). The music's own time goes on: a performance comes back where it
+  would have been, its held notes not struck again nor a wave gone on with.
+- IDirectMusic::Activate reaches every port it made (77189c75), the one a performance made with it too: Init's
+  AddPort(NULL) or InitAudio, with the IDirectMusic they hand out or one of the application's given to them.
+- A performance holds the IDirectMusic given to Init or InitAudio until CloseDown; reDM didn't, and an application that let
+  go of it at once and went on using it called freed memory.
+- A CreatePort'ed port added to a performance and never activated plays nothing. AddPort(NULL) activates the port it makes,
+  whatever Activate was called before.
+- Two of Microsoft's flaws, kept with `REDM_NOFIXES` only. The sink counts its samples from 0 at each activation, so what
+  was queued and not yet due comes late by all the time from one activation to the next: a stray note, or a volume,
+  minutes on. And what a performance sends meanwhile is lost whole, instruments and volumes with the notes, so the music
+  can come back with the wrong ones. With the fixes the queue is played in time, and only the notes due meanwhile are lost.
+  The latency clock, 0 while the port is inactive (GetLatencyTime: now), goes on too.
 
 ## What was agreed to remain
 

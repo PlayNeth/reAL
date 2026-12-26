@@ -19,6 +19,10 @@ DWORD rm_port_groups(rm_port *p);           /* GetNumChannelGroups */
 HRESULT rm_port_create(const void *maker, REFCLSID cls, DMUS_PORTPARAMS *params, IDirectMusicPort **out, IUnknown *outer);
 HRESULT rm_ports_activate(const void *maker, BOOL on);      /* IDirectMusic::Activate: the ports it made */
 void rm_ports_disown(const void *maker);
+/* a performance's own port, which reDM keeps where Microsoft's makes another: that IDirectMusic's from now on (NULL: of
+ * none of reDM's), and active as a new one */
+void rm_port_adopt(rm_port *p, const void *maker);
+void rm_port_renew(rm_port *p);
 HRESULT rm_mbuf_create(const DMUS_BUFFERDESC *d, IDirectMusicBuffer **out, IUnknown *outer);
 /* (dmcom.c) one of reDM's instrument objects: its collection (a reference), its patch there, the patch it downloads
  * as and its serial; 0 for another object */

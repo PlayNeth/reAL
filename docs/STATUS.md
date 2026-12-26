@@ -133,6 +133,8 @@ open:
     everything.
   - Two cases of tracks played on their own call rand() in
     [another order](HISTORY.md#track-objects-on-their-own) than dmstyle.
-  - A port that is deactivated goes on sounding, where [Microsoft's falls silent](HISTORY.md#320-the-synth-and-soundfonts).
+  - A port played on without a performance (PlayBuffer, at the master clock's times) counts time by its output and the
+    master clock by the processor's: when the output stalls, as it can while it starts, the port's notes stay that much
+    late (usually under 0.1 s; 0.5 s once under Wine). Not compared with Microsoft's.
 - The configurator has [no database of known games](HISTORY.md#not-in-the-configurator-yet), does not write
   `[game.exe]` sections, and is in English only.

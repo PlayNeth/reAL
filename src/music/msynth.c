@@ -390,6 +390,7 @@ struct msynth {
     int xp;                 /* Windows XP's synth (swmidi.sys), not this one: msynth_set_xp */
     int64_t xpspare;        /* xp: the block whose spare voices synth_mix1 has freed, + 1 (0: none yet) */
     uint32_t fixes;         /* MS_FIX_* */
+    int mute;               /* msynth_mute */
     ms_cl **cl;             /* +244 */
     uint32_t ncl;           /* +248 */
     uint32_t seq;           /* DAT_77498b64 */
@@ -2169,6 +2170,7 @@ static void cl_process(ms_cl *c, int64_t start, int64_t end)
                 }
                 continue;
             }
+            if (s->mute) continue;
             uint32_t patch = c->patch[slot];
             if (c->drum[slot]) patch |= 0x80000000u;
             if (c->mono[slot])
@@ -2717,7 +2719,8 @@ static void cl_voices(ms_cl *c, int64_t end)
         c->vev = e->next;
         uint32_t slot = e->slot;
         ms_voice *v = s->freelist;
-        if (v) { s->freelist = v->next; v->next = NULL; }
+        if (s->mute) v = NULL;
+        else if (v) { s->freelist = v->next; v->next = NULL; }
         else if ((v = s->extra)) { s->extra = v->next; v->next = NULL; }
         else v = synth_steal(s, c->prio[slot]);
         if (v) {
@@ -2747,6 +2750,36 @@ static void cl_voices(ms_cl *c, int64_t end)
 static void stat_voice(msynth *s, ms_voice *v, int64_t t)
 {
     s->acc.vsamples += (uint32_t)(t - (v->start < s->statstart ? s->statstart : v->start));
+}
+
+void msynth_silence(msynth *s)
+{
+    ms_voice *v;
+    while ((v = s->active)) {
+        s->active = v->next;
+        voice_free_wave(v);
+        voice_push(&s->freelist, v);
+    }
+    memset(&s->acc, 0, sizeof(s->acc));
+    memset(&s->last, 0, sizeof(s->last));
+    s->statstart = s->lastrender;
+}
+void msynth_mute(msynth *s, int on) { s->mute = on; }
+
+static void nodes_delay(ms_node *p, int64_t d) { for (; p; p = p->next) p->t += d; }
+void msynth_delay(msynth *s, int64_t d)
+{
+    for (uint32_t g = 0; g < s->ncl; g++) {
+        ms_cl *c = s->cl[g];
+        nodes_delay(c->q.head, d);
+        for (ms_vev *e = c->vev; e; e = e->next) e->t += d;
+        for (int i = 0; i < 16; i++) {
+            ms_curve *cv[9] = { &c->mw[i], &c->pb[i], &c->vol[i], &c->expr[i], &c->pan[i], &c->press[i], &c->rev[i],
+                                &c->cho[i], &c->cc74[i] };
+            for (int k = 0; k < 9; k++) nodes_delay(cv[k]->head, d);
+        }
+    }
+    s->statstart = s->readpos;          /* (the statistics' second begins again) */
 }
 
 static void synth_mix1(msynth *s, int16_t **bufs, uint32_t nbuf, uint32_t flags, uint32_t frames, int64_t pos)

@@ -43,6 +43,12 @@ void msynth_render(msynth *s, int16_t *buf, uint32_t frames, int64_t pos);
 void msynth_read(msynth *s, int16_t **bufs, const uint32_t *busids, const uint32_t *funcs, const int32_t *pitch,
                  uint32_t nbuf, uint32_t frames);
 void msynth_seek(msynth *s, int64_t pos);
+/* IDirectMusicSynth::Activate(FALSE)'s end of every voice, at once, and of the running statistics (774859f0) */
+void msynth_silence(msynth *s);
+/* (reAL) muted, no note or wave voice starts: those due are lost, while everything else takes effect in time */
+void msynth_mute(msynth *s, int on);
+/* everything still queued happens d samples later (after msynth_seek, whose position the running statistics start again from) */
+void msynth_delay(msynth *s, int64_t d);
 /* (reAL) what src was told, as of src_t, into dst as of dst_t (a synth made again at another rate) */
 void msynth_take_state(msynth *dst, int64_t dst_t, const msynth *src, int64_t src_t);
 int msynth_assign_buses(msynth *s, uint32_t group, uint32_t channel, const uint32_t *buses, uint32_t n);

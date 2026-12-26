@@ -91,6 +91,7 @@ static HRESULT WINAPI pf_addport(IDirectMusicPerformance8 *i, IDirectMusicPort *
     HRESULT hr = S_OK;
     dm_host_lock(p->host);
     int k = perf_slot(p, rp);
+    if (!port && !p->added[0]) rm_port_renew(rp);     /* (77305f17 makes it now, and activates it) */
     if (k < 0) {
         k = dm_host_port_add(p->host, own);
         if (k < 1 || k >= DM_MAXPORTS) { hr = E_OUTOFMEMORY; k = -1; }

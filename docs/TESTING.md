@@ -106,6 +106,11 @@ These run through `comcmp.sh` too:
 | `comptest.exe`, `cmapcom.exe`, `theorytest.exe` | [chord maps and the composer](HISTORY.md#chord-maps-and-the-composer) |
 | `vertest.exe` | [a DirectX 6 segment stays one](HISTORY.md#fixes-for-250-and-251-for-300) |
 
+`acttest.exe [port|dm|ctl|perf6|own|early|added|perf8|wave]` [deactivates a port](HISTORY.md#a-directmusic-port-deactivated-after-320)
+while it plays and activates it again. What is to be compared is heard: record the output (`parec -d <sink>.monitor
+--format=s16le --rate=44100 --channels=2`) under each side's DLLs, as `comcmp.sh` sets them, and `tests/acttest.py
+<recording>` lists the notes sounding over time. `REDM_NOFIXES=1` for Microsoft's late events (`port`, `ctl`).
+
 `tests/cfgcmp.sh` runs `cfgtest.exe`'s [audiopath configurations](HISTORY.md#audiopath-configurations) one by one.
 Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes; the history names the cases.
 
