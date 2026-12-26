@@ -5,6 +5,7 @@
 #   tests/san.sh      the platform independent parts, under the sanitizers           about 6 minutes
 #   tests/a3d.sh      A3D under Wine                                                 4
 #   tests/dsreg.sh    DirectSound, DirectMusic, waveOut and MIDI under Wine          2
+#   tests/move.sh     following the default output device, under Wine                 1
 #   tests/regress.sh  against Microsoft's DLLs (left out with "quick")               45
 #
 #   BUILD   the build (build/)
@@ -48,7 +49,8 @@ run san env SAN_OUT="$OUT/san" sh "$here/san.sh"
 if command -v wine >/dev/null && [ -d "$REAL_PREFIX/drive_c" ]; then
     run a3d env WINEPREFIX="$REAL_PREFIX" sh "$here/a3d.sh"
     run dsreg env OUT="$OUT/dsreg" bash "$here/dsreg.sh"
+    run move bash "$here/move.sh"
     [ "$1" = quick ] || run regress env OUT="$OUT/regress" bash "$here/regress.sh"
-else echo "FAIL  a3d, dsreg and regress not run: no Wine, or no prefix (tests/mkprefix.sh)"; bad=1; fi
+else echo "FAIL  a3d, dsreg, move and regress not run: no Wine, or no prefix (tests/mkprefix.sh)"; bad=1; fi
 [ $bad = 0 ] && echo "suite: all passed" || echo "suite: FAILED"
 exit $bad

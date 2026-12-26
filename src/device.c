@@ -14,6 +14,7 @@
 
 DEFINE_GUID(RL_CLSID_MMDeviceEnumerator, 0xBCDE0395, 0xE52F, 0x467C, 0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E);
 DEFINE_GUID(RL_IID_IMMDeviceEnumerator,  0xA95664D2, 0x9614, 0x4F35, 0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6);
+DEFINE_GUID(RL_IID_IMMNotificationClient, 0x7991EEC9, 0x7E89, 0x4D85, 0x83, 0x90, 0x6C, 0x70, 0x3C, 0xEC, 0x60, 0xC0);
 DEFINE_GUID(RL_IID_IAudioClient,         0x1CB9AD4C, 0xDBFA, 0x4C32, 0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2);
 DEFINE_GUID(RL_IID_IAudioRenderClient,   0xF294ACFC, 0x3146, 0x4483, 0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2);
 DEFINE_GUID(RL_SUBTYPE_FLOAT,            0x00000003, 0x0000, 0x0010, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71);
@@ -578,6 +579,7 @@ static void choose_layout(rl_device *dev, IMMDevice *mmdev, const WAVEFORMATEX *
     /* (the limiter reckoned the 3 ms it holds with the old speakers: it starts again) */
     if (dev->out_direct != direct || memcmp(dev->out_mtx, mtx, sizeof(mtx))) dev->limiter_rate = 0;
     dev->out_direct = direct;
+    dev->layouts++;
     memcpy(dev->out_mtx, mtx, sizeof(mtx));
     /* (a new rate too: CMSS upmixers and the EAX filter coefficients are made for the rate) */
     BOOL changed = dev->out_channels != dev->layout.n || dev->headphones != hp || rate_changed;
@@ -898,6 +900,116 @@ static void reopen(rl_device *dev, wasapi_out *w)
     }
 }
 
+/* Windows' DirectSound moves to another device when that becomes the default while a game plays; ALchemy stays on its own
+ * until that goes (both seen on Windows), and so does reAL without the fixes.  Told by the system, on a thread of its
+ * own: it only leaves word for the mixer thread.  (Counted: one may still be on its way when the watch ends) */
+typedef struct { IMMNotificationClient iface; LONG ref; volatile LONG moved; } watcher;
+static watcher *wt(IMMNotificationClient *i) { return CONTAINING_RECORD(i, watcher, iface); }
+static HRESULT WINAPI wt_QueryInterface(IMMNotificationClient *i, REFIID riid, void **out)
+{
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &RL_IID_IMMNotificationClient)) return E_NOINTERFACE;
+    InterlockedIncrement(&wt(i)->ref);
+    *out = i;
+    return S_OK;
+}
+static ULONG WINAPI wt_AddRef(IMMNotificationClient *i) { return InterlockedIncrement(&wt(i)->ref); }
+static ULONG WINAPI wt_Release(IMMNotificationClient *i)
+{
+    const LONG r = InterlockedDecrement(&wt(i)->ref);
+    if (!r) HeapFree(GetProcessHeap(), 0, wt(i));
+    return r;
+}
+static HRESULT WINAPI wt_State(IMMNotificationClient *i, LPCWSTR id, DWORD state) { (void)i; (void)id; (void)state; return S_OK; }
+static HRESULT WINAPI wt_Added(IMMNotificationClient *i, LPCWSTR id) { (void)i; (void)id; return S_OK; }
+static HRESULT WINAPI wt_Default(IMMNotificationClient *i, EDataFlow flow, ERole role, LPCWSTR id)
+{
+    if (flow == eRender && role == eConsole && id) InterlockedExchange(&wt(i)->moved, 1);
+    return S_OK;
+}
+static HRESULT WINAPI wt_Property(IMMNotificationClient *i, LPCWSTR id, const PROPERTYKEY key) { (void)i; (void)id; (void)key; return S_OK; }
+static IMMNotificationClientVtbl wt_vtbl = { wt_QueryInterface, wt_AddRef, wt_Release, wt_State, wt_Added, wt_Added,
+                                             wt_Default, wt_Property };
+
+typedef struct { IMMDeviceEnumerator *enumr; watcher *w; int tries; DWORD at; } watch;
+static void watch_start(watch *t)
+{
+    memset(t, 0, sizeof(*t));
+    if (!g_cfg.fixes) return;
+    t->w = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*t->w));
+    if (!t->w) return;
+    t->w->iface.lpVtbl = &wt_vtbl;
+    t->w->ref = 1;
+    if (FAILED(CoCreateInstance(&RL_CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &RL_IID_IMMDeviceEnumerator, (void **)&t->enumr))) {
+        t->enumr = NULL;
+    } else if (FAILED(IMMDeviceEnumerator_RegisterEndpointNotificationCallback(t->enumr, &t->w->iface))) {
+        IMMDeviceEnumerator_Release(t->enumr);
+        t->enumr = NULL;
+    }
+    if (!t->enumr) { wt_Release(&t->w->iface); t->w = NULL; }
+    else t->w->moved = 1;       /* (it may have changed since the output was opened) */
+}
+static void watch_end(watch *t)
+{
+    if (!t->w) return;
+    IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(t->enumr, &t->w->iface);
+    IMMDeviceEnumerator_Release(t->enumr);
+    wt_Release(&t->w->iface);
+}
+/* is the default device another one than w's?  (its own word repeated, or the way back after a loss, is none.)  -1: not to
+ * be found out now */
+static int default_moved(const watch *t, const wasapi_out *w)
+{
+    IMMDevice *d = NULL;
+    LPWSTR a = NULL, b = NULL;
+    int other = -1;
+    if (FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(t->enumr, eRender, eConsole, &d))) return -1;
+    if (SUCCEEDED(IMMDevice_GetId(d, &a)) && SUCCEEDED(IMMDevice_GetId(w->mmdev, &b))) other = lstrcmpW(a, b) != 0;
+    CoTaskMemFree(a); CoTaskMemFree(b);
+    IMMDevice_Release(d);
+    return other;
+}
+/* (mixer thread) to the new default device: a fifth of a second after the last word of it, as they come in bunches.  The old
+ * one is let go of only once the new one plays; one that does not open (just plugged in, or held by another program) is
+ * tried for five seconds */
+static void watch_follow(watch *t, rl_device *dev, wasapi_out *w)
+{
+    if (!t->w) return;
+    if (InterlockedExchange(&t->w->moved, 0)) { t->tries = 10; t->at = GetTickCount() + 200; }
+    if (!t->tries || (LONG)(GetTickCount() - t->at) < 0) return;
+    const int moved = default_moved(t, w);
+    if (!moved) { t->tries = 0; return; }
+    if (moved > 0) {
+        /* (what the old device refused, and its rate, are the old one's again if it stays) */
+        const LONG was = dev->layouts;
+        const UINT32 rate = dev->device_rate, refused = dev->rate_refused;
+        const BOOL refused16 = dev->bits16_refused;
+        WCHAR *id = dev->endpoint;
+        wasapi_out n;
+        dev->endpoint = NULL;
+        if (SUCCEEDED(wasapi_open(dev, &n))) {
+            LOG_INFO("WASAPI: moved to the new default device");
+            CoTaskMemFree(id);
+            wasapi_close(w);
+            *w = n;
+            t->tries = 0;
+            return;
+        }
+        if (dev->layouts != was) {          /* (the mix is made for the new one by now) */
+            CoTaskMemFree(id);
+            t->tries = 0;
+            reopen(dev, w);
+            return;
+        }
+        CoTaskMemFree(dev->endpoint);
+        dev->endpoint = id;
+        dev->device_rate = rate; dev->rate_refused = refused; dev->bits16_refused = refused16;
+    }
+    t->at = GetTickCount() + 500;
+    if (!--t->tries) LOG_INFO("WASAPI: the new default device does not open, staying on the old one");
+}
+
 typedef struct { rl_device *dev; HANDLE ready; HRESULT hr; } thread_args;
 
 static DWORD WINAPI render_thread(LPVOID param)
@@ -919,6 +1031,8 @@ static DWORD WINAPI render_thread(LPVOID param)
      * denormal range during silence and cost 15-50x per sample (output changes below 1e-38 only) */
     _mm_setcsr(_mm_getcsr() | 0x8000 | 0x0040);   /* FTZ | DAZ */
 
+    watch follow;
+    watch_start(&follow);
     int failures = 0;
     while (dev->running) {
         HANDLE hs[2] = { dev->quit_event, w.event };
@@ -928,6 +1042,8 @@ static DWORD WINAPI render_thread(LPVOID param)
             reopen(dev, &w);
             continue;
         }
+        watch_follow(&follow, dev, &w);
+        if (!w.client) continue;
 
         UINT32 padding = 0;
         HRESULT hr = IAudioClient_GetCurrentPadding(w.client, &padding);
@@ -955,6 +1071,7 @@ static DWORD WINAPI render_thread(LPVOID param)
         }
     }
 
+    watch_end(&follow);
     wasapi_close(&w);
     CoUninitialize();
     return 0;

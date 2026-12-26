@@ -147,6 +147,13 @@ rate plays as it is (the same-rate copy, no resampling).
 - With `fixes`, while no device opens at all (it is unplugged) the sounds play on in time with nothing heard: they end,
   their notifications come and the cursors move (`reopen` in `src/device.c`; since 3.2.0). They stood still before, as
   they do with `fixes=false`. What Windows and ALchemy do then was not measured.
+- With `fixes`, the output follows the default device (3.2.0). On Windows, DirectSound moves a playing game to a device that
+  becomes the default, where ALchemy stays on its own until that is removed or disabled; both were tried in a game. reAL
+  did as ALchemy, and does with `fixes=false`. The system's word (IMMNotificationClient) is acted on by the mixer thread a
+  fifth of a second later (`watch_follow` in `src/device.c`): the old device is let go of only once the new one plays, and
+  kept if that one does not open within five seconds. The mixer waits while a device opens, so one that takes longer than the
+  output's buffer (50 ms) leaves a short gap. Rate, speakers and HRTF are taken from the new one, as at any
+  opening. `tests/move.sh`: stereo to 5.1 and back.
 
 ### Inaudible voices
 
@@ -2319,8 +2326,7 @@ once more. Each is told where it belongs; in short:
   send 6 to 10%, a scene of 64 of them 6 to 8%; plain 2D voices as before, within a few percent.
 
 Not done, as what the original does is not known well enough: a DirectMusic port that is deactivated goes on sounding
-(dmsynth frees its voices and stops its sink; what it does with the notes of a reactivation is open), and the output stays on
-its device when another one becomes the default while it works.
+(dmsynth frees its voices and stops its sink; what it does with the notes of a reactivation is open).
 
 ## What was agreed to remain
 

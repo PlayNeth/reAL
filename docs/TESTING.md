@@ -27,6 +27,7 @@ with Microsoft's DLLs. Its parts can be run by themselves:
 | `tests/san.sh` | the platform independent parts, under AddressSanitizer and UBSan | ALchemy's captures (`REAL_GT`), Microsoft's rules |
 | `tests/a3d.sh` | A3D | Aureal's answers (`tests/a3dtest_*.txt`) |
 | `tests/dsreg.sh` | DirectSound, DirectMusic, waveOut, MIDI and threads, under Wine | what a good run prints (`tests/expected/dsreg.txt`) |
+| `tests/move.sh` | the output following the default device, under Wine with PulseAudio | the moves in reAL's log |
 | `tests/regress.sh` | every line of `comcmp.sh` below | Microsoft's DLLs (`tests/expected/regress.txt`: what has to match, and why the others don't) |
 
 `dsreg.sh` and `regress.sh` take words of a line to run only the lines that have them: `tests/regress.sh dx7test`. When a

@@ -43,7 +43,7 @@ BIT_SRCS="src/dsfx.c src/limiter.c src/outconv.c src/i3dl2.c"
 # SOFA files (hrtf=path.sofa): libmysofa's reader as it is (third-party: its own warnings off)
 SOFA_SRCS="src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhead.c src/sofa/hdf/gcol.c src/sofa/hdf/superblock.c src/sofa/hrtf/reader.c src/sofa/hrtf/tools.c"
 # the test programs: tests/<name>.c
-PROGRAMS="dstest surround hrtfprobe eaxtest streamtest wotest a3dtest voltest wocomp dmplay waveloop segtest playtest
+PROGRAMS="dstest movetest surround hrtfprobe eaxtest streamtest wotest a3dtest voltest wocomp dmplay waveloop segtest playtest
     rmidtest edgetest clocktest notiftest aptest dopptest comtest tooltest fxtest cfgtest porttest dx6test primtest dsfuzz
     alprobe applyprobe levelprobe vertest dx7test theorytest styletest stylecom cmapcom comptest trktest scrtest ldfuzz
     lockstress lockorder multiperf miditest dsreload alblock unloadtest mc2sim"

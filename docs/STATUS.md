@@ -119,7 +119,6 @@ open:
 - Not known of ALchemy: whether it filters a multichannel 3D buffer's treble in DS3DMODE_DISABLE with EAX
   ([2.2.1](HISTORY.md#221-tidy-ups-and-what-was-left-as-it-is)), and whether an ALLPARAMETERS on a new EAX 4 effect is
   converted whole ([2.4.0](HISTORY.md#240-what-fixesfalse-gives)).
-- The output stays on its device while that works, whichever becomes the default.
 - A3D: how a card plays a reflection is not known, so that part is reAL's own; the rules for sources, occlusion and
   reflections come from a reconstruction, not from measuring.
 - waveOut: of the compressed formats only mu-law and IMA ADPCM were run.
