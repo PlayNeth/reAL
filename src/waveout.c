@@ -115,7 +115,7 @@ static CRITICAL_SECTION s_cbl;
 static cbmsg *s_cbq;
 static int s_cbh, s_cbn, s_cbcap;
 static LONGLONG s_cb_posted, s_cb_done;
-static HANDLE s_cb_wake, s_cb_ran;
+static HANDLE s_cb_wake, s_cb_ran, s_cb_thread;
 static DWORD s_cb_tid;
 
 static DWORD WINAPI cb_thread(LPVOID p)
@@ -170,16 +170,19 @@ static LONGLONG post(const rl_wave *w, UINT msg, DWORD_PTR p1)
     if (seq) SetEvent(s_cb_wake);
     return seq;
 }
-/* until callback `seq` has run (not on the callback thread: a call from inside a callback goes on at once) */
+/* until callback `seq` has run (not on the callback thread: a call from inside a callback goes on at once; nor once that
+ * thread is gone, as when a DLL of the game's closes its stream while the process ends: ExitProcess ends the threads
+ * first, and the wait never ended) */
 static void wait_cb(LONGLONG seq)
 {
     if (!seq || GetCurrentThreadId() == s_cb_tid) return;
+    const HANDLE any[2] = { s_cb_ran, s_cb_thread };
     for (;;) {
         EnterCriticalSection(&s_cbl);
         int ok = s_cb_done >= seq;
         LeaveCriticalSection(&s_cbl);
         if (ok) return;
-        WaitForSingleObject(s_cb_ran, 1);
+        if (WaitForMultipleObjects(2, any, FALSE, 1) == WAIT_OBJECT_0 + 1) return;
     }
 }
 
@@ -487,6 +490,7 @@ static MMRESULT WINAPI w_open(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DWORD_P
     EnterCriticalSection(&s_wl);
     w->next = s_waves;
     s_waves = w;
+    if (w->volume != s_vol_dev) set_volume(w, s_vol_dev);       /* (the device's, set while the stream was being made) */
     *ph = (HWAVEOUT)w;
     post(w, WOM_OPEN, 0);
     LeaveCriticalSection(&s_wl);
@@ -880,16 +884,15 @@ static int wave_init(HMODULE sys)
     s_cb_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
     s_cb_ran = CreateEventA(NULL, FALSE, FALSE, NULL);
     /* (the events first: a thread waiting on a NULL one would spin) */
-    HANDLE cbt = NULL, tick = NULL;
+    HANDLE tick = NULL;
     if (s_tick_wake && s_cb_wake && s_cb_ran) {
-        cbt = CreateThread(NULL, 0, cb_thread, NULL, 0, &s_cb_tid);
+        s_cb_thread = CreateThread(NULL, 0, cb_thread, NULL, 0, &s_cb_tid);
         tick = CreateThread(NULL, 0, tick_thread, NULL, 0, NULL);
     }
-    if (!cbt || !tick) {
+    if (!s_cb_thread || !tick) {
         LOG_INFO("waveOut: cannot start reAL's threads: waveOut stays the system's");
         return 0;     /* (a thread that did start waits for good: nothing is ever queued to it) */
     }
-    CloseHandle(cbt);
     SetThreadPriority(tick, THREAD_PRIORITY_HIGHEST);
     CloseHandle(tick);
     return 1;

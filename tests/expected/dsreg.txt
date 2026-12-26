@@ -15,6 +15,7 @@ music   | lockorder.exe comstyle.sgt trkvbs.sgt vbs                           | 
 music   | multiperf.exe 20 basic.sgt comstyle.sgt mix1.sgt trk.sgt long.sgt   | ok: performances
 music   | lockstress.exe 20 basic.sgt comstyle.sgt mix1.sgt trk.sgt           | ok: loads
 wave,waveout=on | wotest.exe                                                  | == 0 failure(s)
+wave,waveout=on | wotest.exe exit                                             | exit: the stream is closed, == 0 failure(s)
 wave,waveout=on | wocomp.exe                                                  | == 0 failure(s)
 wave,waveout=on | wocomp.exe split                                            | == 0 failure(s)
 wave,waveout=on,midi=on,midireverb=on,cmss=on | voltest.exe                   | voltest: all passed

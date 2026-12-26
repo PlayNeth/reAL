@@ -5,10 +5,13 @@
  * game's own thread and with the right handle, no call hangs, and the clock moves forward.
  * Run it with reAL's winmm.dll and dsound.dll beside it: WINEDLLOVERRIDES="winmm,dsound=n,b" wine wotest.exe.
  * Through reAL all 13 checks pass; on Wine's own winmm (or waveout=false) the position moves while paused and a
- * callback runs on the caller's thread. */
+ * callback runs on the caller's thread.
+ * "wotest exit": the program ends with a stream playing, which exitclose.dll (beside it) closes from its DllMain; reAL
+ * waited for ever for callbacks nobody was left to send. */
 #include <windows.h>
 #include <mmsystem.h>
 #include <stdio.h>
+#include <string.h>
 
 #define NB 8
 #define LEN 1102
@@ -48,9 +51,32 @@ static void fill(int i, int phase)
     for (int k = 0; k < LEN; k++) buf[i][k] = (BYTE)(128 + (((k + phase) / 25) & 1 ? 40 : -40));
 }
 
-int main(void)
+/* a stream left playing as the program ends */
+static int at_exit(WAVEFORMATEX *f)
+{
+    void (WINAPI *keep)(HWAVEOUT) = NULL;
+    HMODULE m = LoadLibraryA("exitclose.dll");
+    if (m) *(FARPROC *)&keep = GetProcAddress(m, "exitclose_keep");
+    if (!keep || waveOutOpen(&g_wo, WAVE_MAPPER, f, (DWORD_PTR)cb, 0x1234, CALLBACK_FUNCTION)) {
+        printf("exit: could not start\n");
+        return 1;
+    }
+    for (int i = 0; i < NB; i++) {
+        fill(i, i * LEN);
+        hdr[i].lpData = (LPSTR)buf[i]; hdr[i].dwBufferLength = LEN;
+        waveOutPrepareHeader(g_wo, &hdr[i], sizeof hdr[i]);
+        waveOutWrite(g_wo, &hdr[i], sizeof hdr[i]);
+    }
+    Sleep(150);
+    keep(g_wo);
+    fflush(stdout);
+    return 0;
+}
+
+int main(int argc, char **argv)
 {
     WAVEFORMATEX f = { WAVE_FORMAT_PCM, 1, 11025, 11025, 1, 8, 0 };
+    if (argc > 1 && !strcmp(argv[1], "exit")) return at_exit(&f);
     g_main = GetCurrentThreadId();
     HMODULE w = GetModuleHandleA("winmm.dll");
     char path[MAX_PATH] = "";

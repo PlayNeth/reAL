@@ -240,8 +240,9 @@ program build/listen.exe tools/listen/listen.c "-mwindows -lcomdlg32 -lshell32"
 # reference renders from Microsoft's DirectMusic (run under Wine, see tools/dmgt/dmgt.c)
 program build/dmgt/dmgt.exe tools/dmgt/dmgt.c
 program build/dmtrace/dmtest.exe dmtrace/dmtest.c
-# a tool class of its own for tooltest's file tool graph (put it next to tooltest.exe), and fxtest's effect
-for t in testtool fxprobe; do program build/$t.dll tests/$t.c "-shared tests/$t.def" tests/$t.def; done
+# a tool class of its own for tooltest's file tool graph (put it next to tooltest.exe), fxtest's effect, and what closes
+# wotest's stream as it ends
+for t in testtool fxprobe exitclose; do program build/$t.dll tests/$t.c "-shared tests/$t.def" tests/$t.def; done
 flush
 rm -f build/*.lib build/*.pdb build/*/*.lib build/*/*.pdb       # (zig's)
 echo "built build/dsound.dll, winmm.dll and reALcfg.exe, the tracers and the test programs"

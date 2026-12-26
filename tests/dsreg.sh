@@ -14,7 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
 O=$(fresh "${OUT:-/tmp/real/sp/dsreg}") || exit 2
 W=$(mktemp -d)
-cp "$B"/*.exe "$B/dsound.dll" "$W/"
+cp "$B"/*.exe "$B/dsound.dll" "$B/exitclose.dll" "$W/"
 python3 "$here/../tools/sty/cases.py" "$W" >/dev/null && python3 "$here/../tools/mkdls.py" "$W/test.dls" || exit 2
 export WINEDEBUG=-all WINEPREFIX="${REAL_PREFIX:-/tmp/real/sp/realprefix}" WINEDLLOVERRIDES="dsound,winmm=n,b"
 cd "$W" || exit 2
