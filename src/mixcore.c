@@ -232,6 +232,11 @@ static const sinc_tab *sinc_for_step(int interp, uint64_t step)
     return sinc_get(j ? 0 : interp == RL_INTERP_SINC_XP ? 1 : interp == RL_INTERP_BRIGHT ? 2 : 0, j);
 }
 
+/* (RL_MIX_REFERENCE: the scalar loops these replace, for tests/test_mixcore.c to compare them with) */
+#if defined(__SSE2__) && !defined(RL_MIX_REFERENCE)
+#define MIX_SSE2
+#endif
+
 typedef int16_t __attribute__((may_alias)) s16a;
 typedef float   __attribute__((may_alias)) f32a;
 
@@ -790,6 +795,27 @@ static inline void gain_run(float *gv, float g, float d, float t, uint32_t ramp,
     *out_g = g;
 }
 
+#ifdef MIX_SSE2
+/* the HF filters of left, right and one or two sends (of the mono sum) at once: each frame waits for the one before, so
+ * four take as long as one.  z and a: the filters' states and coefficients, in that order (a: 0 for no second send) */
+static void lowpass4(float *L, float *R, float *s0, float *s1, uint32_t n, float z[4], const float a[4])
+{
+    const __m128 av = _mm_loadu_ps(a), half = _mm_set_ss(0.5f);
+    __m128 zv = _mm_loadu_ps(z);
+    for (uint32_t i = 0; i < n; i++) {
+        const __m128 l = _mm_load_ss(L + i), r = _mm_load_ss(R + i), m = _mm_mul_ss(half, _mm_add_ss(l, r));
+        const __m128 x = _mm_movelh_ps(_mm_unpacklo_ps(l, r), _mm_unpacklo_ps(m, m));
+        zv = _mm_add_ps(zv, _mm_mul_ps(av, _mm_sub_ps(x, zv)));
+        const __m128 s = _mm_movehl_ps(zv, zv);
+        _mm_store_ss(L + i, zv);
+        _mm_store_ss(R + i, _mm_shuffle_ps(zv, zv, 1));
+        _mm_store_ss(s0 + i, s);
+        _mm_store_ss(s1 + i, _mm_shuffle_ps(s, s, 1));
+    }
+    _mm_storeu_ps(z, zv);
+}
+#endif
+
 /* the end of a mix that began at p0, h0 (fire_mix): what the next one reads back, the notifications, a stop's too */
 static int mix_end(rl_voice *v, uint64_t step, uint32_t frames, int stopped, uint32_t p0, uint32_t h0, uint32_t wraps,
                    rl_signal_fn signal)
@@ -849,7 +875,7 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     if (v->xfade_left == RL_XFADE_PENDING) v->xfade_left = out_rate / 200 ? out_rate / 200 : 1;
     const uint32_t xf_total = out_rate / 200 ? out_rate / 200 : 1;
 
-    float L[MIXCHUNK], R[MIXCHUNK], G[MIXCHUNK], G2[MIXCHUNK];
+    float L[MIXCHUNK], R[MIXCHUNK], G[MIXCHUNK], G2[MIXCHUNK], FL[MIXCHUNK], FR[MIXCHUNK];
     for (uint32_t i0 = 0; i0 < frames && !stopped; ) {
         uint32_t want = frames - i0 > MIXCHUNK ? MIXCHUNK : frames - i0;
         uint64_t pos = v->pos;
@@ -893,8 +919,27 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
             for (uint32_t i = 0; i < n; i++) v->tap[i] = 0.5f * (L[i] + R[i]);
             v->tap += n;
         }
+        int joint = 0;                  /* the sends filtered with the direct path */
+#ifdef MIX_SSE2
+        if (la < 1.0f && ns && sa[0] < 1.0f) {
+            float s[2][MIXCHUNK];
+            joint = ns > 1 && sa[1] < 1.0f ? 2 : 1;
+            float z[4] = { z0, z1, zs[0], joint > 1 ? zs[1] : 0.0f };
+            const float a[4] = { la, la, sa[0], joint > 1 ? sa[1] : 0.0f };
+            memcpy(FL, L, n * sizeof(float)); memcpy(FR, R, n * sizeof(float));
+            lowpass4(FL, FR, s[0], s[1], n, z, a);
+            z0 = z[0]; z1 = z[1];
+            for (int j = 0; j < joint; j++) {
+                const float t = v->send_gain[sk[j]];
+                float *dst = sb[j] + i0;
+                zs[j] = z[2 + j];
+                gain_run(G, gs[j], ds[j], t, gs[j] == t ? 0 : ramp, i0, n, &gs[j]);
+                for (uint32_t i = 0; i < n; i++) dst[i] += s[j][i] * G[i];
+            }
+        }
+#endif
         /* effect sends: the mono sum, through each send's HF filter */
-        for (int j = 0; j < ns; j++) {
+        for (int j = joint; j < ns; j++) {
             const float stgt = v->send_gain[sk[j]];
             float *dst = sb[j] + i0;
             if (gs[j] == stgt || i0 >= ramp) {
@@ -934,7 +979,8 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
             }
         }
         /* direct path */
-        if (la < 1.0f) {
+        if (joint) { memcpy(L, FL, n * sizeof(float)); memcpy(R, FR, n * sizeof(float)); }
+        else if (la < 1.0f) {
             for (uint32_t i = 0; i < n; i++) { z0 += la * (L[i] - z0); z1 += la * (R[i] - z1); L[i] = z0; R[i] = z1; }
         }
         if (mono) {
@@ -1332,7 +1378,7 @@ int rl_voice_mix_n(rl_voice *v, float *out, uint32_t nout, float *const *sends, 
     const uint32_t no = nout > RL_MAXOUT ? RL_MAXOUT : nout;
     uint32_t ramp = out_rate / 200 ? out_rate / 200 : 1, done = 0;
     int stopped = 0;
-    float w[3][RL_MAXOUT], dw[3][RL_MAXOUT];
+    float w[3][RL_MAXOUT] = { { 0 } }, dw[3][RL_MAXOUT] = { { 0 } };
     for (int k = 0; k < 3; k++)
         for (uint32_t c = 0; c < no; c++) {
             w[k][c] = v->route_on ? v->rc[k][c] : (k == 2 ? 0.0f : (uint32_t)k == c ? 1.0f : 0.0f);
@@ -1381,6 +1427,24 @@ int rl_voice_mix_n(rl_voice *v, float *out, uint32_t nout, float *const *sends, 
             for (; j < n; j++) mono[j] = 0.5f * (pair[2 * j] + pair[2 * j + 1]);
         }
         uint32_t i = 0;
+#ifdef MIX_SSE2
+        /* the ramp, four speakers at a time (there is room for eight weights; two left over are half of four, and no
+         * layout has an odd number) */
+        for (; !(no & 1) && i < n && left; i++, left--) {
+            float *o = out + (size_t)(done + i) * nout;
+            const __m128 l = _mm_set1_ps(pair[2 * i]), r = _mm_set1_ps(pair[2 * i + 1]), m = _mm_set1_ps(mono[i]);
+            for (uint32_t c = 0; c < no; c += 4) {
+                const __m128 w0 = _mm_add_ps(_mm_loadu_ps(w[0] + c), _mm_loadu_ps(dw[0] + c));
+                const __m128 w1 = _mm_add_ps(_mm_loadu_ps(w[1] + c), _mm_loadu_ps(dw[1] + c));
+                const __m128 w2 = _mm_add_ps(_mm_loadu_ps(w[2] + c), _mm_loadu_ps(dw[2] + c));
+                const __m128 s = _mm_add_ps(_mm_add_ps(_mm_mul_ps(l, w0), _mm_mul_ps(r, w1)), _mm_mul_ps(m, w2));
+                _mm_storeu_ps(w[0] + c, w0); _mm_storeu_ps(w[1] + c, w1); _mm_storeu_ps(w[2] + c, w2);
+                if (no - c >= 4) _mm_storeu_ps(o + c, _mm_add_ps(_mm_loadu_ps(o + c), s));
+                else _mm_storel_pi((__m64 *)(void *)(o + c),
+                                   _mm_add_ps(_mm_loadl_pi(_mm_setzero_ps(), (const __m64 *)(const void *)(o + c)), s));
+            }
+        }
+#endif
         for (; i < n && left; i++, left--) {                /* the ramp */
             for (int k = 0; k < 3; k++) for (uint32_t c = 0; c < no; c++) w[k][c] += dw[k][c];
             float *o = out + (size_t)(done + i) * nout;

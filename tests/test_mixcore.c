@@ -11,6 +11,35 @@
 #include <stdio.h>
 #include <string.h>
 
+/* the mixer once more, with the scalar loops its SSE2 ones replaced (ref_...) */
+#define RL_MIX_REFERENCE
+#define rl_db100_to_gain ref_db100_to_gain
+#define rl_pan_gains ref_pan_gains
+#define rl_fire_notifies ref_fire_notifies
+#define rl_fire_stop ref_fire_stop
+#define rl_mix_prepare ref_mix_prepare
+#define rl_mix_prepare_interp ref_mix_prepare_interp
+#define rl_mix_no_idle ref_mix_no_idle
+#define rl_mix_fixes ref_mix_fixes
+#define rl_voice_jump ref_voice_jump
+#define rl_voice_start ref_voice_start
+#define rl_voice_mix ref_voice_mix
+#define rl_voice_mix_n ref_voice_mix_n
+extern int ref_mix_fixes;
+#include "../src/mixcore.c"
+#undef rl_db100_to_gain
+#undef rl_pan_gains
+#undef rl_fire_notifies
+#undef rl_fire_stop
+#undef rl_mix_prepare
+#undef rl_mix_prepare_interp
+#undef rl_mix_no_idle
+#undef rl_mix_fixes
+#undef rl_voice_jump
+#undef rl_voice_start
+#undef rl_voice_mix
+#undef rl_voice_mix_n
+
 static int fails;
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
 #define NEAR(a, b) (fabsf((float)(a) - (float)(b)) < 1e-3f)
@@ -739,6 +768,51 @@ static void test_bad_sample(void)
     CHECK(not_finite(out, 200) > 0);
 }
 
+static unsigned s_seed;
+static int rnd(int n) { s_seed = s_seed * 1103515245u + 12345u; return (int)((s_seed >> 8) % (unsigned)n); }
+/* the SSE2 loops (the HF filters together, the speakers' weights as they move) against the scalar ones, bit for bit */
+static void test_sse2(void)
+{
+    static int16_t data[2 * 3000];
+    static float o1[700 * 8], o2[700 * 8], b1[RL_SENDS][700], b2[RL_SENDS][700];
+    s_seed = 99;
+    int differ = 0;
+    for (int i = 0; i < 6000; i++) data[i] = (int16_t)(rnd(60000) - 30000);
+    for (int cs = 0; cs < 1500; cs++) {
+        static const uint32_t layouts[4] = { 2, 4, 6, 8 };
+        const uint32_t nout = layouts[cs & 3];
+        rl_voice a = make_voice(rnd(4) != 0);
+        a.playing = 0;
+        a.data = (const uint8_t *)data; a.channels = 1 + rnd(2); a.block = 2 * a.channels; a.size = a.block * (20 + rnd(2900));
+        a.rate = 8000 + rnd(60000); a.interp = rnd(2);
+        a.mono3d = a.channels == 2 && rnd(2);
+        a.lp_a = rnd(4) ? 0.05f + rnd(900) * 0.001f : 1.0f;
+        for (int k = 0; k < RL_SENDS; k++) {
+            a.send_lp_a[k] = rnd(3) ? 0.05f + rnd(900) * 0.001f : 1.0f;
+            a.send_gain[k] = rnd(2) ? rnd(100) * 0.01f : 0.0f;
+        }
+        a.route_on = nout > 2;
+        for (int k = 0; k < 3; k++) for (uint32_t c = 0; c < nout; c++) a.rt[k][c] = rnd(100) * 0.01f;
+        rl_voice b = a;
+        rl_voice_start(&a); ref_voice_start(&b);
+        for (int bl = 0; bl < 10; bl++) {
+            const int n = 1 + rnd(rnd(3) ? 700 : 9), rate = rnd(5) ? 48000 : 192000;
+            if (rnd(2)) for (int k = 0; k < 3; k++) for (uint32_t c = 0; c < nout; c++) a.rt[k][c] = b.rt[k][c] = rnd(100) * 0.01f;
+            if (rnd(2)) for (int k = 0; k < RL_SENDS; k++) a.send_gain[k] = b.send_gain[k] = rnd(2) ? rnd(100) * 0.01f : 0.0f;
+            if (rnd(2)) a.gain[0] = b.gain[0] = rnd(100) * 0.01f;
+            float *s1[RL_SENDS], *s2[RL_SENDS];
+            const int buses = rnd(RL_SENDS + 1);
+            for (int k = 0; k < RL_SENDS; k++) { s1[k] = k < buses ? b1[k] : NULL; s2[k] = k < buses ? b2[k] : NULL; }
+            memset(o1, 0, sizeof(o1)); memset(o2, 0, sizeof(o2)); memset(b1, 0, sizeof(b1)); memset(b2, 0, sizeof(b2));
+            rl_voice_mix_n(&a, o1, nout, s1, n, rate, NULL);
+            ref_voice_mix_n(&b, o2, nout, s2, n, rate, NULL);
+            differ += memcmp(o1, o2, sizeof(o1)) || memcmp(b1, b2, sizeof(b1)) || memcmp(a.lp_z, b.lp_z, sizeof(a.lp_z)) ||
+                      memcmp(a.send_z, b.send_z, sizeof(a.send_z)) || memcmp(a.rc, b.rc, sizeof(a.rc)) || a.pos != b.pos;
+        }
+    }
+    CHECK(differ == 0);
+}
+
 int main(void)
 {
     test_send();
@@ -759,6 +833,7 @@ int main(void)
     test_one_shot_end();
     test_notify_last_pass();
     test_bad_sample();
+    test_sse2();
     test_u8_stereo();
     test_spatial();
     test_mono3d();
