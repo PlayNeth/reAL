@@ -7,7 +7,12 @@ static CRITICAL_SECTION s_log_cs;
 static FILE *s_log;
 static int s_inited;
 
-void rl_log_init(void)
+void rl_ansi(char *out, int n, const WCHAR *in)
+{
+    if (!WideCharToMultiByte(CP_ACP, 0, in, -1, out, n, NULL, NULL)) lstrcpynA(out, "(a long name)", n);
+}
+
+void rl_log_init(const WCHAR *beside)
 {
     if (s_inited) return;
     InitializeCriticalSection(&s_log_cs);
@@ -19,7 +24,7 @@ void rl_log_init(void)
         snprintf(name, sizeof(name), "Local\\reAL.log.%lu", (unsigned long)GetCurrentProcessId());
         HANDLE m = CreateMutexA(NULL, FALSE, name);    /* (kept open: a load after a FreeLibrary appends too) */
         int second = m && GetLastError() == ERROR_ALREADY_EXISTS;
-        s_log = fopen(g_cfg.log_file, second ? "a" : "w");
+        s_log = g_cfg.log_file[0] ? fopen(g_cfg.log_file, second ? "a" : "w") : _wfopen(beside, second ? L"a" : L"w");
         /* buffered: the 3D and call logs run to thousands of lines a second, often from inside the device lock, and a
          * write per line (a syscall each, slow under Wine) stalled the game thread and the mixer.  Lines are flushed
          * at most every 100 ms; info and crash lines (levels 0 and 1) are flushed at once. */

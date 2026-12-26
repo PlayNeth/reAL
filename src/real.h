@@ -40,7 +40,7 @@ typedef struct rl_config {
     int  dither;            /* noise before the rounding to a 16-bit device (default on; only with the fixes) */
     int  log_3d;
     int  log_eax;
-    char log_file[MAX_PATH];
+    char log_file[MAX_PATH];    /* "": reAL.log next to the program */
     char real_dsound[MAX_PATH];
     int  hrtf_mode;             /* 0 off, 1 auto (use reAL_hrtf.bin if found), 2 builtin (SADIE II KU100) */
     char hrtf_path[MAX_PATH];   /* explicit file, overrides the search */
@@ -68,7 +68,8 @@ extern HMODULE   g_self;
 void rl_config_load(void);
 
 /* ---------------- logging ---------------- */
-void rl_log_init(void);
+void rl_log_init(const WCHAR *beside);      /* the log's name where logfile= gives none */
+void rl_ansi(char *out, int n, const WCHAR *in);    /* a wide path for a log line ("?" for what the code page has not) */
 void rl_crash_logger(void);
 void rl_log_shutdown(int process_exit);    /* DLL_PROCESS_DETACH: the crash handler removed, the log closed */
 void *rl_hotpatch(void *fn, void *repl, const char *name, void **orig);    /* *orig: runs the original (set first) */

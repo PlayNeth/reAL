@@ -581,9 +581,9 @@ static void choose_layout(rl_device *dev, IMMDevice *mmdev, const WAVEFORMATEX *
 
 /* ---------------------------------------------------------------- HRTF data */
 
-static BOOL read_file(const char *path, BYTE **data, DWORD *size)
+static BOOL read_file(const WCHAR *path, BYTE **data, DWORD *size)
 {
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) return FALSE;
     DWORD sz = GetFileSize(h, NULL), got = 0;
     BYTE *p = (sz && sz < 64 * 1024 * 1024) ? HeapAlloc(GetProcessHeap(), 0, sz) : NULL;
@@ -605,22 +605,21 @@ static void set_hrtf(rl_device *dev, rl_hrtf_set *set)
 }
 
 /* hrtf=: a Linux path under Wine (/home/...) by Wine's own conversion to its DOS name (normally Z:\home\...) */
-static void hrtf_path(char *out, const char *in)
+static void hrtf_path(WCHAR *out, const char *in)
 {
     WCHAR *(CDECL *dosname)(LPCSTR) = in[0] == '/' ?
         (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "wine_get_dos_file_name") : NULL;
     WCHAR *w = dosname ? dosname(in) : NULL;
-    /* (a name too long for MAX_PATH, or one this code page cannot spell: the path as it was given.  UTF-8 spells
-     * them all, and WideCharToMultiByte refuses to say for it) */
-    BOOL lost = FALSE;
-    int n = w ? WideCharToMultiByte(CP_ACP, 0, w, -1, out, MAX_PATH, NULL, GetACP() == CP_UTF8 ? NULL : &lost) : 0;
+    /* (a name too long for MAX_PATH: the path as it was given) */
+    if (w && lstrlenW(w) < MAX_PATH) lstrcpyW(out, w);
+    else if (!MultiByteToWideChar(CP_ACP, 0, in, -1, out, MAX_PATH)) out[0] = 0;
     if (w) HeapFree(GetProcessHeap(), 0, w);
-    if (!n || lost) lstrcpynA(out, in, MAX_PATH);
 }
 
 static void load_hrtf(rl_device *dev, UINT32 rate)
 {
-    char cand[5][MAX_PATH + 32];
+    WCHAR cand[5][MAX_PATH + 32];       /* (wide: a folder may have letters the code page has not) */
+    char shown[MAX_PATH + 32];
     int n = 0;
     if (g_cfg.hrtf_mode == 2) {
         rl_hrtf_set set;
@@ -632,20 +631,22 @@ static void load_hrtf(rl_device *dev, UINT32 rate)
     }
     if (g_cfg.hrtf_path[0]) hrtf_path(cand[n++], g_cfg.hrtf_path);
     else {      /* reAL_hrtf.bin, then reAL_hrtf.sofa, next to reAL and in the Windows folder */
-        char dir[MAX_PATH], win[MAX_PATH];
-        GetModuleFileNameA(g_self, dir, MAX_PATH);
+        WCHAR dir[MAX_PATH], win[MAX_PATH];
+        GetModuleFileNameW(g_self, dir, MAX_PATH);
         dir[MAX_PATH - 1] = 0;          /* (a path cut at MAX_PATH has no terminator on Windows XP) */
-        char *s = strrchr(dir, '\\'); if (s) s[1] = 0; else dir[0] = 0;
-        if (!GetWindowsDirectoryA(win, MAX_PATH)) win[0] = 0;
-        static const char *const names[] = { "reAL_hrtf.bin", "reAL_hrtf.sofa" };
+        WCHAR *s = wcsrchr(dir, L'\\'); if (s) s[1] = 0; else dir[0] = 0;
+        UINT len = GetWindowsDirectoryW(win, MAX_PATH);
+        if (!len || len >= MAX_PATH) win[0] = 0;
+        static const WCHAR *const names[] = { L"reAL_hrtf.bin", L"reAL_hrtf.sofa" };
         for (int k = 0; k < 2; k++) {
-            snprintf(cand[n++], MAX_PATH + 32, "%s%s", dir, names[k]);
-            if (win[0]) snprintf(cand[n++], MAX_PATH + 32, "%s\\%s", win, names[k]);
+            lstrcatW(lstrcpyW(cand[n++], dir), names[k]);
+            if (win[0]) lstrcatW(lstrcatW(lstrcpyW(cand[n++], win), L"\\"), names[k]);
         }
     }
     for (int i = 0; i < n; i++) {
         BYTE *data; DWORD size;
         if (!read_file(cand[i], &data, &size)) continue;
+        rl_ansi(shown, sizeof(shown), cand[i]);
         rl_hrtf_set set;
         char why[128] = "";
         /* (a SOFA file is HDF5: its signature first) */
@@ -653,17 +654,19 @@ static void load_hrtf(rl_device *dev, UINT32 rate)
         int ok = sofa ? rl_hrtf_load_sofa(&set, data, size, rate, why, sizeof(why)) : rl_hrtf_load(&set, data, size, rate);
         HeapFree(GetProcessHeap(), 0, data);
         if (!ok) {
-            if (sofa) LOG_INFO("HRTF: %s: %s", cand[i], why);
-            else LOG_INFO("HRTF: %s is neither a reAL_hrtf.bin nor a SOFA file", cand[i]);
+            if (sofa) LOG_INFO("HRTF: %s: %s", shown, why);
+            else LOG_INFO("HRTF: %s is neither a reAL_hrtf.bin nor a SOFA file", shown);
             continue;
         }
         set_hrtf(dev, &set);
-        LOG_INFO("HRTF: %s (%s%lu directions in %lu rings, %lu taps, %lu Hz)", cand[i], sofa ? "SOFA, " : "",
+        LOG_INFO("HRTF: %s (%s%lu directions in %lu rings, %lu taps, %lu Hz)", shown, sofa ? "SOFA, " : "",
                  (unsigned long)set.n_dirs, (unsigned long)set.n_rings, (unsigned long)set.taps, (unsigned long)set.rate);
         return;
     }
-    if (g_cfg.hrtf_path[0]) LOG_INFO("HRTF: %s not loaded, using stereo panning for 3D sounds", cand[0]);
-    else LOG_INFO("HRTF: no reAL_hrtf.bin or reAL_hrtf.sofa found, using stereo panning for 3D sounds (hrtf=builtin for the built-in set)");
+    if (g_cfg.hrtf_path[0]) {
+        rl_ansi(shown, sizeof(shown), cand[0]);
+        LOG_INFO("HRTF: %s not loaded, using stereo panning for 3D sounds", shown);
+    } else LOG_INFO("HRTF: no reAL_hrtf.bin or reAL_hrtf.sofa found, using stereo panning for 3D sounds (hrtf=builtin for the built-in set)");
 }
 
 /* ---------------------------------------------------------------- WASAPI */

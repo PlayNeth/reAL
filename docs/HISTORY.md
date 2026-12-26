@@ -731,6 +731,10 @@ its name before 2.0, is still understood.
 
 ## winmm.dll, waveOut and install.sh
 
+After 3.1.0 the game's `reAL.ini`, the `dsound.ini` and HRTF files beside the DLL, `REAL_INI` and the default `reAL.log` are
+opened by their wide names too: in a folder with letters outside the code page none of them was found. A UTF-8 mark at
+the start of a file no longer spoils its first line.
+
 ### The proxy (`winmm.dll`)
 
 **waveOut (reAL's `winmm.dll`)**

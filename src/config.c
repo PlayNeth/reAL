@@ -136,8 +136,11 @@ static int load_stream(FILE *f, const char *path, const char *exe_section, int w
     s_cur_section = section;
     char line[1024];
     int active = which != 2; /* outside a section: global */
+    int first = 1;
     while (fgets(line, sizeof(line), f)) {
-        char *s = trim(line);
+        /* (an editor's UTF-8 mark at the start of the file is not part of the first line) */
+        char *s = trim(first && !strncmp(line, "\xEF\xBB\xBF", 3) ? line + 3 : line);
+        first = 0;
         if (!*s || *s == ';' || *s == '#') continue;
         if (*s == '[') {
             char *e = strchr(s, ']');
@@ -174,18 +177,28 @@ static int load_user(char *shown, const char *exe_section, int which)
     return load_stream(_wfopen(w, L"r"), shown, exe_section, which);
 }
 
-static void dir_of(char *path)
+/* `file` in a module's own folder, by its wide name as the user's file is: 0 where the path is too long */
+static int beside(WCHAR *w, HMODULE m, const WCHAR *file)
 {
-    char *p = strrchr(path, '\\');
-    if (!p) p = strrchr(path, '/');
-    if (p) p[1] = 0; else path[0] = 0;
+    DWORD n = GetModuleFileNameW(m, w, MAX_PATH);
+    if (!n || n >= MAX_PATH) return 0;
+    while (n && w[n - 1] != L'\\' && w[n - 1] != L'/') n--;
+    if (n + lstrlenW(file) >= MAX_PATH) return 0;
+    lstrcpyW(w + n, file);
+    return 1;
+}
+static int load_wide(const WCHAR *w, char *shown, const char *exe_section)
+{
+    rl_ansi(shown, MAX_PATH, w);
+    return load_stream(_wfopen(w, L"r"), shown, exe_section, 0);
 }
 
 static char s_loaded[5][MAX_PATH];
 
 void rl_config_load(void)
 {
-    char exe[MAX_PATH], exe_name[MAX_PATH], path[MAX_PATH + 32];
+    char exe[MAX_PATH], exe_name[MAX_PATH], path[MAX_PATH];
+    WCHAR wide[MAX_PATH];
     defaults();
 
     exe[0] = 0;
@@ -204,22 +217,11 @@ void rl_config_load(void)
     if (machine[0]) load_file(machine, exe_name, 2);
     load_user(user, exe_name, 2);
 
+    if (beside(wide, g_self, L"dsound.ini") && load_wide(wide, s_loaded[n], exe_name)) n++;
+    if (beside(wide, NULL, L"reAL.ini") && load_wide(wide, s_loaded[n], exe_name)) n++;
 
-    path[0] = 0;
-    GetModuleFileNameA(g_self, path, MAX_PATH);
-    path[MAX_PATH - 1] = 0;
-    dir_of(path);
-    lstrcatA(path, "dsound.ini");
-    if (load_file(path, exe_name, 0)) lstrcpynA(s_loaded[n++], path, MAX_PATH);
-
-    lstrcpynA(path, exe, MAX_PATH);
-    dir_of(path);
-    lstrcatA(path, "reAL.ini");
-    if (load_file(path, exe_name, 0)) lstrcpynA(s_loaded[n++], path, MAX_PATH);
-
-    DWORD en;                           /* (a value MAX_PATH or longer leaves path as it was: not taken) */
-    if ((en = GetEnvironmentVariableA("REAL_INI", path, MAX_PATH)) && en < MAX_PATH && load_file(path, exe_name, 0))
-        lstrcpynA(s_loaded[n++], path, MAX_PATH);
+    DWORD en;                           /* (a value MAX_PATH or longer leaves the buffer as it was: not taken) */
+    if ((en = GetEnvironmentVariableW(L"REAL_INI", wide, MAX_PATH)) && en < MAX_PATH && load_wide(wide, s_loaded[n], exe_name)) n++;
     if (GetEnvironmentVariableA("REAL_NOFIXES", NULL, 0)) g_cfg.fixes = 0;
     eax4dsp_fixes = eax_fixes = g_cfg.fixes;    /* (the EAX code is built without the config: eax4dsp.h, eax.h) */
     if ((en = GetEnvironmentVariableA("REAL_LOG", path, MAX_PATH)) && en < MAX_PATH)
@@ -231,15 +233,9 @@ void rl_config_load(void)
         g_cfg.latency_ms = clampi(g_cfg.buffers * g_cfg.duration / 2, 10, 500);
     }
 
-    if (!g_cfg.log_file[0]) {
-        lstrcpynA(g_cfg.log_file, exe, MAX_PATH);
-        dir_of(g_cfg.log_file);
-        /* (a folder whose path leaves no room for the name: the log next to nothing, in the current folder) */
-        if (lstrlenA(g_cfg.log_file) > MAX_PATH - 9) g_cfg.log_file[0] = 0;
-        lstrcatA(g_cfg.log_file, "reAL.log");
-    }
-
-    rl_log_init();
+    /* (a folder whose path leaves no room for the name: the log next to nothing, in the current folder) */
+    if (!beside(wide, NULL, L"reAL.log")) lstrcpyW(wide, L"reAL.log");
+    rl_log_init(wide);
     /* (reALcfg finds the version in the file by this mark: a version resource cannot be relied on for it, since
      * Wine answers for a file named dsound.dll with its own DLL's) */
     static const char mark[] = "reAL-version:" REAL_VERSION;
