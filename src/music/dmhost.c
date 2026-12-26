@@ -80,6 +80,7 @@ static void drain_deferred(void)
 
 #define AHEAD_MS 80         /* written ahead of the play cursor */
 #define BUF_MS 1000
+#define NTIMES 64           /* a follower's: how many of the last events' times are remembered (ref_sample) */
 
 /* the sink's buffers: [0] the shared stereo (dry) buffer, [1] the shared reverb buffer, then the audiopaths' own
  * (their configurations', standard paths' included).  Each takes one bus per channel (DirectX 8 sink:
@@ -135,6 +136,8 @@ struct dm_host {
     int follows, led;                   /* dm_host_follow_master; its clock has been set to the master clock's */
     const struct dm_host *leader;       /* whose that was (compared only; NULL: the processor's) */
     rtime_t lastlat;                    /* the latency clock's last time, with follows */
+    struct { rtime_t rt; int64_t s; } times[NTIMES];   /* the last events' and their samples (ref_sample) */
+    uint32_t ntimes;                    /* how many came */
     int64_t played, written;
     int64_t mlast;                      /* dm_host_midi: the last message's sample */
     LARGE_INTEGER mq;                   /* and when it came (QPC; 0: none yet) */
@@ -172,18 +175,21 @@ static rtime_t host_clock(void *ctx)
 /* the performances' hosts, oldest first, and the last time given (under the engine lock) */
 static dm_host *s_masters;
 static rtime_t s_mastlast;
+static int s_mastheld;                  /* the clock is behind that time, and stands until it is past it */
 static rtime_t qpc_time(void)
 {
-    LARGE_INTEGER c, f;
+    static LARGE_INTEGER f;             /* (the engine lock) */
+    LARGE_INTEGER c;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&c);
-    QueryPerformanceFrequency(&f);
     return (rtime_t)((double)c.QuadPart * 1e7 / (double)f.QuadPart);
 }
 rtime_t dm_master_time(void)
 {
     dm_engine_lock();
     rtime_t t = s_masters ? host_clock(s_masters) : qpc_time();
-    if (t < s_mastlast) t = s_mastlast;
+    s_mastheld = t < s_mastlast;
+    if (s_mastheld) t = s_mastlast;
     s_mastlast = t;
     dm_engine_unlock();
     return t;
@@ -221,22 +227,56 @@ static double read_cursor(dm_host *h)
  * started): what comes at the master clock's times would be that much late from then on.  dsound's sink (6efd8d7e,
  * 6efdca0a, 6efdc88f) moves its samples' times by 1/100 of the error each pass, 10 ms apart, and by all of it at first
  * and when it had no pass for longer than its buffer.  Here also by all of it when the master clock is another one or its
- * output hasn't started, with what is queued kept at its times.  ms: the time since the last pass. */
+ * output hasn't started, with what is queued kept at its times.  ms: the time since the last pass (the cursor's steps are
+ * 10 ms or so: it may have gone round before a whole buffer's time). */
 static void follow_master(dm_host *h, double ms)
 {
     dm_host *m = s_masters;
     if (m) read_cursor(m);              /* (its own pass may be as late as this one was: its clock stops 20 ms after one) */
     const rtime_t err = dm_master_time() - (h->rt0 + h->played * 10000000 / h->rate);
-    if (h->led && h->leader == m && h->played && (!m || m->played) && ms <= BUF_MS) {
+    if (h->led && h->leader == m && h->played && (!m || m->played) && !s_mastheld && ms <= BUF_MS - 50) {
         h->rt0 += (rtime_t)((double)err * ms / 1000);
         return;
     }
     h->led = 1;
     h->leader = m;
-    h->rt0 += err;
-    const int64_t d = err * h->rate / 10000000;
+    const int64_t d = err * h->rate / 10000000;     /* (whole samples: the rest is left to the next pass) */
+    if (!d) return;
+    h->rt0 += d * 10000000 / h->rate;
     msynth_delay(h->syn, -d);
     h->started -= d;
+    for (int i = 0; i < NTIMES; i++) h->times[i].s -= d;
+}
+
+/* The sample of an event's time.  A follower's clock is moved a little each pass, so events sent apart for one time (a
+ * note's end and the next one's start) could come out in the other order, and the end take the new note, as with
+ * Microsoft's.  (fixes) each keeps its place among the last ones. */
+static int64_t ref_sample(dm_host *h, rtime_t rt)
+{
+    int64_t s = (rt - h->rt0) * h->rate / 10000000;
+    const rtime_t day = 864000000000, ahead = rt - h->rt0 - h->played * 10000000 / h->rate;
+    if (!h->follows || !h->fixes || ahead > day || ahead < -day) return s;     /* (a nonsense time doesn't bind the others) */
+    const int n = h->ntimes < NTIMES ? (int)h->ntimes : NTIMES;
+    int64_t lo = INT64_MIN, hi = INT64_MAX;
+    for (int i = 0; i < n; i++) {
+        if (h->times[i].rt == rt) {         /* (the newest again) */
+            const uint32_t k = (h->ntimes - 1) % NTIMES;
+            s = h->times[i].s;
+            for (uint32_t j = i; j != k; j = (j + 1) % NTIMES) h->times[j] = h->times[(j + 1) % NTIMES];
+            h->times[k].rt = rt;
+            h->times[k].s = s;
+            return s;
+        }
+        if (h->times[i].rt < rt) { if (h->times[i].s > lo) lo = h->times[i].s; }
+        else if (h->times[i].s < hi) hi = h->times[i].s;
+    }
+    if (s < lo) s = lo;
+    if (s > hi) s = hi;
+    const uint32_t k = h->ntimes++ % NTIMES;
+    h->times[k].rt = rt;
+    h->times[k].s = s;
+    if (h->ntimes == 2 * NTIMES) h->ntimes = NTIMES;
+    return s;
 }
 
 static uint32_t host_msec(void *ctx) { (void)ctx; return timeGetTime(); }
@@ -269,7 +309,7 @@ static void port_play(void *ctx, const dm_event *ev, int n)
     dm_host *h = ctx;
     if (refuses(h)) return;
     for (int i = 0; i < n; i++) {
-        int64_t t = (ev[i].rt - h->rt0) * h->rate / 10000000;
+        const int64_t t = ref_sample(h, ev[i].rt);
         msynth_midi(h->syn, t, ev[i].data, ev[i].len, ev[i].group);
     }
 }
@@ -403,7 +443,7 @@ static void *port_voice_alloc(void *ctx, void *dl, uint32_t chan, uint32_t group
     *hr = 0;
     return v;
 }
-static int64_t rt_sample(dm_host *h, rtime_t rt) { return rt ? (rt - h->rt0) * h->rate / 10000000 : 0; }
+static int64_t rt_sample(dm_host *h, rtime_t rt) { return rt ? ref_sample(h, rt) : 0; }
 static int port_voice_play(void *ctx, void *voice, rtime_t rt, int32_t pitch, int32_t vol)
 {
     dm_host *h = ctx;
@@ -630,7 +670,10 @@ void dm_host_activate(dm_host *h, int on)
     h->inactive = !on;
     if (h->fixes) msynth_mute(h->syn, !on);
     if (on) {
-        if (!h->fixes) msynth_delay(h->syn, h->written - h->started);
+        if (!h->fixes) {
+            msynth_delay(h->syn, h->written - h->started);
+            msynth_stats_restart(h->syn);
+        }
         h->started = h->written;
     } else {
         const unsigned int cw = rl_fpu_enter();     /* (the reverb's coefficients are worked out again) */
@@ -928,7 +971,7 @@ void dm_host_midi(dm_host *h, const uint8_t *msg, uint32_t len)
 void dm_host_midi_at(dm_host *h, rtime_t rt, uint32_t group, const uint8_t *msg, uint32_t len)
 {
     host_enter(h);
-    int64_t t = (rt - h->rt0) * (int64_t)h->rate / 10000000;
+    int64_t t = ref_sample(h, rt);
     if (t < h->written) t = h->written;
     msynth_midi(h->syn, t, msg, len, group);
     host_leave(h);

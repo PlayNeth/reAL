@@ -107,7 +107,8 @@ rtime_t dm_master_time(void);
 void dm_host_set_master(dm_host *h);
 /* a CreatePort'ed port's host, whose events come at the master clock's times: its clock is kept to it */
 void dm_host_follow_master(dm_host *h);
-rtime_t dm_host_latency(dm_host *h);       /* the latency clock: the time of the next sample to be written (a port's: not before the master clock) */
+/* the latency clock: the time of the next sample to be written (a port's: not before the master clock) */
+rtime_t dm_host_latency(dm_host *h);
 int dm_host_reverb_set(dm_host *h, float ingain, float mix, float time, float hfratio);
 
 /* the process-wide collection cache (the loader's) */

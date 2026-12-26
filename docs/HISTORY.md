@@ -2355,7 +2355,12 @@ performance's come at the master clock's times. reDM never brought the two toget
 dsound's sink (6efd8d7e, 6efdca0a, 6efdc88f) moves its samples' times by 1/100 of the error each pass, 10 ms apart, and by
 all of it once activated or after going without a pass for longer than its buffer. reDM's does so now too, by the time that
 has passed, and by all of the error until its output starts, when the master clock becomes another one (a performance made
-after the port) and after a second without a pass; what is queued then keeps its times. After a stall of half a second (`tests/stall.sh`, a click and a note 0.4 s later each second) a note is 0.6 s after
+after the port) and after a second without a pass; what is queued then keeps its times. When a port's thread and the performance's have both been held up, the performance's
+clock is brought up to date before the port's is compared with it: otherwise the notes after 0.33 s came 0.12 s late
+(`stall5`). As the clock moves a little each pass, events sent apart for the same time can change places,
+and a note's end take the next one on its key. Microsoft's loses notes so too: in 12 s of notes that end when the next begin
+(`same`), 3.4 s were silent, and 7.9 s with a stall. With the fixes they keep their order, and none was lost;
+`REDM_NOFIXES` leaves it as Microsoft's. After a stall of half a second (`tests/stall.sh`, a click and a note 0.4 s later each second) a note is 0.6 s after
 its click, then 0.5, 0.44, 0.41 and 0.4; Microsoft's takes a few seconds longer under Wine, where its passes are further
 apart. The latency clock isn't before the master clock, as dsound's. A second performance's clock starts at the master
 clock's time and not the processor's.

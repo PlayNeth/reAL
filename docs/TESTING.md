@@ -111,8 +111,11 @@ while it plays and activates it again. What is to be compared is heard: record t
 --format=s16le --rate=44100 --channels=2`) under each side's DLLs, as `comcmp.sh` sets them, and `tests/acttest.py
 <recording>` lists the notes sounding over time. `REDM_NOFIXES=1` for Microsoft's late events (`port`, `ctl`).
 
-`tests/stall.sh <ms|real> [stall|stall2|stall3|stall4] [seconds]` [stops the output](HISTORY.md#a-ports-clock-kept-to-the-master-clock-321)
-while notes are played on a port, and prints how long after its click each is heard.
+`tests/stall.sh <ms|real> [stall|stall2|stall3|stall4|stall5|same] [seconds]`
+[stops the output](HISTORY.md#a-ports-clock-kept-to-the-master-clock-321) while notes are played on a port, and prints how
+long after its click each is heard. `stall5` (reAL's only) instead holds DirectMusic's threads up; `same` plays notes that
+end when the next begin, sent apart, and prints the gaps heard. `acttest.exe storm` (reAL's only) switches ports off and on
+from two threads while performances come and go.
 
 `tests/cfgcmp.sh` runs `cfgtest.exe`'s [audiopath configurations](HISTORY.md#audiopath-configurations) one by one.
 Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes; the history names the cases.

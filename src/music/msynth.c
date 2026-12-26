@@ -2779,8 +2779,10 @@ void msynth_delay(msynth *s, int64_t d)
             for (int k = 0; k < 9; k++) nodes_delay(cv[k]->head, d);
         }
     }
-    s->statstart = s->readpos;          /* (the statistics' second begins again) */
+    for (ms_voice *v = s->active; v; v = v->next)
+        if (v->stopat) v->stopat = v->stopat + d > 0 ? v->stopat + d : 1;       /* (0: none) */
 }
+void msynth_stats_restart(msynth *s) { s->statstart = s->readpos; }
 
 static void synth_mix1(msynth *s, int16_t **bufs, uint32_t nbuf, uint32_t flags, uint32_t frames, int64_t pos)
 {

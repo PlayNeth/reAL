@@ -236,7 +236,15 @@ static int self_test(void)
         }
     }
     if (max_r < 1000 || max_l != 0) { printf("FAIL msynth R-only: max_l=%d max_r=%d\n", max_l, max_r); fails++; }
-    msynth_stop_voice(s, 14 * 512, 1);
+    /* its stop queued for 4 blocks on, then all of it 4 blocks later (msynth_delay): heard in block 20 still, gone by 25 */
+    msynth_stop_voice(s, 18 * 512, 1);
+    for (int k = 14; k < 26; k++) {
+        memset(buf, 0, sizeof(buf));
+        if (k == 15) msynth_delay(s, 4 * 512);
+        msynth_render(s, buf, 512, k * 512);
+        for (int i = max_r = 0; i < 1024; i++) if (abs(buf[i]) > max_r) max_r = abs(buf[i]);
+        if (k == 20 ? max_r < 1000 : k == 25 && max_r) { printf("FAIL msynth a stop delayed: block %d, peak %d\n", k, max_r); fails++; }
+    }
 
     /* 2. MS_FIX_MMX_WRAP: long loop past 2^19 samples matches scalar across wrap without negative OOB read */
     enum { WLEN2 = 0xa0000 };

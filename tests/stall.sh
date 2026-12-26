@@ -1,11 +1,13 @@
 #!/bin/sh
-# stall.sh <ms|real> [stall|stall2|stall3|stall4] [seconds]: acttest's stall under Microsoft's DLLs or reAL's, the PulseAudio sink
-# stopped for that long (0.5) 4.3 s in, and how long after each click its note is heard
+# stall.sh <ms|real> [stall|stall2|stall3|stall4|stall5|same] [seconds]: acttest's, under Microsoft's DLLs or reAL's, the
+# PulseAudio sink stopped for that long (0.5; stall5: 0) 4.3 s in, and how long after each click its note is heard
+# (same: the gaps in the sound; the stop itself makes one of 0.1 s at most)
 #   seconds 0: without a stop
 #   BUILD, MS_PREFIX, REAL_PREFIX  as tests/comcmp.sh's;  SINK the PulseAudio sink (nul);  STALL_DIR where it runs
 here=$(cd "$(dirname "$0")" && pwd)
 B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
 S=${STALL_DIR:-/tmp/real/sp/stall}; sink=${SINK:-nul}; mode=${2:-stall}; len=${3:-0.5}
+[ "$mode" != stall5 ] || len=${3:-0}
 mkdir -p "$S"; cd "$S" || exit 2
 cp "$B/acttest.exe" . || exit 2
 printf '[default]\nlog=1\nredm=1\n' > reAL.ini
@@ -29,4 +31,4 @@ grep -q start out.txt || { echo "acttest did not start"; cat out.txt; finish; ex
 sleep 4.3
 [ "$len" = 0 ] || { pactl suspend-sink "$sink" 1; sleep "$len"; pactl suspend-sink "$sink" 0; }
 wait $run; kill $rec; wait $rec 2>/dev/null
-tr -d '\r' < out.txt; python3 "$here/stall.py" rec.raw
+tr -d '\r' < out.txt; python3 "$here/stall.py" rec.raw $([ "$mode" = same ] && echo same)

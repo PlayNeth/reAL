@@ -47,8 +47,9 @@ void msynth_seek(msynth *s, int64_t pos);
 void msynth_silence(msynth *s);
 /* (reAL) muted, no note or wave voice starts: those due are lost, while everything else takes effect in time */
 void msynth_mute(msynth *s, int on);
-/* everything still queued happens d samples later (after msynth_seek, whose position the running statistics start again from) */
+/* everything still queued happens d samples later */
 void msynth_delay(msynth *s, int64_t d);
+void msynth_stats_restart(msynth *s);   /* the running statistics' second begins at msynth_seek's position */
 /* (reAL) what src was told, as of src_t, into dst as of dst_t (a synth made again at another rate) */
 void msynth_take_state(msynth *dst, int64_t dst_t, const msynth *src, int64_t src_t);
 int msynth_assign_buses(msynth *s, uint32_t group, uint32_t channel, const uint32_t *buses, uint32_t n);

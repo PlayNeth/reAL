@@ -14,6 +14,10 @@
  *                   the master clock; something outside stops the output meanwhile (tests/stall.sh)
  *   acttest stall2  the same with a second port, made before the one played on; stall3: with two performances, whose
  *                   GetTime is compared with the master clock too; stall4: with one made after the port
+ *   acttest stall5  reAL's own: as stall3, and after some notes DirectMusic's threads are held for 0.33 s while the output
+ *                   plays on (and once for 1.3 s), let go in either order: the notes after each stay in time
+ *   acttest same    a port without a performance: 60 notes on one key of 0.2 s, each one's end sent apart from the next one's
+ *                   start for the same time; the sound is not to have a gap
  *   acttest storm   reAL's own: performances made and let go while two threads switch their IDirectMusic off and on
  *
  * Off after 1.6 s, on after 3.1.  What is heard is to be recorded (tests/acttest.py shows it); the marks are in
@@ -27,6 +31,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <tlhelp32.h>
+#include <psapi.h>
 
 DEFINE_GUID(GUID_NULL_, 0,0,0,0,0,0,0,0,0,0,0);
 #define P(...) do { printf(__VA_ARGS__); fflush(stdout); } while (0)
@@ -216,7 +222,45 @@ static void perf_test(int dx8, char how)
     P("after CloseDown its references %lu\n", (IDirectMusic_AddRef(dm), IDirectMusic_Release(dm)));
 }
 
-static void stall(int before)
+/* dsound.dll's threads that there are several of, a performance's or a port's each (the mixer is one alone) */
+typedef LONG (WINAPI *ntqit)(HANDLE, int, void *, ULONG, ULONG *);
+static int music_threads(HANDLE *th, int max)
+{
+    ntqit q = (ntqit)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryInformationThread");
+    MODULEINFO mi = { 0 };
+    THREADENTRY32 te = { sizeof(te) };
+    HANDLE all[64], snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    BYTE *at[64];
+    int n = 0, k = 0;
+    GetModuleInformation(GetCurrentProcess(), GetModuleHandleA("dsound.dll"), &mi, sizeof(mi));
+    for (BOOL ok = Thread32First(snap, &te); ok && n < 64; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != GetCurrentProcessId()) continue;
+        HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
+        BYTE *a = NULL;
+        if (t && !q(t, 9, &a, sizeof(a), NULL) && a >= (BYTE *)mi.lpBaseOfDll && a < (BYTE *)mi.lpBaseOfDll + mi.SizeOfImage) {
+            all[n] = t; at[n++] = a;
+        } else if (t) CloseHandle(t);
+    }
+    CloseHandle(snap);
+    for (int i = 0; i < n; i++) {
+        int same = 0;
+        for (int j = 0; j < n; j++) same += at[j] == at[i];
+        if (same > 1 && k < max) th[k++] = all[i]; else CloseHandle(all[i]);
+    }
+    return k;
+}
+static void hold(DWORD ms, int backwards)
+{
+    HANDLE th[32];
+    const int n = music_threads(th, 32);
+    for (int i = 0; i < n; i++) SuspendThread(th[i]);
+    Sleep(ms);
+    for (int i = 0; i < n; i++) { ResumeThread(th[backwards ? n - 1 - i : i]); Sleep(1); }
+    for (int i = 0; i < n; i++) CloseHandle(th[i]);
+    P("      %d threads held for %lu ms%s\n", n, (unsigned long)ms, backwards ? ", let go backwards" : "");
+}
+
+static void stall(int before, int same)
 {
     static short clk[2205];
     WAVEFORMATEX wf = { WAVE_FORMAT_PCM, 1, 44100, 88200, 2, 16, 0 };
@@ -242,7 +286,7 @@ static void stall(int before)
         IDirectMusic_CreatePort(dm, &GUID_NULL_, (DMUS_PORTPARAMS *)&pp, &other, NULL);
         if (other) IDirectMusicPort_Activate(other, TRUE);
         Sleep(500);
-    } else if (before == 2) {
+    } else if (before == 2 || before == 4) {
         CoCreateInstance(&CLSID_DirectMusicPerformance, NULL, CLSCTX_INPROC, &IID_IDirectMusicPerformance8, (void **)&perf);
         P("Init %08lx\n", IDirectMusicPerformance8_Init(perf, &dm, NULL, GetDesktopWindow()));
         P("AddPort %08lx\n", IDirectMusicPerformance8_AddPort(perf, NULL));
@@ -286,6 +330,20 @@ static void stall(int before)
     REFERENCE_TIME t0 = 0, t, lt;
     QueryPerformanceFrequency(&f);
     P("start\n");
+    if (same) {
+        IReferenceClock_GetTime(s_mast, &t0);
+        t0 += 5000000;
+        s_t0 = GetTickCount();
+        for (int k = 0; k <= 60; k++) for (int on = 0; on < 2; on++) {
+            until(k * 200 + on * 27);
+            if (on ? k == 60 : !k) continue;
+            IDirectMusicBuffer_Flush(b);
+            IDirectMusicBuffer_PackStructured(b, t0 + k * 2000000, 1, on ? 0x00644890 : 0x00004880);
+            IDirectMusicPort_PlayBuffer(s_port, b);
+        }
+        Sleep(1000);
+        return;
+    }
     s_t0 = GetTickCount();
     for (int k = 0; k < 14; k++) {
         until(k * 1000);
@@ -306,8 +364,10 @@ static void stall(int before)
             IReferenceClock_GetTime(s_mast, &m);
             IDirectMusicPerformance8_GetTime(perf, &a, NULL);
             IDirectMusicPerformance8_GetTime(perf2, &b2, NULL);
-            P("      the performances' %+ld and %+ld ms from it\n", (long)((a - m) / 10000), (long)((b2 - m) / 10000));
+            if (before == 2) P("      the performances' %+ld and %+ld ms from it\n", (long)((a - m) / 10000), (long)((b2 - m) / 10000));
         }
+        if (before == 4 && k > 1 && k < 10) { until(k * 1000 + 630); hold(330, k & 1); }
+        if (before == 4 && k == 10) { until(k * 1000 + 630); hold(1300, 0); }
     }
     Sleep(1000);
 }
@@ -378,7 +438,8 @@ int main(int argc, char **argv)
     DirectSoundCreate(NULL, &ds, NULL);         /* (reAL is there from the start; reDM comes with it) */
     if (ds) IDirectSound_SetCooperativeLevel(ds, GetDesktopWindow(), DSSCL_PRIORITY);
     if (!strcmp(k, "port") || !strcmp(k, "dm") || !strcmp(k, "ctl")) port_test(k[0] == 'd', k[0] == 'c');
-    else if (!strncmp(k, "stall", 5)) stall(k[5] ? k[5] - '1' : 0);
+    else if (!strncmp(k, "stall", 5)) stall(k[5] ? k[5] - '1' : 0, 0);
+    else if (!strcmp(k, "same")) stall(0, 1);
     else if (!strcmp(k, "storm")) storm();
     else perf_test(!strcmp(k, "perf8") || !strcmp(k, "wave"), k[0] == 'p' ? 0 : k[0]);
     P("done\n");
