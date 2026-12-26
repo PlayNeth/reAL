@@ -22,7 +22,7 @@
 #include <string.h>
 #include <math.h>
 
-#define FCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
+#define FCC RIFF_FCC
 #define u32 riff_u32
 #define u16 riff_u16
 

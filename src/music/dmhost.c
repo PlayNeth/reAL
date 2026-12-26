@@ -467,11 +467,11 @@ static void sink_pass(dm_host *h)
     }
     while (h->written < target) {
         uint32_t n = (uint32_t)(target - h->written);
-        if (n > 256) n = 256;
+        if (n > BLOCK) n = BLOCK;
         for (int k = 0; k < nb; k++) memset(tmp[k], 0, n * sizeof(int16_t));
         msynth_read(h->syn, bufs, ids, fn, pitch, nb, n);
         uint32_t at = (uint32_t)(h->written % h->bufframes);
-        int16_t dry[512], v[512];
+        int16_t dry[BLOCK * 2], v[BLOCK * 2];
         for (int k = 0; k < MAXHB; k++) h->hb[k].hasacc = 0;
         for (int oi = 0; oi < no; oi++) {
             int k = order[oi];
@@ -516,7 +516,7 @@ static void sink_pass(dm_host *h)
             }
         }
         if (h->dump) {
-            int16_t mix[512];
+            int16_t mix[BLOCK * 2];
             for (uint32_t k = 0; k < 2 * n; k++) { int x = dry[k] + v[k]; mix[k] = (int16_t)(x > 32767 ? 32767 : x < -32768 ? -32768 : x); }
             fwrite(mix, 4, n, h->dump);
         }
@@ -1153,10 +1153,9 @@ void dm_host_set_reverb(dm_host *h, int on)
 /* the sink's buffers, those made later too (make_buffer_ex): their resampler, and whether they go round the limiter */
 static void host_buffers_set(dm_host *h)
 {
-    rl_buffer *done[2] = { h->dry, h->wet };
-    for (int i = -2; i < MAXHB; i++) {
-        rl_buffer *b = i < 0 ? done[i + 2] : h->hb[i].b;
-        if (!b || (i >= 0 && (b == h->dry || b == h->wet))) continue;
+    for (int i = 0; i < MAXHB; i++) {       /* (the host's own two are the first) */
+        rl_buffer *b = h->hb[i].b;
+        if (!b) continue;
         if (h->interp) rl_buffer_set_interp(b, h->interp - 1);
         rl_buffer_set_unlimited(b, h->unlimited);
     }

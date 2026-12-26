@@ -1068,9 +1068,9 @@ the start of a file no longer spoils its first line.
 
 #### After 3.1.0: the synth and SoundFonts
 
-- A wide bend (48 semitones, or 24 at 11025 Hz) at its top on a high note crashed: the voice's step (`cents2ratio * base`, 32 bits
-  as in dmsynth) went below 0 and the voice ran backwards out of its wave. gm.dls did it at 11025 to 44100 Hz. Such a
-  voice now plays at the highest step there is. With `MS_FIX_STEP` the sums don't wrap at all; without it they wrap as
+- A wide bend (48 semitones, or 24 at 11025 Hz) at its top on a high note crashed: the voice's step
+  (`cents2ratio * base`, 32 bits as in dmsynth) went below 0 and the voice ran backwards out of its wave. gm.dls did it
+  at 11025 to 44100 Hz. Such a voice now plays at the highest step there is. With `MS_FIX_STEP` the sums don't wrap at all; without it they wrap as
   dmsynth's, but never below 0. `test_msynth --self` has it.
 - A damaged SoundFont whose zones multiply (each preset zone meets every zone of its instrument) kept the conversion busy
   for 13 s, holding the collections' lock; past 4 million pairs it is refused. `test_sf2 --self`.

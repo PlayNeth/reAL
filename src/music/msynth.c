@@ -66,7 +66,7 @@ static int16_t sat16add(int16_t a, int16_t b)
 
 /* ------------------------------------------------------------------ controller curves and the note queue */
 typedef struct ms_node { struct ms_node *next; int64_t t; int32_t v; } ms_node;
-typedef struct { ms_node *head; int64_t last; int32_t cur; int32_t range; } ms_curve;   /* range: pitch bend */
+typedef struct { ms_node *head; int32_t cur; int32_t range; } ms_curve;   /* range: pitch bend */
 
 static ms_node *node_new(int64_t t, int32_t v)
 {
@@ -104,7 +104,7 @@ static int curve_retire(ms_curve *c, int64_t t)
     ms_node *p;
     while ((p = c->head) && p->t < t) {
         c->head = p->next;
-        c->last = p->t; c->cur = p->v;
+        c->cur = p->v;
         free(p);
     }
     return c->head == NULL;
@@ -167,7 +167,6 @@ typedef struct ms_wave {
     void *block;            /* download buffer copy owning data */
     int dead;               /* unloaded while still in use: freed when the last reference goes */
     uint8_t streaming;      /* +21 a streaming wave's buffer */
-    uint8_t playing;        /* +22 */
     uint8_t valid;          /* +23 filled (Refresh) */
     uint8_t guarded;        /* +24 the guard sample holds the next buffer's first */
     uint8_t rawbuf;         /* reAL: a streaming or one-shot buffer (dl_wavebuf): bytes until an articulation formats it */
@@ -293,7 +292,6 @@ typedef struct {            /* CDigitalAudio (voice+0xf0) */
     int32_t y1, y2;         /* +84 filter state */
     ms_bufnode *node;       /* +8c the buffer playing (a wave voice) */
     ms_wartic *artic;       /* +90 a wave voice's articulation */
-    int64_t played;         /* +98 */
 } v_da;
 
 typedef struct ms_voice {
@@ -311,14 +309,14 @@ typedef struct ms_voice {
     int32_t lastcut;        /* +1c4 */
     uint32_t seq;           /* +1c8 */
     int64_t start, stop;    /* +1d0 +1d8 */
-    int64_t x1e0;
+    int64_t stopat;         /* +1e0 StopVoice's time (0: none) */
     int active;             /* +1e8 */
     int keyon;              /* +1ec */
     int stealing;           /* +1f0 */
     int32_t volmb;          /* +1f4 */
     int sustained;          /* +1f8 */
     uint16_t slot, note;    /* +1fc +1fe */
-    uint32_t nonexcl, group;/* +200 +204 */
+    uint32_t group;         /* +204 */
     uint32_t patch, prio;   /* +208 +20c */
     struct ms_cl *cl;       /* +210 */
     int32_t voiceid;        /* +214 */
@@ -360,7 +358,6 @@ typedef struct ms_cl {
     uint8_t bankmsb[16], banklsb[16];  /* +d00 +d10 */
     uint32_t patch[16];     /* +d20 */
     int clean;              /* +d60 */
-    int32_t gain;           /* +d64 */
     uint32_t prio[16];      /* +d68 */
     int xgmode, gsmode;     /* +da8 +dac */
     uint16_t rpndata[16];   /* +db0 */
@@ -1153,7 +1150,7 @@ static void flt_coefs(v_flt *f, int64_t t, int32_t cc74, int32_t *b0, int32_t *a
 
 /* ================================================================== sample playback (CDigitalAudio) */
 
-/* a wave's step at no modulation (1/4096 samples): rate * ratio / the synth's rate, the product in 32 bits in the original */
+/* a wave's step at no modulation (1/4096 samples): rate * ratio / the synth's rate, the product 32 bits in the original */
 static int32_t da_base(const msynth *s, uint32_t rate, int32_t ratio)
 {
     const uint64_t p = (uint64_t)rate * (uint32_t)ratio;
@@ -1196,7 +1193,6 @@ static void da_start(v_da *d, msynth *s, const ms_region *r, int32_t tune, uint3
     d->pos = 0;
     if ((uint64_t)d->lend64 <= (uint64_t)d->lstart64) d->oneshot = 1;
     d->end = d->big ? 0x7fffffff : (int32_t)d->end64;
-    d->played = 0;
 }
 
 /* 7748a650: keep positions of long waves within 32 bits by moving the data pointer */
@@ -1509,6 +1505,17 @@ static uint32_t mix_multi(v_da *d, int16_t **bufs, uint32_t nb, const mixargs *m
     return filter ? mix_multi_(d, bufs, nb, m, 0, 1, mmx) : mix_multi_(d, bufs, nb, m, 0, 0, mmx);
 }
 
+/* the guard sample of a streaming voice's buffer: the first of the next one, once that is filled */
+static void da_guard(v_da *d)
+{
+    ms_wave *cw = d->node->w;
+    const ms_wave *nw = (d->node->next ? d->node->next : d->artic->bufs)->w;
+    if (!nw->valid) return;
+    if (d->src.fmt == 2) ((uint8_t *)cw->data)[cw->len - 1] = ((const uint8_t *)nw->data)[0];
+    else ((int16_t *)cw->data)[cw->len - 1] = ((const int16_t *)nw->data)[0];
+    cw->guarded = 1;
+}
+
 /* 7748a720: mix nsamples of this voice; returns 0 when the voice has ended */
 static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n, uint32_t maxdelta,
                   const int32_t *newg, int32_t *oldg, int32_t pitch, int filter, int32_t b0, int32_t a1, int32_t a2)
@@ -1523,15 +1530,7 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
     if (d->artic && d->artic->streaming) {     /* a streaming wave: wait for the buffer; the guard from the next */
         ms_wave *cw = d->node->w;
         if (!cw->valid) return 1;
-        cw->playing = 1;
-        if (!cw->guarded) {
-            ms_bufnode *nx = d->node->next ? d->node->next : d->artic->bufs;
-            if (nx->w->valid) {
-                if (d->src.fmt == 2) ((uint8_t *)cw->data)[cw->len - 1] = ((uint8_t *)nx->w->data)[0];
-                else ((int16_t *)cw->data)[cw->len - 1] = ((int16_t *)nx->w->data)[0];
-                cw->guarded = 1;
-            }
-        }
+        if (!cw->guarded) da_guard(d);
     }
     if (!d->src.wave || !d->src.wave->data) return 0;
     uint32_t dp = (uint32_t)abs(pitch - d->lastpitch) * 2;
@@ -1566,7 +1565,6 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
     for (;;) {
         if (n < 9) flags &= ~0x10;
         if (d->big) da_rebase(d);
-        int32_t startpos = 0;
         if (!d->oneshot) {
             m.end = d->lend;
             m.looplen = d->lend - d->lstart;
@@ -1584,7 +1582,6 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
                 if ((s->fixes & MS_FIX_WAVE_END) && !(nx && nx->w->valid)) m.end += 0x1000;     /* through the last sample */
             }
             m.looplen = 0;
-            startpos = d->pos;
         }
         m.nsamples = (int32_t)n;
         uint32_t mixed;
@@ -1609,23 +1606,16 @@ static int da_mix(v_da *d, int16_t **bufs, uint32_t nbuf, int stereo, uint32_t n
             d->pos += d->lstart - d->lend;
             for (uint32_t i = 0; i < nbuf; i++) bufs[i] += mixed << (stereo & 31);
         } else {
-            if (n <= mixed) { d->played += (d->pos - startpos) >> 12; break; }
-            d->played += ((d->pos - startpos) >> 12) - 1;
+            if (n <= mixed) break;
             if (!d->artic || !d->artic->streaming) return 0;
             /* a streaming wave goes on with its next buffer once that is filled */
             ms_wave *cw = d->node->w;
-            cw->playing = 0; cw->valid = 0; cw->guarded = 0;
+            cw->valid = 0; cw->guarded = 0;
             d->node = d->node->next ? d->node->next : d->artic->bufs;
             cw = d->node->w;
             d->data = cw->data;
             if (!cw->valid) { d->inc = target; return 1; }
-            cw->playing = 1;
-            ms_bufnode *nx = d->node->next ? d->node->next : d->artic->bufs;
-            if (nx->w->valid) {
-                if (d->src.fmt == 2) ((uint8_t *)cw->data)[cw->len - 1] = ((uint8_t *)nx->w->data)[0];
-                else ((int16_t *)cw->data)[cw->len - 1] = ((int16_t *)nx->w->data)[0];
-                cw->guarded = 1;
-            }
+            da_guard(d);
             d->pos = 0;
             /* (by what this pass mixed: the running total moved the output on too far from a third buffer on, past
              * its end) */
@@ -1715,7 +1705,7 @@ static void voice_noteoff(ms_voice *v, int64_t t)
     v->stop = t;
     v->keyon = 0;
     v->sustained = 0;
-    v->x1e0 = 0;
+    v->stopat = 0;
     if (v->looptype == 1) v->da.oneshot = 1;
 }
 
@@ -1750,7 +1740,6 @@ static int voice_noteon(ms_voice *v, msynth *s, ms_region *r, int64_t t, const m
     if (!s->dynvol) vb += curve_mb(c->vol, t);
     tune += r->tune;
     v->group = r->group;
-    v->nonexcl = r->nonexcl;
     int32_t iv = vb + r->atten + ms_cc2mb[vel & 0x7f];
     v->panofs = a->pan;
     v->multichan = r->wlopts & 2;
@@ -1810,7 +1799,7 @@ static int voice_noteon(ms_voice *v, msynth *s, ms_region *r, int64_t t, const m
     v->sustained = 0;
     v->start = t;
     v->stop = I64MAX;
-    v->x1e0 = 0;
+    v->stopat = 0;
     if (v->interval == 0) {
         int32_t pitch = voice_pitch(v, t);
         int32_t cut = (curve_at(v->cc74, t) - 0x40) * 100, b0, a1, a2;
@@ -2438,7 +2427,6 @@ msynth *msynth_new(uint32_t rate, int voices, int groups, int stereo)
         s->cl[i] = malloc(sizeof(ms_cl));
         if (!s->cl[i]) { s->ncl = (uint32_t)i; msynth_free(s); return NULL; }
         cl_init(s->cl[i], s);
-        s->cl[i]->gain = s->gain;
     }
     return s;
 }
@@ -2488,7 +2476,6 @@ void msynth_set_fixes(msynth *s, uint32_t fixes) { s->fixes = fixes; }
 void msynth_set_gain(msynth *s, int32_t mb)    /* GUID_DMUS_PROP_Volume: 774846d0 */
 {
     s->gain = s->gain_l = s->gain_r = mb;
-    for (uint32_t i = 0; i < s->ncl; i++) s->cl[i]->gain = mb;
 }
 
 void msynth_set_lr_gain(msynth *s, int32_t mb_l, int32_t mb_r)
@@ -2497,7 +2484,6 @@ void msynth_set_lr_gain(msynth *s, int32_t mb_l, int32_t mb_r)
     s->gain_r = mb_r;
     /* the mono sends at full volume: the host sets the sides' on what the reverb makes of them */
     s->gain = s->stereo ? 0 : mb_l > mb_r ? mb_l : mb_r;
-    for (uint32_t i = 0; i < s->ncl; i++) s->cl[i]->gain = s->gain;
 }
 
 static void free_list(ms_voice *v) { while (v) { ms_voice *n = v->next; free(v); v = n; } }
@@ -2606,7 +2592,6 @@ static void da_start_wave(v_da *d, msynth *s, ms_wartic *a, int32_t pitch, uint6
     d->base = da_base(s, w->rate, cents2ratio(pitch));
     d->inc = d->base;
     d->lastpitch = 0;
-    d->played = 0;
     d->y1 = d->y2 = 0;
     d->pos64 = (int64_t)(start << 12);
     d->lstart64 = 0;
@@ -2665,11 +2650,10 @@ static int voice_start_wave(ms_voice *v, msynth *s, ms_wartic *a, uint32_t voice
     v->lastmix = t - 1;
     v->xpend = 0;
     v->stealing = 0;
-    v->x1e0 = 0;
+    v->stopat = 0;
     v->group = 0;
     v->panofs = 0;
     v->volmb = 0;
-    v->nonexcl = 0;
     v->sustained = 0;
     v->lfo.on = 0;
     v->vib.on = 0;
@@ -2713,7 +2697,7 @@ int msynth_stop_voice(msynth *s, int64_t t, uint32_t voiceid)
     if (t == 0) t = s->lastrender;
     int found = 0;
     for (ms_voice *v = s->active; v; v = v->next)
-        if (v->voiceid == (int32_t)voiceid) { v->x1e0 = t; found = 1; }
+        if (v->voiceid == (int32_t)voiceid) { v->stopat = t; found = 1; }
     if (found) return 0;
     for (uint32_t i = 0; i < s->ncl; i++)       /* 77483e50 */
         for (ms_vev **p = &s->cl[i]->vev; *p;) {
@@ -2788,7 +2772,7 @@ static void synth_mix1(msynth *s, int16_t **bufs, uint32_t nbuf, uint32_t flags,
     for (uint32_t i = 0; i < s->ncl; i++) { cl_process(s->cl[i], pos, evend); cl_voices(s->cl[i], end); }
     for (ms_voice *v = s->active, *next; v; v = next) {
         next = v->next;
-        if (v->x1e0 && v->x1e0 < end) voice_noteoff(v, v->x1e0);
+        if (v->stopat && v->stopat < end) voice_noteoff(v, v->stopat);
         voice_mix(v, bufs, flags, pos, end);
         if (!v->active) {
             synth_remove(s, v);
@@ -2863,7 +2847,6 @@ static void take_curve(ms_curve *d, const ms_curve *s, int64_t st, uint32_t sr, 
 {
     curve_clear(d);
     d->cur = curve_at(s, st);
-    d->last = dt;
     d->range = s->range;
     for (const ms_node *p = s->head; p; p = p->next)
         if (p->t > st) curve_add(d, take_time(p->t, st, sr, dt, dr), p->v);
@@ -2889,7 +2872,6 @@ void msynth_take_state(msynth *dst, int64_t dst_t, const msynth *src, int64_t sr
         memcpy(d->bankmsb, s->bankmsb, sizeof(d->bankmsb));
         memcpy(d->banklsb, s->banklsb, sizeof(d->banklsb));
         memcpy(d->patch, s->patch, sizeof(d->patch));
-        d->gain = s->gain;
         memcpy(d->prio, s->prio, sizeof(d->prio));
         d->xgmode = s->xgmode; d->gsmode = s->gsmode;
         memcpy(d->rpndata, s->rpndata, sizeof(d->rpndata));
