@@ -645,8 +645,8 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
   half of the one and about three fifths of the other (`build/test_echo bench`).
 - A source goes to its buffer by where it is from A3D's head (head-relative), and a Flush leaves DirectSound3D's
   listener alone: up to 3.1.0 it moved that of the game's own DirectSound3D and EAX sounds, and of two A3D objects the
-  last to Flush had it. (A source that starts or stops still commits what the game has deferred, as any 3D buffer's
-  Play and Stop.) The metre for four or more speakers is A3D's
+  last to Flush had it. Nor does a
+  source that starts or stops commit what the game has deferred. The metre for four or more speakers is A3D's
   (SetUnitsPerMeter). DSSCL_WRITEPRIMARY does not lose A3D's buffers, which have no Restore. A velocity that is not
   finite gives no Doppler shift (it gave 100 Hz).
 - SetHFAbsorbFactor is kept and read back, and changes nothing: what Aureal's does with it is not known here.

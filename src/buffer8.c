@@ -411,9 +411,9 @@ static HRESULT WINAPI dsb_Play(IDirectSoundBuffer8 *iface, DWORD res1, DWORD pri
         if (This->desc.dwFlags & DSBCAPS_CTRL3D) {
             /* Play of a 3D buffer commits what is deferred, its own and the listener's, as ALchemy (tests/applyprobe.c
              * cross: a deferred move of either is heard after Stop and Play; Windows keeps it for the commit); not a
-             * DirectMusic sink buffer's, Microsoft's, and not on a buffer already playing, where Play only changes
+             * DirectMusic sink buffer's, Microsoft's, nor an A3D source's, and not on a buffer already playing, where Play only changes
              * the flags.  Its gains, as it is not in the play list yet */
-            if (!This->sink && !This->voice.playing) rl_device_commit_3d_buffers(This->dev);
+            if (!This->sink && !This->is_a3d && !This->voice.playing) rl_device_commit_3d_buffers(This->dev);
             rl_buffer_update_gains(This);
         }
         if (This->fx && !This->voice.playing) {     /* Play on a playing buffer only changes the flags */
@@ -561,7 +561,7 @@ static HRESULT WINAPI dsb_Stop(IDirectSoundBuffer8 *iface)
     } else {
         /* Stop of a playing 3D buffer commits what is deferred, as its Play does (ALchemy, tests/applyprobe.c cross:
          * a deferred move of another buffer is heard after it; not a 2D buffer's, nor a sink buffer's) */
-        BOOL commit = (This->desc.dwFlags & DSBCAPS_CTRL3D) && !This->sink && This->voice.playing;
+        BOOL commit = (This->desc.dwFlags & DSBCAPS_CTRL3D) && !This->sink && !This->is_a3d && This->voice.playing;
         stop_locked(This);
         if (commit) rl_device_commit_3d_buffers(This->dev);
     }
