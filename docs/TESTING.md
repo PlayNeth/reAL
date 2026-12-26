@@ -176,7 +176,8 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
 ## Mutated files
 
 - **Mutated files** (`tools/fuzz`): `native.py` runs reDM's file parsers and performance natively under
-  AddressSanitizer (segments, the styles and collections they name, DLS; the fixes on); `wine.sh` runs
+  AddressSanitizer (segments, the styles and collections they name, DLS; the fixes on; with notifications half the time,
+  and a limit on memory); `wine.sh` runs
   `tests/ldfuzz.c`, the same through the COM layer under Wine (loader, scripts and their routines, containers,
   audiopath configurations, chord maps and the composer, playing). At 1.6.2: 350,000 native runs and about a million
   inputs under Wine without a memory error.

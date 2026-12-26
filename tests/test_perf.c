@@ -33,6 +33,8 @@ static rtime_t h_clock(void *c) { return g_now; }
 static uint32_t h_msec(void *c) { return (uint32_t)(g_now / 10000); }
 static void h_signal(void *c, int t) { g_sig[t] = 1; }
 static int p_latency(void *c, rtime_t *t) { *t = g_now; return 1; }
+static int g_events;
+static void p_count(void *c, const dm_event *ev, int n) { g_events += n; }
 static void p_play(void *c, const dm_event *ev, int n)
 {
     for (int i = 0; i < n; i++) {
@@ -192,6 +194,90 @@ static int reload_tracks(dm_segment *seg, const uint8_t *b, size_t n, const dm_l
     return done;
 }
 
+/* a performance on one port for the checks below, its first transport pass made */
+static dm_perf *self_perf(uint32_t fixes, const dm_toolops *to)
+{
+    dm_hostops ho = { h_clock, h_msec, h_signal };
+    dm_perf *pf = dm_perf_new(&ho, NULL);
+    dm_portops po = { p_latency, p_count, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+    dm_perf_set_fixes(pf, fixes);
+    if (to) dm_perf_set_toolops(pf, to, NULL);
+    dm_perf_transport(pf);
+    dm_perf_assign_block(pf, 0, dm_perf_add_port(pf, &po, NULL), 1);
+    return pf;
+}
+static void self_run(dm_perf *pf, int ms)
+{
+    for (int i = 0; i < ms; i += 10) { g_now += 100000; dm_perf_transport(pf); dm_perf_realtime(pf); }
+}
+
+/* beats notified up to the last music time there is: the step past it wrapped, and the notifications had no end */
+static int g_beats;
+static int beat_stamp(void *ctx, void *graph, int owner, void *obj, dm_pmsg *p)
+{
+    (void)ctx; (void)graph; (void)owner; (void)obj;
+    if (p->type == PT_NOTIFICATION && ++g_beats > 1000) { printf("FAIL test_perf: beat notifications without end\n"); exit(1); }
+    return DMUS_S_LAST_TOOL;
+}
+static int self_beats(void)
+{
+    static const dm_guid ts = { 0xd2ac2888, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+    static const uint8_t sig[] = { 't', 'i', 'm', 's', 12, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 4, 4, 4, 0 };
+    dm_toolops to = { 0 };
+    to.stamp = beat_stamp;
+    dm_perf *pf = self_perf(0x7f, &to);
+    dm_perf_set_graph(pf, (void *)2);
+    dm_segment *s = dm_segment_new();
+    s->length = 0x7fffffff; s->playstart = 0x7ffffc00;
+    dm_track *t = dm_track_create(&ts);
+    dm_track_load_chunk(t, sig, sizeof(sig), NULL);
+    dm_segment_insert_track(s, t, 0, 1, 0x38, 0);
+    dm_perf_add_notification_type(pf, &GUID_NOTIFICATION_MEASUREANDBEAT_);
+    dm_segstate *ss = NULL;
+    dm_perf_play(pf, s, 0, 0, NULL, &ss);
+    self_run(pf, 1500);
+    int ok = g_beats == 1;              /* (0x7ffffe00: the only one of the 768 ticks' beats after the start) */
+    if (!ok) printf("FAIL test_perf: %d beats at the end of time\n", g_beats);
+    dm_segstate_release(ss); dm_segment_release(s); dm_perf_free(pf);
+    return !ok;
+}
+
+/* a CloseDown while a script track's Init has let the lock go: the play fails, and nothing plays after the next Init */
+static dm_perf *g_selfpf;
+static void close_init(void *ctx, dm_segstate *ss, dm_track *t, uint32_t vid)
+{
+    (void)ctx; (void)ss; (void)t; (void)vid;
+    dm_perf_end_states(g_selfpf);
+    dm_perf_drop_all_messages(g_selfpf);
+}
+static int self_closed(void)
+{
+    static const dm_guid sc = { 0x4108fa85, 0x3586, 0x11d3, { 0x8b, 0xd7, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xb6 } };
+    static const dm_guid sq = { 0xd2ac2886, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+    uint8_t seq[8 + 8 + 4 + 20] = { 's', 'e', 'q', 't', 32, 0, 0, 0, 'e', 'v', 't', 'l', 24, 0, 0, 0, 20 };
+    seq[20 + 4] = 100; seq[20 + 14] = 0x90; seq[20 + 15] = 60; seq[20 + 16] = 100;    /* (a note at 0) */
+    dm_toolops to = { 0 };
+    to.script_init = close_init;
+    dm_perf *pf = g_selfpf = self_perf(0x7f, &to);
+    dm_segment *s = dm_segment_new();
+    s->length = 768;
+    dm_track *t = dm_track_create(&sq);
+    dm_track_load_chunk(t, seq, sizeof(seq), NULL);
+    dm_segment_insert_track(s, t, 0, 1, 0x38, 0);
+    dm_segment_insert_track(s, dm_track_create(&sc), 0, 1, 0x38, 0);
+    dm_segstate *ss = NULL;
+    int a = dm_perf_play(pf, s, 0, 0, NULL, &ss);
+    int b = dm_perf_play(pf, s, 0, 0, NULL, &ss);       /* (closed already) */
+    dm_perf_reopen(pf);
+    dm_perf_assign_block(pf, 0, 0, 1);
+    g_events = 0;
+    self_run(pf, 2000);
+    int ok = a == DMUS_E_NO_MASTER_CLOCK && b == a && !ss && !g_events && s->refs == 1;
+    if (!ok) printf("FAIL test_perf: closed while playing: %08x %08x, %d events, %d refs\n", a, b, g_events, s->refs);
+    dm_segment_release(s); dm_perf_free(pf);
+    return !ok;
+}
+
 static int g_st_hits, g_pf_hits;
 static void *st_graph(void *ctx, dm_segstate *ss) { return (void *)1; }
 static void st_graph_rel(void *ctx, void *g) {}
@@ -234,6 +320,7 @@ static int self_test(void)
     dm_segment_release(s7);
     dm_perf_free(pf);
     if (!c1 || !c2) { printf("FAIL test_perf DX6 LAST_TOOL: c1=%d c2=%d\n", c1, c2); return 1; }
+    if (self_beats() || self_closed()) return 1;
     printf("test_perf --self: all passed\n");
     return 0;
 }

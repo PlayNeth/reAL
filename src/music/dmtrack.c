@@ -359,12 +359,14 @@ static mtime_t ts_notify(dm_perf *pf, dm_segstate *ss, sstrack *e, tsstate *S, m
     int32_t beatlen = (int32_t)(0xc00u / S->beat);
     mtime_t d = from - S->lastsig;
     if (d) d = ((d - 1) / beatlen + 1) * beatlen;
+    if (d < 0) return to;                           /* (the next beat is past 2^31) */
     mtime_t t = S->lastsig + d;
+    if (t < S->lastsig) return to;
     uint8_t beat = (uint8_t)(((t - S->lastsig) / beatlen) % (int32_t)S->bpm);
     int32_t measure = t / (int32_t)(S->bpm * beatlen);
     if (pf->fixes & DM_FIX_MEASURE_NUMBER)      /* measures counted across signature changes */
         measure = S->measbase + (t - S->lastsig) / (int32_t)(S->bpm * beatlen);
-    for (; t < to; t += beatlen) {
+    for (; t < to; t = to - t > beatlen ? t + beatlen : to) {      /* (near 2^31 the next beat wraps: no end) */
         dm_pmsg *m = pm_alloc(pf, 0x58);
         if (m) {
             m->type = PT_NOTIFICATION; m->mt = t + off; m->flags = PF_MUSICTIME | PF_TOOL_ATTIME; m->pch = 0;

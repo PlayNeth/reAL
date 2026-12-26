@@ -916,6 +916,7 @@ static int play_prep(dm_perf *pf, dm_segment *seg, uint32_t *pflags, int64_t *ps
     uint32_t flags = *pflags;
     int64_t start = *pstart;
     dm_audiopath *ap = *pap;
+    if (pf->closed) return DMUS_E_NO_MASTER_CLOCK;      /* (closed down since the caller looked) */
     if (!pf->nports) return DMUS_E_NOT_INIT;
     if (flags & SEGF_DEFAULT) flags = (flags & ~SEGF_DEFAULT) | seg->resolution;
     /* 7730d666: a segment in clock time (DMUS_SEGIOF_CLOCKTIME) plays without DMUS_SEGF_QUEUE, _CONTROL, _ALIGN and
@@ -952,8 +953,12 @@ static int perf_play(dm_perf *pf, dm_segment *seg, uint32_t flags, int64_t start
     pf->playfrom = NULL;
     int hr = play_prep(pf, seg, &flags, &start, &ap, from, 0);
     if (hr < 0) return hr;
+    const uint32_t opens = pf->opens;
     dm_segstate *ss = ss_create(pf, seg, flags, ap);
     if (!ss) return DM_E_OUTOFMEMORY;
+    /* (a script track's Init may let the lock go: with a CloseDown meanwhile the state ends as that one ends the others,
+     * or it would play by itself after the next Init) */
+    if (pf->opens != opens) { ss_shutdown(ss); return DMUS_E_NO_MASTER_CLOCK; }
     ss->i64start = start; ss->flags = flags;
     pf->played = 1;
     if (flags & SEGF_AFTERPREPARETIME) {

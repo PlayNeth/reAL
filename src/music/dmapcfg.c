@@ -331,13 +331,21 @@ static void read_desc(span s, DMUS_OBJECTDESC *d)
     while (next(&s, &c)) {
         if (c.id == FCC('g','u','i','d')) { get(&c, &d->guidObject, sizeof(GUID)); d->dwValidData |= DMUS_OBJ_OBJECT; }
         else if (c.id == FCC('v','e','r','s')) { get(&c, &d->vVersion, 8); d->dwValidData |= DMUS_OBJ_VERSION; }
-        else if (c.id == FCC('c','a','t','g')) { get(&c, d->wszCategory, sizeof(d->wszCategory)); d->dwValidData |= DMUS_OBJ_CATEGORY; }
+        else if (c.id == FCC('c','a','t','g')) {
+            get(&c, d->wszCategory, sizeof(d->wszCategory));
+            d->wszCategory[DMUS_MAX_CATEGORY - 1] = 0;      /* (64 characters fill it: no terminator) */
+            d->dwValidData |= DMUS_OBJ_CATEGORY;
+        }
         else if (c.id == FCC('d','a','t','e')) { get(&c, &d->ftDate, 8); d->dwValidData |= DMUS_OBJ_DATE; }
         else if (is_list(&c) && c.type == FCC('U','N','F','O')) {
             span u = c.d;
             ck n;
             while (next(&u, &n))
-                if (n.id == FCC('U','N','A','M')) { get(&n, d->wszName, sizeof(d->wszName)); d->dwValidData |= DMUS_OBJ_NAME; }
+                if (n.id == FCC('U','N','A','M')) {
+                    get(&n, d->wszName, sizeof(d->wszName));
+                    d->wszName[DMUS_MAX_NAME - 1] = 0;
+                    d->dwValidData |= DMUS_OBJ_NAME;
+                }
         }
     }
 }

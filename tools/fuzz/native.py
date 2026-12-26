@@ -11,7 +11,8 @@ Mutated DirectMusic files through reDM's native test programs built with Address
 The corpus: segments with the styles and collections they name next to them (tools/sty/cases.py <dir> writes a set;
 a game's .sgt and .dls files do as well).  Each run mutates a segment ("sgt"), a file a segment names ("dep") or a
 collection ("dls") and plays it for a moment with the fixes on (TP_FIX=0x7f, as a game has them: without the guards the
-original's own endless loops show up).  A sanitizer report or a run of over 20 seconds is kept (one per stack; up to 20 hangs a worker) in
+original's own endless loops show up), half the time with notifications asked for.  A sanitizer report, a run of over 20
+seconds or one that takes over 1.5 GB (an endless loop that queues messages) is kept (one per stack; up to 20 hangs a worker) in
 <work>/crashes/<kind>_<hash>/ with the input and the report.  The COM layer (loader, scripts, containers, audiopath
 configurations, composition) is tests/ldfuzz.c's, under Wine."""
 import os, sys, random, subprocess, struct, shutil, time, multiprocessing, hashlib
@@ -54,7 +55,7 @@ def worker(args):
     for f in files: os.symlink(CORP + '/' + f, wd + '/' + f)
     sgts = [f for f in files if f.endswith('.sgt')]; dlss = [f for f in files if f.endswith('.dls')]
     deps = {s: [n for n in refs(data[s], [f for f in files if not f.endswith('.sgt')])] for s in sgts}
-    env = dict(os.environ, TP_GM='/nonexistent', TP_FIX='0x7f', ASAN_OPTIONS='detect_leaks=0:abort_on_error=0:allocator_may_return_null=1:max_allocation_size_mb=1024', UBSAN_OPTIONS='print_stacktrace=1')
+    env = dict(os.environ, TP_GM='/nonexistent', TP_FIX='0x7f', ASAN_OPTIONS='detect_leaks=0:abort_on_error=0:allocator_may_return_null=1:max_allocation_size_mb=1024:hard_rss_limit_mb=1536', UBSAN_OPTIONS='print_stacktrace=1')
     end = time.time() + secs; n = 0; found = 0
     while time.time() < end:
         n += 1
@@ -75,12 +76,14 @@ def worker(args):
             if r < 0.15: ex['TP_CLONE'] = '%d:%d' % (R.choice([0, 0, 768, -5]), R.choice([0, 3072, 100000, -1]))
             elif r < 0.3: ex['TP_RELOAD'] = str(R.randrange(0, 300))
             elif r < 0.4: ex['TP_SMF'] = '1'
+            if R.random() < 0.5: ex['TP_NOTIFY'] = '/dev/null'
             cmd = [BIN + '/test_perf', path, '/dev/null', str(R.choice([100, 300, 1000, 3000])), R.choice(['0', '0', '0x80', '0x400', '0x1000'])]
             env2 = dict(env, **ex)
         try:
             p = subprocess.run(cmd, env=env2 if m != 'dls' else env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=20)
             err = p.stderr.decode('latin1', 'replace'); bad = 'ERROR: AddressSanitizer' in err or 'runtime error' in err or p.returncode < 0
             kind = 'crash'
+            if 'hard rss limit exhausted' in err: bad = True; kind = 'hang'      # (it dies without a stack)
         except subprocess.TimeoutExpired as e:
             err = 'TIMEOUT'; bad = True; kind = 'hang'
         if bad:

@@ -1124,6 +1124,7 @@ the start of a file no longer spoils its first line.
   in the sink: effects cloned from the configuration and run as each block is written (no JIT, no Discontinuity, as
   dsound's sink), sends (GUID_DSFX_SEND, its IDirectSoundFXSend object, dsound's fixed-point mixing and millibel
   table) into mix-in buffers, which are written after the buffers that send to them.
+- A category or name of 64 characters in the 'DMAP' form is cut to 63, so that it ends (after 3.1.0).
 - GetObjectInPath for configured paths: buffers (dwBuffer across the maps), their effects, mix-ins (PChannel 0 only),
   the primary buffer; ConvertPChannel as dmime (broadcast values pass, others DMUS_E_NOT_FOUND).
 - `tests/cfgcmp.sh` runs `tests/cfgtest.c`'s configurations one by one against Microsoft's: all match, the port and
@@ -1535,6 +1536,10 @@ the start of a file no longer spoils its first line.
   freeing it, as during CloseDown, so nothing past the first tool was heard. `tests/comcmp.sh tooltest.exe` plays
   through two tools after a second InitAudio.
 
+- After 3.1.0: a PlaySegment under way while another thread closes the performance down (between its checks and the play, or
+  while a script track's Init has let the engine lock go) answers DMUS_E_NO_MASTER_CLOCK. The state used to stay in the
+  closed performance, and played by itself after the next Init. `tests/test_perf.c --self`.
+
 #### The order of messages to tools
 
 - The tools get their messages from one thread at a time, in the order they were taken: the transport and the
@@ -1749,6 +1754,13 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
   with the square of the passes. A 1-tick loop took 21 s to play 3 s of music (2 ticks 1.6 s, 4 ticks 0.3 s, 24
   ticks nothing to speak of). Under DM_FIX_GUARDS a loop shorter than a 128th note (24 ticks) is not repeated.
   A segment with a length in clock time (a wave file's) is left alone: a short sound looped is a thing games do.
+
+- After 3.1.0:
+  - The measure and beat notifications of a segment within a beat of 2^31 ticks (a file's start point) had no end: the
+    next beat's time wrapped. Each round queued a message, with the engine lock held, until memory ran out. They stop at
+    the last beat there is, with the fixes or without (time signature and style tracks). The file fuzzer had not asked for
+    notifications; it does now.
+  - `tests/test_perf.c --self`.
 
 #### Wave files with repeats
 

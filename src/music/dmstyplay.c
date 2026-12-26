@@ -200,7 +200,7 @@ static mtime_t st_mbnotify(dm_perf *pf, stystate *S, mtime_t from, mtime_t to, m
     int32_t b = from / beat;
     uint32_t measure = (uint32_t)(b / (int32_t)ts[0]);
     uint8_t bt = (uint8_t)(b % (int32_t)ts[0]);
-    for (; from < to; from += beat) {
+    for (; from < to; from = to - from > beat ? from + beat : to) {    /* (near 2^31 the next beat wraps: no end) */
         dm_pmsg *m = pm_alloc(pf, 0x58);
         if (m) {
             m->type = PT_NOTIFICATION; m->mt = from + off; m->flags = PF_MUSICTIME | PF_TOOL_ATTIME;
