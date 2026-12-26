@@ -86,6 +86,8 @@ static setting s_set[] = {
     { PAGE_SOUND, T_LIST,  L"waveout",   L"waveOut through reAL", L"true\0pcm\0false\0", L"true", NULL, NULL, NULL },
     { PAGE_SOUND, T_CHECK, L"cmss",      L"CMSS-3D (stereo sound spread over the speakers)", NULL, L"false", NULL, NULL, NULL },
     { PAGE_SOUND, T_EDIT,  L"cmssintensity", L"CMSS-3D intensity (-100 to 99)", NULL, L"0", NULL, NULL, NULL },
+    { PAGE_SOUND, T_EDIT,  L"a3dreflections", L"A3D's reflections, % (0 to 200)", NULL, L"100", NULL, NULL, NULL },
+    { PAGE_SOUND, T_CHECK, L"a3d",       L"Aureal A3D (experimental)", NULL, L"false", NULL, NULL, NULL },
 
     { PAGE_REDM,  T_CHECK, L"redm",      L"Play DirectMusic with reDM", NULL, L"false", NULL, NULL, NULL },
     { PAGE_REDM, T_CHECK, L"midi",      L"Play Windows MIDI (midiOut, MCI) with reDM", NULL, L"false", NULL, NULL, NULL },
