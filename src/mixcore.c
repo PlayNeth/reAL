@@ -467,17 +467,29 @@ static inline void read_sinc(const rl_voice *v, const sinc_tab *t, uint64_t pos,
     *r = stereo ? ar : al;
 }
 
+/* source frames per output frame, 32.32 */
+static uint64_t voice_step(const rl_voice *v, uint32_t out_rate)
+{
+    return v->pitch > 0.0f && v->pitch != 1.0f ? (uint64_t)((double)v->rate * v->pitch * 4294967296.0 / out_rate)
+                                               : ((uint64_t)v->rate << 32) / out_rate;
+}
+/* the resampler's table, or NULL for linear interpolation (which copies when the rates match and the phase, which never
+ * changes then, is 0) */
+static const sinc_tab *voice_table(const rl_voice *v, uint64_t step)
+{
+    if (v->interp == RL_INTERP_LINEAR || (step == (1ull << 32) && (uint32_t)v->pos == 0 &&
+                                          (!v->xfade_left || (uint32_t)v->xfade_pos == 0))) return NULL;
+    return sinc_for_step(v->interp, step);
+}
+
 /* after a mix: how far back of the position the next one reads (its sinc taps, as far as it has played since a
  * jump; the copy and linear interpolation read from the position on).  At this mix's step: a rate or Doppler change
  * that widens the kernel reads further back for one mix */
 static void voice_hist(rl_voice *v, uint64_t step, uint32_t frames, int stopped)
 {
     uint32_t h = 0;
-    if (!stopped && v->interp != RL_INTERP_LINEAR &&    /* (mix_inner's use_sinc, for the next mix) */
-        !(step == (1ull << 32) && (uint32_t)v->pos == 0 && (!v->xfade_left || (uint32_t)v->xfade_pos == 0))) {
-        const sinc_tab *t = sinc_for_step(v->interp, step);
-        if (t && t->half > 1) h = (uint32_t)t->half - 1;
-    }
+    const sinc_tab *t = stopped ? NULL : voice_table(v, step);      /* (the next mix's) */
+    if (t && t->half > 1) h = (uint32_t)t->half - 1;
     uint64_t adv = (step >> 32) * frames + (((step & 0xffffffffu) * frames) >> 32);
     v->hist = (uint64_t)v->hist + adv >= h ? h : v->hist + (uint32_t)adv;
 }
@@ -502,6 +514,17 @@ static void fire_mix(const rl_voice *v, uint32_t p0, uint32_t h0, uint32_t wraps
     if (a < 0) { a += n; b += n; }
     if (b < a) b = a;
     rl_fire_notifies(v, (uint32_t)(a % n) * blk, (uint32_t)(b % n) * blk, (uint32_t)(b / n - a / n), signal);
+}
+
+/* the same for a one-shot's last mix.  A loop just let run out may end in the mix after its wrap: the cursor is still
+ * at the buffer's end then, and the whole last pass is ahead of it */
+static void fire_last(const rl_voice *v, uint32_t p0, uint32_t h0, rl_signal_fn signal)
+{
+    const uint32_t from = cursor_at(v, p0, h0);
+    if (!signal) return;
+    if (from > p0) fire_range(v, 0, v->size, 1, signal);
+    else fire_range(v, from, v->size, 0, signal);
+    rl_fire_stop(v, signal);
 }
 
 void rl_voice_jump(rl_voice *v, uint64_t newpos)
@@ -678,8 +701,7 @@ static int mix_idle(rl_voice *v, uint64_t step, uint64_t end, uint32_t frames, u
     if (stopped) {
         v->pos = 0;                             /* DirectSound rewinds a finished buffer to 0 */
         v->playing = 0;
-        fire_range(v, cursor_at(v, p0, h0), v->size, 0, signal);
-        rl_fire_stop(v, signal);
+        fire_last(v, p0, h0, signal);
     } else {
         fire_mix(v, p0, h0, wraps, signal);
     }
@@ -751,8 +773,7 @@ static int mix_end(rl_voice *v, uint64_t step, uint32_t frames, int stopped, uin
     voice_hist(v, step, frames, stopped);
     if (stopped) {
         v->xfade_left = 0;
-        fire_range(v, cursor_at(v, p0, h0), v->size, 0, signal);
-        rl_fire_stop(v, signal);
+        fire_last(v, p0, h0, signal);
     } else {
         fire_mix(v, p0, h0, wraps, signal);
     }
@@ -765,9 +786,7 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     if (!v->playing || !nframes || !out_rate) return 0;
 
     const uint64_t end  = (uint64_t)nframes << 32;
-    const uint64_t step = (v->pitch > 0.0f && v->pitch != 1.0f)
-        ? (uint64_t)((double)v->rate * v->pitch * 4294967296.0 / out_rate)
-        : ((uint64_t)v->rate << 32) / out_rate;
+    const uint64_t step = voice_step(v, out_rate);
     const uint32_t p0 = rl_voice_play_bytes(v), h0 = v->hist;
     if (voice_inaudible(v, sends, mono != NULL)) {
         if (mono) v->cur_gain[1] = v->gain[1];  /* (not heard on this path; where a mix would have ramped it) */
@@ -776,11 +795,7 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     const int resume = v->idle;         /* (back from idle: see resume_filter) */
     v->idle = 0;
 
-    /* interpolator: exact copy when the rates match (the phase never changes), else linear or sinc */
-    int use_sinc = v->interp != RL_INTERP_LINEAR && !(step == (1ull << 32) && (uint32_t)v->pos == 0 &&
-                                                   (!v->xfade_left || (uint32_t)v->xfade_pos == 0));
-    const sinc_tab *kt = use_sinc ? sinc_for_step(v->interp, step) : NULL;
-    if (!kt) use_sinc = 0;              /* (no table: it couldn't be allocated) */
+    const sinc_tab *kt = voice_table(v, step);
     uint32_t wraps = 0;
     int stopped = 0;
 
@@ -1116,9 +1131,7 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     uint32_t nframes = rl_voice_frames(v);
     if (!v->playing || !nframes || !out_rate) return 0;
     const uint64_t end  = (uint64_t)nframes << 32;
-    const uint64_t step = (v->pitch > 0.0f && v->pitch != 1.0f)
-        ? (uint64_t)((double)v->rate * v->pitch * 4294967296.0 / out_rate)
-        : ((uint64_t)v->rate << 32) / out_rate;
+    const uint64_t step = voice_step(v, out_rate);
     const uint32_t p0 = rl_voice_play_bytes(v), h0 = v->hist;
     /* (gain[0] is the level of every channel here.  A source whose LFE goes through the bass limiter is never idle:
      * the limiter follows the source whatever its level, and an envelope held while idle would limit the bass wrongly
@@ -1128,10 +1141,7 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
         return mix_idle(v, step, end, frames, p0, signal);
     }
     v->idle = 0;
-    int use_sinc = v->interp != RL_INTERP_LINEAR && !(step == (1ull << 32) && (uint32_t)v->pos == 0 &&
-                                                   (!v->xfade_left || (uint32_t)v->xfade_pos == 0));
-    const sinc_tab *kt = use_sinc ? sinc_for_step(v->interp, step) : NULL;
-    if (!kt) use_sinc = 0;
+    const sinc_tab *kt = voice_table(v, step);
     uint32_t wraps = 0;
     int stopped = 0;
     const int nch = v->channels > RL_MAXOUT ? RL_MAXOUT : v->channels;
@@ -1165,11 +1175,11 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
         if (i < ramp) { g += dg; for (int j = 0; j < ns; j++) gs[j] += ds[j]; }
         else { g = v->gain[0]; for (int j = 0; j < ns; j++) gs[j] = v->send_gain[sk[j]]; }
         float x[RL_MAXOUT] = { 0 }, ox[RL_MAXOUT] = { 0 };
-        if (use_sinc) read_sinc_n(v, kt, v->pos, nframes, x); else read_at_n(v, v->pos, nframes, x);
+        if (kt) read_sinc_n(v, kt, v->pos, nframes, x); else read_at_n(v, v->pos, nframes, x);
         if (v->xfade_left) {
             float t = (float)v->xfade_left / (float)xf_total;
             if (v->xfade_pos < end) {
-                if (use_sinc) read_sinc_n(v, kt, v->xfade_pos, nframes, ox); else read_at_n(v, v->xfade_pos, nframes, ox);
+                if (kt) read_sinc_n(v, kt, v->xfade_pos, nframes, ox); else read_at_n(v, v->xfade_pos, nframes, ox);
             }
             for (int c = 0; c < nch; c++) x[c] = x[c] * (1.0f - t) + ox[c] * t;
             v->xfade_pos += step;

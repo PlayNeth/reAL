@@ -669,6 +669,25 @@ static void test_cmss_tail(void)
     rl_cmss3_destroy(cmss);
 }
 
+/* a loop of 64 frames let run out just after it wrapped (the cursor, behind the sinc's taps, still before the wrap),
+ * its end in the same mix: the last pass's notifications all fire */
+static void test_notify_last_pass(void)
+{
+    rl_voice v = make_voice(1);
+    rl_notify nt[3] = { { 20, (void *)1 }, { 100, (void *)2 }, { RL_NOTIFY_STOP, (void *)3 } };
+    static float out[960];
+    v.size = 128; v.rate = 22050; v.interp = RL_INTERP_SINC;
+    v.notifies = nt; v.n_notifies = 3;
+    int k = 0;
+    do rl_voice_mix(&v, out, NULL, 480, 48000, sig);
+    while (++k < 1000 && (uint32_t)(v.pos >> 32) >= v.hist);
+    CHECK((uint32_t)(v.pos >> 32) < v.hist);
+    memset(fired, 0, sizeof(fired));
+    v.looping = 0;
+    rl_voice_mix(&v, out, NULL, 480, 48000, sig);
+    CHECK(!v.playing && fired[1] && fired[2] && fired[3] == 1);
+}
+
 int main(void)
 {
     test_send();
@@ -687,6 +706,7 @@ int main(void)
     test_resample();
     test_notify_loop();
     test_one_shot_end();
+    test_notify_last_pass();
     test_u8_stereo();
     test_spatial();
     test_mono3d();
