@@ -13,7 +13,8 @@
  *
  * dmtrace.ini next to the dll (all optional):
  *   level=1           1: everything but per-frame calls; 2: also AddRef/Release/GetTime/GetParam/...;
- *                     3: also the DirectMusic DLLs' (and other Windows DLLs') internal calls
+ *                     3: also the DirectMusic DLLs' (and other Windows DLLs') internal calls;
+ *                     4: also the address of each function called
  *   target_dir=C:\dm  load dmime.dll, dmusic.dll ... from this directory instead of the registered ones
  *   logfile=...       default: dmtrace.log next to the game's exe
  * Environment: DMTRACE_LEVEL, DMTRACE_TARGET_DIR.
@@ -35,10 +36,9 @@ static char g_self_path[MAX_PATH];
 
 /* ======================================================================== setup / logging */
 
-static void init_once(void)
+static BOOL CALLBACK init(PINIT_ONCE o, PVOID p, PVOID *c)
 {
-    static LONG done;
-    if (InterlockedExchange(&done, 1)) return;
+    (void)o; (void)p; (void)c;
     char dir[MAX_PATH], ini[MAX_PATH], buf[MAX_PATH], logpath[MAX_PATH];
     GetModuleFileNameA(g_self, g_self_path, MAX_PATH);
     strcpy(dir, g_self_path);
@@ -66,6 +66,13 @@ static void init_once(void)
     if (g_log)
         fprintf(g_log, "==== dmtrace %04d-%02d-%02d %02d:%02d:%02d  exe=%s  level=%d  target_dir=%s\n", t.wYear,
                 t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, exe, g_level, g_target_dir[0] ? g_target_dir : "(registry)");
+    return TRUE;
+}
+/* (a second thread waits for the first to be through: it needs the paths) */
+static void init_once(void)
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    InitOnceExecuteOnce(&once, init, NULL, NULL);
 }
 
 static void logline(const char *s)
@@ -473,9 +480,8 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **ppv)
     HRESULT hr = get(clsid, iid, ppv);
     if (SUCCEEDED(hr) && *ppv && !getenv("DMTRACE_PASSTHRU")) dt_hook_iid(*ppv, iid);
     char hb[16];
-    if (dt_want(__builtin_return_address(0), 1) || 1)
-        logf("DllGetClassObject(%s, %s) from %s -> %s factory=%s", guidname(clsid, b, sizeof(b)), guidname(iid, b2, sizeof(b2)),
-             path, hrname(hr, hb), SUCCEEDED(hr) ? objname(*ppv, b3, sizeof(b3)) : "-");
+    logf("DllGetClassObject(%s, %s) from %s -> %s factory=%s", guidname(clsid, b, sizeof(b)), guidname(iid, b2, sizeof(b2)),
+         path, hrname(hr, hb), SUCCEEDED(hr) ? objname(*ppv, b3, sizeof(b3)) : "-");
     return hr;
 }
 

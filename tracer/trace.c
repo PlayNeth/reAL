@@ -189,6 +189,7 @@ static void hook(void *obj, enum kind k)
     if (!copy && g_nvts < 256) {
         int n = kind_slots[k];
         void **mem = HeapAlloc(GetProcessHeap(), 0, (n + 1) * sizeof(void *));
+        if (!mem) { LeaveCriticalSection(&g_cs); return; }     /* (not traced) */
         mem[0] = vt[-1];                  /* MSVC RTTI complete object locator */
         copy = mem + 1;
         for (int i = 0; i < n; i++) copy[i] = hook_tables[k][i] ? hook_tables[k][i] : vt[i];
