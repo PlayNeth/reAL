@@ -3,7 +3,7 @@
  * the system directory (install.sh --winmm), for every game there: Wine's is then winmm.dll.wine beside it.
  *
  * Every export goes on to the system's winmm.dll (stubs.S, from gen.py), except the waveOut, midiOut, midiStream
- * and mciSend* ones: their first call loads reAL (dsound.dll, found the usual way: next to the game first, then the
+ * and mciSend* ones, and the mixer ones that take a waveOut handle: their first call loads reAL (dsound.dll, found the usual way: next to the game first, then the
  * system's, which is reAL when it is installed into a Wine prefix) and asks it for each of them
  * (reAL_winmm_bind).  What reAL does not take, or everything when the dsound.dll found is not reAL, stays the
  * system's.  reAL is loaded on that first call rather than here: loading it while the loader lock is held would run

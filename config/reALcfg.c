@@ -543,13 +543,13 @@ static void listen_open(void)
     WCHAR exe[MAX_PATH], v[MAX_PATH], args[MAX_PATH + 4] = L"";
     s_cut = 0;
     fmt(exe, MAX_PATH, L"%ls\\tools\\listen.exe", s_dir);
-    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) fmt(exe, MAX_PATH, L"%ls\\listen.exe", s_dir);
-    if (s_cut || GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES) {
+    if (!exists(exe)) fmt(exe, MAX_PATH, L"%ls\\listen.exe", s_dir);
+    if (s_cut || !exists(exe)) {
         status(L"listen.exe is not in the tools folder beside this program: it comes with reAL's release");
         return;
     }
     GetWindowTextW(s_set[set_index(L"hrtf")].ctl, v, MAX_PATH);
-    if (wcschr(v, L'\\') && !wcschr(v, L'"') && GetFileAttributesW(v) != INVALID_FILE_ATTRIBUTES) fmt(args, MAX_PATH + 4, L"\"%ls\"", v);
+    if (wcschr(v, L'\\') && !wcschr(v, L'"') && exists(v)) fmt(args, MAX_PATH + 4, L"\"%ls\"", v);
     SHELLEXECUTEINFOW x = { .cbSize = sizeof(x), .fMask = SEE_MASK_FLAG_NO_UI, .hwnd = s_wnd, .lpVerb = L"open", .lpFile = exe,
                             .lpParameters = args[0] ? args : NULL, .lpDirectory = s_dir, .nShow = SW_SHOWNORMAL };
     if (!ShellExecuteExW(&x)) status(L"Could not start %ls (%ls)", exe, why(GetLastError()));

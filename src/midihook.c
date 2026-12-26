@@ -35,10 +35,8 @@ static void hexs(char *out, int n, const BYTE *p, DWORD len)
  * a large SoundFont would otherwise sit in memory twice. */
 #include "music/dmhost.h"
 
-#define RM_MAGIC 0x4d4c4552     /* 'RELM' */
 typedef struct rm_stream rm_stream;
 typedef struct {
-    DWORD magic;
     DWORD_PTR cb, inst;
     DWORD flags;
     DWORD volume;
@@ -257,7 +255,7 @@ static MMRESULT WINAPI h_open(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_PTR in
         r = MMSYSERR_NOMEM;
         rm_midiout *o = calloc(1, sizeof(*o));
         if (o && ph) {
-            o->magic = RM_MAGIC; o->cb = cb; o->inst = inst; o->flags = fl; o->volume = 0xffffffff;
+            o->cb = cb; o->inst = inst; o->flags = fl; o->volume = 0xffffffff;
             EnterCriticalSection(&s_mcs);
             for (int i = 0; i < 16; i++) if (!s_outs[i]) { s_outs[i] = o; r = 0; break; }
             LeaveCriticalSection(&s_mcs);
@@ -318,6 +316,24 @@ static MMRESULT WINAPI h_short(HMIDIOUT h, DWORD m)
           (unsigned)((m >> 16) & 0xff), r ? " FAILED" : "");
     return r;
 }
+/* a long message's bytes: sysex, or a run of short messages (running: where the last one's status goes, or NULL) */
+static void send_long(const BYTE *d, DWORD n, BYTE *running)
+{
+    for (DWORD i = 0; i < n; ) {
+        if (d[i] == 0xf0) {
+            DWORD e = i + 1;
+            while (e < n && d[e] != 0xf7) e++;
+            if (e < n) e++;
+            midi_send(d + i, e - i);
+            i = e;
+        } else if (d[i] >= 0x80 && d[i] < 0xf0) {
+            uint32_t len = (d[i] & 0xe0) == 0xc0 ? 2 : 3;
+            if (i + len <= n) midi_send(d + i, len);
+            if (running) *running = d[i];
+            i += len;
+        } else i++;
+    }
+}
 static MMRESULT WINAPI h_long(HMIDIOUT h, LPMIDIHDR hd, UINT sz)
 {
     char x[200];
@@ -330,23 +346,7 @@ static MMRESULT WINAPI h_long(HMIDIOUT h, LPMIDIHDR hd, UINT sz)
         if (!hd || !hd->lpData) r = MMSYSERR_INVALPARAM;
         else if (!(hd->dwFlags & MHDR_PREPARED)) r = MIDIERR_UNPREPARED;
         else {
-            const BYTE *d = (const BYTE *)hd->lpData;
-            DWORD n = hd->dwBufferLength;
-            /* a buffer may hold several messages: sysex blocks, or short messages */
-            for (DWORD i = 0; i < n; ) {
-                if (d[i] == 0xf0) {
-                    DWORD e = i + 1;
-                    while (e < n && d[e] != 0xf7) e++;
-                    if (e < n) e++;
-                    midi_send(d + i, e - i);
-                    i = e;
-                } else if (d[i] >= 0x80 && d[i] < 0xf0) {
-                    uint32_t len = (d[i] & 0xe0) == 0xc0 ? 2 : 3;
-                    if (i + len <= n) midi_send(d + i, len);
-                    o->running = d[i];
-                    i += len;
-                } else i++;
-            }
+            send_long((const BYTE *)hd->lpData, hd->dwBufferLength, &o->running);
             hd->dwFlags &= ~MHDR_INQUEUE;
             hd->dwFlags |= MHDR_DONE;
             callback(o, MOM_DONE, (DWORD_PTR)hd);
@@ -553,15 +553,8 @@ static DWORD stream_pump(rm_stream *st, pending_cb *cbs, int *ncb)
             DWORD l = ev & 0xffffff;
             len = 12 + ((l + 3) & ~3u);
             if (st->ofs + 12 + l > n) { finish_head(st, cbs, ncb); continue; }
-            if (MEVT_EVENTTYPE(ev & ~MEVT_F_CALLBACK) == MEVT_LONGMSG) {     /* (the flag is in the type's byte) */
-                const BYTE *x = d + st->ofs + 12;
-                /* a long message may carry sysex or a run of short messages */
-                for (DWORD i = 0; i < l; ) {
-                    if (x[i] == 0xf0) { DWORD k = i + 1; while (k < l && x[k] != 0xf7) k++; if (k < l) k++; midi_send(x + i, k - i); i = k; }
-                    else if (x[i] >= 0x80 && x[i] < 0xf0) { uint32_t m = (x[i] & 0xe0) == 0xc0 ? 2 : 3; if (i + m <= l) midi_send(x + i, m); i += m; }
-                    else i++;
-                }
-            }
+            /* (the flag is in the type's byte) */
+            if (MEVT_EVENTTYPE(ev & ~MEVT_F_CALLBACK) == MEVT_LONGMSG) send_long(d + st->ofs + 12, l, NULL);
         } else {
             switch (MEVT_EVENTTYPE(ev & ~MEVT_F_CALLBACK)) {
             case MEVT_SHORTMSG: {
@@ -683,7 +676,7 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
         rm_midiout *o = calloc(1, sizeof(*o));
         rm_stream *st = calloc(1, sizeof(*st));
         if (o && st && ph) {
-            o->magic = RM_MAGIC; o->cb = cb; o->inst = inst; o->flags = fl; o->volume = 0xffffffff; o->st = st;
+            o->cb = cb; o->inst = inst; o->flags = fl; o->volume = 0xffffffff; o->st = st;
             st->o = o; st->timediv = 96; st->tempo = 500000;
             InitializeCriticalSection(&st->cs);
             QueryPerformanceFrequency(&st->qpf);

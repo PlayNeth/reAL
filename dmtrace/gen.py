@@ -8,11 +8,10 @@ for h in ('dmusicc.h', 'dmusici.h'):
 
 # ---- GUID names
 guids = []
-gsrc = src + open(f'{inc}/dmusics.h', encoding='latin1').read() + open(f'{inc}/dmksctrl.h', encoding='latin1').read() if False else src + open(f'{inc}/dmusics.h', encoding='latin1').read()
+gsrc = src + open(f'{inc}/dmusics.h', encoding='latin1').read()
 for m in re.finditer(r'DEFINE_GUID\s*\(\s*(\w+)\s*,([^)]*)\)', gsrc):
     name, vals = m.group(1), [v.strip() for v in m.group(2).split(',')]
     if len(vals) == 11: guids.append((name, vals))
-aliases = dict(re.findall(r'#define\s+(IID_\w+)\s+(IID_\w+)', src))
 
 # ---- interfaces
 ifaces = {}
@@ -234,8 +233,6 @@ iidnames = [g[0] for g in guids if g[0].startswith('IID_')]
 for iid in iidnames:
     n = iid[4:]
     if n in ifaces: w(f'    {{ &{iid}, &D_{family(n)} }},')
-for a, b in aliases.items():
-    if a[4:] not in ifaces and b[4:] in ifaces and b in iidnames: pass
 w('    { &IID_IPersistStream, &D_IPersistStream }, { &IID_IStream, &D_IStream },')
 w('    { &IID_IUnknown, &D_IUnknown }, { &IID_IClassFactory, &D_IClassFactory }, { &IID_IReferenceClock, &D_IReferenceClock },')
 w('    { NULL, NULL } };')

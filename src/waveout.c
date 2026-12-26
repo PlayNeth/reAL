@@ -586,9 +586,9 @@ static MMRESULT WINAPI w_write(HWAVEOUT h, LPWAVEHDR hd, UINT sz)
         free(pcm);
     }
     if (r && queued) hd->dwFlags = was;         /* (not written after all: its flags as they were) */
-    /* (dec first: once s_wl is left with nothing queued, a close on another thread may free the stream) */
     /* (the header's fields read while it is still the game's: once s_wl goes, it may be returned and freed) */
     const unsigned long tlen = hd ? (unsigned long)hd->dwBufferLength : 0UL, tfl = hd ? (unsigned long)hd->dwFlags : 0UL;
+    /* (dec first: once s_wl is left with nothing queued, a close on another thread may free the stream) */
     if (coded) LeaveCriticalSection(&w->dec);
     LeaveCriticalSection(&s_wl);
     LOG_TRACE("waveOutWrite(%p, %p, %lu bytes, flags %lx) -> %u", (void *)h, (void *)hd, tlen, tfl, r);
@@ -867,7 +867,6 @@ static const struct { const char *name; void *fn; void **orig; } s_fns[] = {
 static int wave_init(HMODULE sys)
 {
     for (size_t i = 0; i < sizeof(s_fns) / sizeof(s_fns[0]); i++) {
-        if (!s_fns[i].orig) continue;
         void *f = (void *)GetProcAddress(sys, s_fns[i].name);
         if (!f) {
             LOG_INFO("waveOut: the system's winmm has no %s: waveOut stays the system's", s_fns[i].name);
