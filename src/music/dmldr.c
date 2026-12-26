@@ -36,6 +36,9 @@
 #define RIFF_END               ((HRESULT)0x88781210)
 #define S_ZOMBIE               ((HRESULT)0x08781216)
 
+/* the fixes of Microsoft's flaws: on, except for comparison runs, as the engine's (dmhost.c) */
+static BOOL ldr_fixes(void) { return !GetEnvironmentVariableA("REDM_NOFIXES", NULL, 0); }
+
 static const GUID G_AllTypes = { 0xd2ac2893, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const GUID G_DefaultGM = { 0xf17e8673, 0xc3b4, 0x11d1, { 0x87, 0x0b, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const GUID G_ClsCollection = { 0x480ff4b0, 0x28b2, 0x11d1, { 0xbe, 0xf7, 0x00, 0xc0, 0x4f, 0xbf, 0x8f, 0xef } };
@@ -1029,9 +1032,11 @@ static HRESULT getobject(IDirectMusicLoader8 *i, DMUS_OBJECTDESC *desc, REFIID i
     IStream *st = (desc->dwValidData & DMUS_OBJ_STREAM) ? desc->pStream : NULL;
     if (st && (IsBadReadPtr(st, 4) || IsBadReadPtr(*(void **)st, 4))) return E_POINTER;
     if (desc->dwValidData & DMUS_OBJ_FULLPATH) desc->dwValidData |= DMUS_OBJ_FILENAME;
-    if (st) {
-        HRESULT hr = IStream_Clone(st, &desc->pStream);
-        if (FAILED(hr)) return hr;
+    if (st) {       /* (77381f01: out of memory, whatever it said; the application's stream left as Clone wrote it: fixed) */
+        if (FAILED(IStream_Clone(st, &desc->pStream))) {
+            if (ldr_fixes()) desc->pStream = st;
+            return E_OUTOFMEMORY;
+        }
     }
     ldr_lock(L);
     ldesc D;
@@ -1109,7 +1114,7 @@ static HRESULT WINAPI ldr_setobject(IDirectMusicLoader8 *i, DMUS_OBJECTDESC *des
         st = desc->pStream;
         if (!st || IsBadReadPtr(st, 4) || IsBadReadPtr(*(void **)st, 4)) return E_POINTER;
         HRESULT hr = IStream_Clone(st, &desc->pStream);
-        if (FAILED(hr)) return hr;
+        if (FAILED(hr)) { if (ldr_fixes()) desc->pStream = st; return hr; }     /* (77382184: as GetObject's) */
     }
     if (desc->dwValidData & DMUS_OBJ_FULLPATH) desc->dwValidData |= DMUS_OBJ_FILENAME;
     ldr_lock(L);
@@ -1932,6 +1937,10 @@ static HRESULT WINAPI co_parse(IDirectMusicObject *i, IStream *s, DMUS_OBJECTDES
             d->dwValidData |= DMUS_OBJ_VERSION;
         }
         if (FAILED(hr = r_ascend(s, &k))) break;
+    }
+    if (ldr_fixes()) {          /* (64 characters fill them: 77386827, 77386787 leave no terminator) */
+        if (d->dwValidData & DMUS_OBJ_NAME) d->wszName[DMUS_MAX_NAME - 1] = 0;
+        if (d->dwValidData & DMUS_OBJ_CATEGORY) d->wszCategory[DMUS_MAX_CATEGORY - 1] = 0;
     }
     return hr == RIFF_END ? S_OK : hr;
 }

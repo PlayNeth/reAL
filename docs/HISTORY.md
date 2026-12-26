@@ -1292,6 +1292,9 @@ the start of a file no longer spoils its first line.
   segment whose script track calls it) was freed while the content's entry still listed it, and the next ClearCache or
   the loader's last Release read it. dmloader does the same (77384ad1). reAL takes the entry out of every such list first
   (`entry_forget`; `scrtest <dir> cycle`, run by `tests/dsreg.sh`).
+- With the fixes (REDM_NOFIXES turns them off): GetObject and SetObject give the application its stream back in the
+  descriptor when its Clone fails, where dmloader leaves what Clone wrote, mostly NULL; a container's ParseDescriptor
+  ends a name or category of 64 characters. GetObject's answer to such a Clone is dmloader's E_OUTOFMEMORY.
 
 #### Locks
 
