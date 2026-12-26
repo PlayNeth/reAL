@@ -1,7 +1,9 @@
 /* Compare reAL's EAX 4 effect DSP with ALchemy (records from tools/re/gen_fx_gt.py), fixes off.
  * usage: test_fx <effect> <file>
- *        test_fx --self    reAL's own fixes */
+ *        test_fx --self    reAL's own: the shortcuts against the whole effects, and the fixes */
+#include "../src/eax.h"
 #include "../src/eax4dsp.h"
+#include <emmintrin.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -127,6 +129,95 @@ static void v_proc(void *s, float *const ch[2], uint32_t n) { fxv_process(s, ch,
 
 /* ---- --self */
 static float frand(void) { return (float)rand() / (float)RAND_MAX - 0.5f; }
+static uint32_t F2U(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+#define SELF_BLOCK 700
+static int same(const float *a, const float *b, int n) { return !memcmp(a, b, (size_t)n * sizeof(float)); }
+
+/* effects worked out for one side against both sides, as a slot runs them */
+static int self_one(void)
+{
+    static const uint32_t rates[] = { 8000, 44100, 48000, 192000 };
+    static const fx_api fx[] = { { "distortion", &g_dist, d_init, d_props, d_proc },
+                                 { "ringmod", &g_ring, r_init, r_props, r_proc },
+                                 { "eq", &g_eq, e_init, e_props, e_proc },
+                                 { "vmorph", &g_vm, v_init, v_props, v_proc } };
+    static const int type[] = { EAX4FX_DISTORTION, EAX4FX_RINGMODULATOR, EAX4FX_EQUALIZER, EAX4FX_VOCALMORPHER };
+    int bad = 0;
+    for (int fixes = 0; fixes < 2; fixes++) for (int e = 0; e < 4; e++) for (int r = 0; r < 4; r++) {
+        eax4dsp_fixes = fixes;
+        eax4fx_unit *u = eax4fx_unit_new(type[e], rates[r]);
+        if (!u) return 1;
+        fx[e].init(fx[e].st, rates[r]);
+        g_ring.alchemy_bug = !fixes;
+        if (e == 3) fxv_init(&g_vm, rates[r], !fixes);
+        int differ = 0;
+        for (int b = 0; b < 200; b++) {
+            static float in[SELF_BLOCK], ch[2][SELF_BLOCK], want[2 * SELF_BLOCK], got[2 * SELF_BLOCK];
+            float *c2[2] = { ch[0], ch[1] };
+            if (b % 10 == 0) {
+                uint32_t p[16] = { 0 };
+                const float t = frand() + 0.5f;
+                switch (e) {
+                case 0: p[0] = F2U(t); p[1] = (uint32_t)-(rand() % 6000); p[2] = F2U(80 + 9000 * t);
+                        p[3] = F2U(80 + 23920 * t); p[4] = F2U(24000 - 23920 * t); break;
+                case 1: p[0] = F2U(8000 * t); p[1] = F2U(b % 20 ? 0.0f : 24000 * t); p[2] = (uint32_t)rand() % 3; break;
+                case 2: for (int i = 0; i < 9; i += i ? 3 : 2) p[i] = (uint32_t)(rand() % 3600 - 1800);
+                        p[1] = F2U(50 + 750 * t); p[3] = F2U(200 + 2800 * t); p[4] = p[7] = F2U(0.01f + 0.99f * t);
+                        p[6] = F2U(1000 + 7000 * t); p[9] = F2U(4000 + 12000 * t); break;
+                default: p[0] = (uint32_t)rand() % 30; p[1] = (uint32_t)(rand() % 49 - 24); p[2] = (uint32_t)rand() % 30;
+                         p[3] = (uint32_t)(rand() % 49 - 24); p[4] = (uint32_t)rand() % 3; p[5] = F2U(10 * t);
+                }
+                eax4fx_unit_props(u, p);
+                p[e == 2 ? 10 : 6] = ~0u;           /* (all of them, for the captures' setters) */
+                fx[e].props(fx[e].st, p);
+            }
+            const int n = 1 + rand() % SELF_BLOCK;
+            for (int i = 0; i < n; i++) in[i] = b % 50 < 40 ? frand() : 0.0f;
+            for (int i = 0; i < 2 * n; i++) want[i] = got[i] = frand();
+            memcpy(ch[0], in, sizeof(in)); memcpy(ch[1], in, sizeof(in));
+            fx[e].process(fx[e].st, c2, (uint32_t)n);
+            for (int i = 0; i < n; i++) { want[2 * i] += ch[0][i] * 0.7f; want[2 * i + 1] += ch[1][i] * 0.7f; }
+            eax4fx_unit_process(u, in, got, 0.7f, (uint32_t)n);
+            differ += !same(want, got, 2 * n);
+        }
+        eax4fx_unit_free(u);
+        if (differ) { printf("FAIL %s at %u Hz, fixes %d: %d of 200 blocks differ\n", fx[e].name, rates[r], fixes, differ); bad++; }
+    }
+    return bad;
+}
+
+/* a chorus with nothing in it, which only moves its LFOs, against one that is worked out all the same */
+static int self_chorus(void)
+{
+    static const uint32_t rates[] = { 8000, 48000, 384000 };
+    const unsigned csr = _mm_getcsr();
+    _mm_setcsr(csr | 0x8040);               /* (as the render thread: the feedback runs out to 0) */
+    int bad = 0;
+    for (int r = 0; r < 3; r++) for (int tri = 0; tri < 2; tri++) {
+        static fx_chorus a, b;
+        fxc_init(&a, rates[r]); fxc_init(&b, rates[r]);
+        fxc_waveform(&a, (uint32_t)tri); fxc_waveform(&b, (uint32_t)tri);
+        int differ = 0, idle = 0;
+        for (int k = 0; k < 6000; k++) {
+            static float ca[2][SELF_BLOCK], cb[2][SELF_BLOCK];
+            float *pa[2] = { ca[0], ca[1] }, *pb[2] = { cb[0], cb[1] };
+            const int n = 1 + rand() % SELF_BLOCK;
+            for (int i = 0; i < n; i++) ca[0][i] = cb[0][i] = k % 3000 < 20 ? frand() : 0.0f;
+            if (k == 2900) { fxc_delay(&a, 0.005f); fxc_delay(&b, 0.005f); fxc_feedback(&a, -0.5f); fxc_feedback(&b, -0.5f); }
+            idle += a.zeros >= a.len;
+            b.zeros = 0;
+            fxc_process(&a, pa, (uint32_t)n); fxc_process(&b, pb, (uint32_t)n);
+            for (int i = 0; i < n; i++) if (ca[0][i] != cb[0][i] || ca[1][i] != cb[1][i]) { differ++; break; }
+        }
+        if (differ || a.osc[0].phase != b.osc[0].phase || a.osc[1].phase != b.osc[1].phase || a.wp != b.wp || idle < 1000) {
+            printf("FAIL idle chorus at %u Hz: %d blocks differ, idle in %d\n", rates[r], differ, idle);
+            bad++;
+        }
+        fxc_free(&a); fxc_free(&b);
+    }
+    _mm_setcsr(csr);
+    return bad;
+}
 
 /* the fixes: a new pitch is taken at once, without a jump; a distortion band as wide as the rate leaves no offset
  * (but for the effect's own, of 1e-8 into its shaper) */
@@ -175,7 +266,10 @@ static int self_fixes(void)
 
 static int self_test(void)
 {
-    int bad = self_fixes();
+    int bad = self_one();
+    eax4dsp_fixes = 1;
+    bad += self_chorus();
+    bad += self_fixes();
     if (!bad) printf("test_fx --self: all passed\n");
     return bad != 0;
 }

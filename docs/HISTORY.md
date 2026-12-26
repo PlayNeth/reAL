@@ -116,6 +116,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [The I3DL2 reverb on SSE2, and shared code (3.0.0)](#the-i3dl2-reverb-on-sse2-and-shared-code-300)
   - [The suite in the repository (3.1.0)](#the-suite-in-the-repository-310)
   - [Clicks in Condemned and F.E.A.R. (panned reverb)](#clicks-in-condemned-and-fear-panned-reverb)
+  - [EAX and the effects after 3.1.0](#eax-and-the-effects-after-310)
   - [Ground truth rebuilt (tools/re)](#ground-truth-rebuilt-toolsre)
 - [What was agreed to remain](#what-was-agreed-to-remain)
 
@@ -2139,6 +2140,32 @@ extra CPU.  tests/test_mixcore.c turns a panned reverb every 100 ms and checks t
 The other report from Condemned (a voice's pitch changes while the speaker moves) is Doppler: the game gives
 velocities in its own units with distance factor 1 (no SetDistanceFactor), e.g. 61 units/s for one frame when a
 voice starts, an 18% shift; ALchemy computes the same (verified port), so it is the game's.
+
+### EAX and the effects after 3.1.0
+
+With the fixes, all but the last two (`tests/test_mixcore.c`, `tests/test_fx.c --self`, `tests/test_dsfx.c --self`):
+- **A NaN or infinite reverb pan** in EAX 3's or EAX 4's ALLPARAMETERS (a game's 0 / 0 for a sound at the listener) silenced
+  the whole mix until the device was opened again: it is no pan now. The call is still taken; whether ALchemy refuses it
+  isn't known.
+- **HF reference past half the output rate** (only with an `outrate=` such as 11025): taken as half the rate. ALchemy's
+  filters fold it back, and at the rate itself the reverb is silent.
+- **Distortion, bandwidth from half the output rate on** (24000 Hz, the property's highest, at 48 kHz and below): was silent
+  but for a constant offset of up to 0.4 of full scale. The bandwidth stops at 0.49 of the rate, so it is heard.
+- **Pitch shifter:** reAL's own window, which follows how far the pitch is from unity, took a new pitch only at its end:
+  after 1 cent 2.5 minutes later, after 50 cents 3 seconds. In the same direction it is taken at once now, without a jump;
+  to unity or the other way it still waits. A pitch set after unity clicked at every turn of the window.
+- **IMediaParams' envelopes** over times so far apart that they wrap could give the effect a NaN (without the fixes too).
+- **The Waves reverb's Discontinuity** (Play, SetCurrentPosition) ran at the caller's x87 precision, a Direct3D game's 24
+  bits: at 53 now, as the effects' other calls (without the fixes too).
+
+Cheaper, the samples the same (us per 10 ms at 48 kHz, 32-bit; `test_fx --self` compares them with the whole effects):
+- a chorus with nothing in it only moves its LFOs (18.1 -> 5.7): EAX 4 loads one into slot 1 of every game;
+- distortion, equalizer, vocal morpher and ring modulator are worked out for one side, as one bus feeds both (39.2 -> 19.8,
+  23.1 -> 11.6, 17.9 -> 15.7, 13.8 -> 11.1).
+
+Measured and left alone: ALchemy's reverb in runs in which no delay line wraps (18.2 -> 13.8, for 90 lines more), its
+matrix to more than two speakers (nothing gained), the AGC and the autowah (60 each, a logarithm and a power for every
+sample), the frequency and pitch shifters, the flanger, the echo, and all of `dsfx.c` (3 to 12 an effect).
 
 ### Ground truth rebuilt (tools/re)
 

@@ -946,6 +946,14 @@ static float lfo_value(const fx_osc *o, float off)            /* fns 0x1005bb20 
     return (float)sin((float)((double)q * 3.1415927410125732));
 }
 
+static inline void osc_step(fx_osc *o)
+{
+    float p = (float)((double)o->inc + o->phase);
+    if (!(p < 1.0f)) p = (float)((double)p - 2.0);
+    if (!(-1.0f < p)) p = (float)((double)p + 2.0);
+    o->phase = p;
+}
+
 static float chorus_read(const fx_chorus *c, float D)           /* fn 0x10057d50: linear interpolation */
 {
     uint32_t n = rnd_samples(D);
@@ -1072,8 +1080,22 @@ static inline void ramp_step(float *cur, float tgt, float step, uint32_t *flags,
     }
 }
 
+/* nothing in the line, nothing coming in and nothing changing: silence, and only the LFOs go on.  (EAX 4's slot 1 has a
+ * chorus from the start, which most games send nothing to) */
+static int chorus_idle(fx_chorus *c, float *const ch[2], uint32_t n)
+{
+    if (c->zeros < c->len || c->flags[0] || c->flags[1] || !ch[0] || !ch[1]) return 0;
+    for (uint32_t i = 0; i < n; i++) if (ch[0][i] != 0.0f) return 0;
+    memset(ch[0], 0, n * sizeof(float));
+    memset(ch[1], 0, n * sizeof(float));
+    c->wp = (c->wp + n) % c->len;
+    for (int k = 0; k < 2; k++) for (uint32_t i = 0; i < n; i++) osc_step(&c->osc[k]);
+    return 1;
+}
+
 void fxc_process(fx_chorus *c, float *const ch[2], uint32_t n)  /* fn 0x100571c0 */
 {
+    if (chorus_idle(c, ch, n)) return;
     for (uint32_t i = 0; i < n; i++) {
         float x = ch[0] ? ch[0][i] : 0.0f;
         float w;
@@ -1090,6 +1112,7 @@ void fxc_process(fx_chorus *c, float *const ch[2], uint32_t n)  /* fn 0x100571c0
             }
         }
         c->buf[c->wp] = w;
+        c->zeros = w != 0.0f ? 0 : c->zeros < c->len ? c->zeros + 1 : c->zeros;
         if (++c->wp == c->len) c->wp = 0;
         if (c->flags[0] & 8) ramp_step(&c->fb, c->fb_t, c->step, &c->flags[0], 8);
         for (int k = 0; k < 2; k++) {
@@ -1112,10 +1135,7 @@ void fxc_process(fx_chorus *c, float *const ch[2], uint32_t n)  /* fn 0x100571c0
             float xin = ch[0] ? ch[0][i] : 0.0f;    /* ALchemy re-reads the left buffer (already the left output for k = 1) */
             float out = (float)((1.0 - c->mix[k]) * xin + (double)y * c->mix[k]);
             if (ch[k]) ch[k][i] = out;
-            float p = (float)((double)o->inc + o->phase);
-            o->phase = p;
-            if (!(p < 1.0f)) o->phase = (float)((double)p - 2.0);
-            if (!(-1.0f < o->phase)) o->phase = (float)((double)o->phase + 2.0);
+            osc_step(o);
             if (c->flags[k] & 1) ramp_step(&c->mix[k], c->mix_t[k], c->step, &c->flags[k], 1);
         }
     }
@@ -1281,10 +1301,7 @@ void fxl_process(fx_flanger *f, float *const ch[2], uint32_t n)  /* fn 0x100581e
                 }
             }
             if (ch[k]) ch[k][i] = (float)((1.0 - f->mix[k]) * x + (double)y * f->mix[k]);
-            float p = (float)((double)o->inc + o->phase);
-            o->phase = p;
-            if (!(p < 1.0f)) o->phase = (float)((double)p - 2.0);
-            if (!(-1.0f < o->phase)) o->phase = (float)((double)o->phase + 2.0);
+            osc_step(o);
             if (f->flags[k] & 1) ramp_step(&f->mix[k], f->mix_t[k], f->step, &f->flags[k], 1);
             if (f->flags[k] & 8) ramp_step(&f->fb[k], f->fb_t[k], f->step, &f->flags[k], 8);
         }
@@ -1492,10 +1509,11 @@ void fxv_process(fx_vmorph *v, float *const ch[2], uint32_t n)  /* fn 0x10056740
         for (int c = 0; c < 2; c++) in[c] = (float)((double)(ch[c] ? ch[c][i] : 0.0f) * 0.25);
         float m = (float)(0.5 + (double)vm_lfo(v) * 0.5);
         double om = 1.0 - m;
+        const int nch = ch[1] ? 2 : 1;
         for (int j = 0; j < 4; j++) {
             float F = (float)((double)v->fa[j] * om + (double)v->fb[j] * m);
             float Q = (float)((double)v->qa[j] * om + (double)v->qb[j] * m);
-            for (int c = 0; c < 2; c++) {
+            for (int c = 0; c < nch; c++) {
                 float lp = (float)((double)v->bp[c][j] * F + v->lp[c][j]);
                 v->lp[c][j] = lp;
                 float hp = (float)(((double)in[c] - (double)v->bp[c][j] * Q) - lp);
@@ -1651,10 +1669,15 @@ void eax4fx_unit_process(eax4fx_unit *x, const float *bus, float *out, float gai
         x->tmp[1] = x->tmp[0] + n;
         x->tmp_frames = n;
     }
-    float *L = x->tmp[0], *R = x->tmp[1], *const ch[2] = { L, R };
+    /* one bus feeds both sides: an effect that treats them alike is worked out for one (but for ALchemy's ring modulator,
+     * which leaves the right side dry) */
+    const int one = x->type == EAX4FX_DISTORTION || x->type == EAX4FX_EQUALIZER || x->type == EAX4FX_VOCALMORPHER ||
+                    (x->type == EAX4FX_RINGMODULATOR && !x->u.rm.alchemy_bug);
+    float *L = x->tmp[0], *R = one ? L : x->tmp[1], *const ch[2] = { L, one ? NULL : R };
     memcpy(L, bus, n * sizeof(float));
     /* (the echo, chorus and pitch shifter read the left channel only and write both) */
-    if (x->type != EAX4FX_ECHO && x->type != EAX4FX_CHORUS && x->type != EAX4FX_PITCHSHIFTER) memcpy(R, bus, n * sizeof(float));
+    if (!one && x->type != EAX4FX_ECHO && x->type != EAX4FX_CHORUS && x->type != EAX4FX_PITCHSHIFTER)
+        memcpy(R, bus, n * sizeof(float));
     switch (x->type) {
     case EAX4FX_AGCCOMPRESSOR: fxa_process(&x->u.agc, ch, n); break;
     case EAX4FX_AUTOWAH: fxw_process(&x->u.aw, ch, n); break;

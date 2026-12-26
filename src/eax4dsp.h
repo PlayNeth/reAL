@@ -160,6 +160,7 @@ typedef struct fx_chorus {             /* CPlugChorus (offsets from the plug): m
     float mix[2], mix_t[2];           /* 0x3210, 0x3240 */
     uint32_t flags[2];                /* 0x3278 */
     int running;                      /* 0x32a8 */
+    uint32_t zeros;                   /* samples of silence written to the line last, up to len (reAL's) */
 } fx_chorus;
 
 void fxc_init(fx_chorus *c, uint32_t rate);
