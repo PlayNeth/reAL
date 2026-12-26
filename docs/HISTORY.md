@@ -430,7 +430,8 @@ York, Apache License 2.0; `src/hrtf_ku100_data.h`, made by `tools/hrtf_sadie.py`
 - The device's secondary buffers are lost at that level (any DirectSound object's, see below): they stop, Lock /
   Play / Restore answer DSERR_BUFFERLOST,
   GetStatus DSBSTATUS_BUFFERLOST; after the owner leaves it, Restore finds them again. Buffers made at that level
-  start lost.
+  start lost. reAL's own buffers are not (after 3.1.0): the waveOut streams and the music, which no DirectSound object
+  made. They stayed silent for good, as nothing restored them, and a game waiting for its waveOut buffers waited for ever.
 - Below that level the primary buffer is as before (ALchemy's): it can be locked (what is written plays nowhere),
   GetCurrentPosition 0, GetCaps 4096 bytes, SetFormat at any level.
 - The primary object as Windows keeps it: the DirectSound object holds no reference, CreateSoundBuffer hands out the
