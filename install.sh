@@ -5,7 +5,8 @@
 #   ./install.sh --app game.exe ...    only these executables use reAL (others keep Wine's dsound)
 #   ./install.sh --winmm /path/to/game.exe ...
 #                                      also reAL's winmm.dll next to these games (their waveOut sound through reAL;
-#                                      for games that never load DirectSound, it is what loads reAL)
+#                                      for games that never load DirectSound, it is what loads reAL).  A winmm.dll
+#                                      the game has of its own is kept as winmm.dll.reAL-backup
 #   ./install.sh --winmm               reAL's winmm.dll for every app in the prefix: it takes the place of Wine's in
 #                                      the system directory, with Wine's kept beside it as winmm.dll.wine
 #   ./install.sh --uninstall
@@ -15,6 +16,14 @@
 # in place, but the copies of Wine's own kept beside them (dsound.dll.wine, winmm.dll.wine) are the old Wine's
 # until it has.
 set -e
+usage() { echo "usage: install.sh [--app game.exe ... | --winmm [/path/to/game.exe ...] | --uninstall]"; }
+case "$1" in
+    ''|--winmm|--uninstall) ;;
+    --app) [ $# -gt 1 ] || { usage >&2; exit 2; } ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "install.sh: what is $1?" >&2; usage >&2; exit 2 ;;
+esac
+HERE=$PWD                       # (the games named are found from where the script was called)
 cd "$(dirname "$0")"
 PREFIX="${WINEPREFIX:-$HOME/.wine}"
 DLL="build/dsound.dll"
@@ -36,10 +45,12 @@ else SYS="$PREFIX/drive_c/windows/system32"; fi
 is_real() {     # reAL's dsound.dll (any version names reAL.ini) or winmm.dll
     [ -f "$1" ] && grep -q -e 'reAL\.ini' -e reAL_winmm "$1"
 }
+from_here() { case "$1" in /*) printf "%s\n" "$1" ;; *) printf "%s\n" "$HERE/$1" ;; esac; }
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 wine_back() {   # names: Wine's own DLLs in place again
     again=0
     for n in "$@"; do
+        rm -f "$SYS/$n.reAL"    # (of a run cut short)
         if is_real "$SYS/$n" || { [ -L "$SYS/$n" ] && [ ! -e "$SYS/$n" ]; }; then rm -f "$SYS/$n"; fi
         if [ -L "$SYS/$n.wine" ] && [ ! -e "$SYS/$n.wine" ]; then rm -f "$SYS/$n.wine"; fi   # (to a Wine gone)
         if ! there "$SYS/$n"; then
@@ -47,6 +58,7 @@ wine_back() {   # names: Wine's own DLLs in place again
         fi
     done
     if [ $again = 1 ]; then
+        echo "Wine puts its own DLLs back (this waits for every program running in the prefix to end)"
         wine wineboot -u >/dev/null 2>&1 || true
         wineserver -w 2>/dev/null || true
     fi
@@ -68,26 +80,51 @@ put() {         # reAL's file, name
 # goes to Wine's own kept beside it: realdsound= in the prefix's reAL.ini says where.  One set by hand is left alone.
 INI="$PREFIX/drive_c/windows/reAL.ini"
 REALDS='realdsound=C:\windows\system32\dsound.dll.wine'     # (a 32-bit program's system32 is syswow64)
+# the ini written anew as $INI.reAL (a copy, so with its rights) and put in its place whole: cut short, it is as it was.
+# (One that is a link stays one)
+ini_put() { if [ -L "$INI" ]; then cat "$INI.reAL" > "$INI"; rm -f "$INI.reAL"; else mv -f "$INI.reAL" "$INI"; fi; }
 ini_drop() {    # the line this script wrote, out again
     [ -f "$INI" ] && tr -d '\r' < "$INI" | grep -qxF "$REALDS" || return 0
+    cp -p "$INI" "$INI.reAL"
     L="$REALDS" awk '{ l = $0; sub(/\r$/, "", l) } l != ENVIRON["L"]' "$INI" > "$INI.reAL"
-    cat "$INI.reAL" > "$INI"; rm -f "$INI.reAL"
+    ini_put
 }
 ini_add() {     # the line, first in [default] (or first of all)
-    grep -qi '^[[:space:]]*realdsound[[:space:]]*=' "$INI" && return 0
+    # (one that holds for every game: outside sections or in [default].  A game's own is read after it, and wins)
+    awk 'BEGIN { on = 1 }
+        { l = tolower($0) }
+        l ~ /^[ \t]*\[/ { on = l ~ /^[ \t]*\[default\]/; next }
+        on && l ~ /^[ \t]*realdsound[ \t]*=/ { found = 1 }
+        END { exit !found }' "$INI" && return 0
     # (an old Wine keeps only a placeholder there, which can't be loaded under another name)
     grep -q "Wine builtin DLL" "$SYS/dsound.dll.wine" 2>/dev/null || return 0
+    cp -p "$INI" "$INI.reAL"
     L="$REALDS" awk '
         NR == FNR { if (!at && tolower($0) ~ /^[ \t]*\[default\]/) at = FNR; next }
         FNR == 1 && !at { print ENVIRON["L"] }
         { print }
         FNR == at { print ENVIRON["L"] }' "$INI" "$INI" > "$INI.reAL"
     [ -s "$INI" ] || printf '%s\n' "$REALDS" > "$INI.reAL"
-    cat "$INI.reAL" > "$INI"; rm -f "$INI.reAL"
+    ini_put
     echo "sound capture: Wine's own ($SYS/dsound.dll.wine)"
 }
 
 command -v wine >/dev/null 2>&1 || { echo "no wine in PATH"; exit 1; }
+
+# Wine's overrides: reAL needs native,builtin
+OURS=native,builtin
+GLOBAL='HKCU\Software\Wine\DllOverrides'
+override() {    # key, dll: what it is ("" for none)
+    wine reg query "$1" /v "$2" 2>/dev/null | tr -d '\r' | awk -v d="$2" 'tolower($1) == d && $2 == "REG_SZ" { print $3 }'
+}
+override_set() {    # key, dll
+    was=$(override "$1" "$2")
+    [ -z "$was" ] || [ "$was" = "$OURS" ] || echo "(the override $2=$was that was there is replaced)"
+    wine reg add "$1" /v "$2" /d $OURS /f >/dev/null
+}
+override_drop() {   # dll: the one for every program, if it is as this script sets it
+    if [ "$(override "$GLOBAL" "$1")" = "$OURS" ]; then wine reg delete "$GLOBAL" /v "$1" /f >/dev/null 2>&1 || true; fi
+}
 
 # (reAL's winmm.dll for the whole prefix, from an earlier --winmm: looked after by every run from then on.  Wine's
 # kept beside it says so too, should reAL's have gone missing)
@@ -98,8 +135,8 @@ if is_real "$SYS/winmm.dll" || there "$SYS/winmm.dll.wine"; then WINMM_SYS=1; fi
 if [ "$1" = "--uninstall" ]; then
     wine_back dsound.dll winmm.dll
     ini_drop
-    wine reg delete 'HKCU\Software\Wine\DllOverrides' /v dsound /f >/dev/null 2>&1 || true
-    wine reg delete 'HKCU\Software\Wine\DllOverrides' /v winmm /f >/dev/null 2>&1 || true
+    override_drop dsound
+    [ $WINMM_SYS = 0 ] || override_drop winmm
     echo "reAL removed from $SYS (per-app overrides under AppDefaults are left; they now fall back to builtin)"
     exit 0
 fi
@@ -109,6 +146,19 @@ if [ -f winmm.dll ]; then WINMM="winmm.dll"; fi
 
 [ -f "$DLL" ] || ./build.sh
 if [ "$1" = "--winmm" ] && [ $# = 1 ]; then WINMM_SYS=1; fi
+if [ "$1" = "--winmm" ] && [ $# -gt 1 ]; then       # (all of it looked at before anything is touched)
+    [ -f "$WINMM" ] || { echo "no $WINMM"; exit 1; }
+    shift
+    for exe in "$@"; do
+        exe=$(from_here "$exe")
+        [ -f "$exe" ] || { echo "no $exe"; exit 1; }
+        own="$(dirname "$exe")/winmm.dll"
+        if there "$own" && ! is_real "$own" && there "$own.reAL-backup"; then
+            echo "$own and $own.reAL-backup are both the game's own: remove one"; exit 1
+        fi
+    done
+    set -- --winmm "$@"
+fi
 if [ $WINMM_SYS = 1 ]; then
     [ -f "$WINMM" ] || { echo "no $WINMM"; exit 1; }
     wine_back dsound.dll winmm.dll
@@ -138,26 +188,32 @@ ini_add
 
 if [ "$1" = "--winmm" ] && [ $# = 1 ]; then
     if [ $NO_WINMM = 1 ]; then      # (dsound.dll alone, as without --winmm)
-        wine reg add 'HKCU\Software\Wine\DllOverrides' /v dsound /d native,builtin /f >/dev/null
+        override_set "$GLOBAL" dsound
         echo "override: global dsound=native,builtin"
         exit 1
     fi
     for dll in winmm dsound; do
-        wine reg add 'HKCU\Software\Wine\DllOverrides' /v $dll /d native,builtin /f >/dev/null
+        override_set "$GLOBAL" $dll
     done
     echo "override: global winmm, dsound=native,builtin"
     exit 0
 fi
 
 if [ "$1" = "--winmm" ]; then
-    [ -f "$WINMM" ] || { echo "no $WINMM"; exit 1; }
     shift
     for exe in "$@"; do
-        [ -f "$exe" ] || { echo "no $exe"; exit 1; }
-        cp -f "$WINMM" "$(dirname "$exe")/winmm.dll"
+        exe=$(from_here "$exe")
+        own="$(dirname "$exe")/winmm.dll"
+        # (the game's own, a mod's loader say, is kept.  reAL's is written anew, never through a link)
+        if there "$own" && ! is_real "$own"; then
+            mv "$own" "$own.reAL-backup"
+            echo "the game's own winmm.dll is kept as $own.reAL-backup"
+        fi
+        rm -f "$own"
+        cp "$WINMM" "$own"
         name=$(basename "$exe")
         for dll in winmm dsound; do
-            wine reg add "HKCU\\Software\\Wine\\AppDefaults\\$name\\DllOverrides" /v $dll /d native,builtin /f >/dev/null
+            override_set "HKCU\\Software\\Wine\\AppDefaults\\$name\\DllOverrides" $dll
         done
         echo "installed winmm.dll next to $exe; override: $name -> winmm, dsound=native,builtin"
     done
@@ -167,10 +223,11 @@ fi
 if [ "$1" = "--app" ]; then
     shift
     for exe in "$@"; do
-        wine reg add "HKCU\\Software\\Wine\\AppDefaults\\$exe\\DllOverrides" /v dsound /d native,builtin /f >/dev/null
+        exe=${exe##*[/\\]}      # (Wine goes by the name alone)
+        override_set "HKCU\\Software\\Wine\\AppDefaults\\$exe\\DllOverrides" dsound
         echo "override: $exe -> dsound=native,builtin"
     done
 else
-    wine reg add 'HKCU\Software\Wine\DllOverrides' /v dsound /d native,builtin /f >/dev/null
+    override_set "$GLOBAL" dsound
     echo "override: global dsound=native,builtin"
 fi
