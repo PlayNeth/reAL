@@ -198,12 +198,17 @@ static int readOHDRHeaderMessageLinkInfo(struct READER *reader,
 
  */
 
-static int readOHDRHeaderMessageDatatype(struct READER *reader,
-                                         struct DATATYPE *dt) {
+/* reAL: `depth` types deep in lists and compounds: a file can nest them as often as it is long, down to the end of the
+   stack */
+#define MAX_TYPE_DEPTH 8
+static int readDatatype(struct READER *reader, struct DATATYPE *dt, int depth) {
 
   int i, j, c, err;
   char *buffer;
   struct DATATYPE dt2;
+
+  if (depth > MAX_TYPE_DEPTH)
+    return MYSOFA_UNSUPPORTED_FORMAT;
 
   dt->class_and_version = (uint8_t)mysofa_getc(reader);
   if ((dt->class_and_version & 0xf0) != 0x10 &&
@@ -297,7 +302,7 @@ static int readOHDRHeaderMessageDatatype(struct READER *reader,
          */
         free(buffer);
 
-        err = readOHDRHeaderMessageDatatype(reader, &dt2);
+        err = readDatatype(reader, &dt2, depth + 1);
         if (err)
           return err; // LCOV_EXCL_LINE
       }
@@ -333,7 +338,7 @@ static int readOHDRHeaderMessageDatatype(struct READER *reader,
 
         mylog("  COMPOUND %s %d %d %lX\n", name, c, dimension,
               mysofa_tell(reader));
-        err = readOHDRHeaderMessageDatatype(reader, &dt2);
+        err = readDatatype(reader, &dt2, depth + 1);
         if (err)
           return err; // LCOV_EXCL_LINE
       }
@@ -353,7 +358,7 @@ static int readOHDRHeaderMessageDatatype(struct READER *reader,
   case 9: /* list */
     dt->list = dt->size;
     mylog("  LIST %d\n", dt->size);
-    err = readOHDRHeaderMessageDatatype(reader, dt);
+    err = readDatatype(reader, dt, depth + 1);
     if (err)
       return err; // LCOV_EXCL_LINE
     break;
@@ -366,6 +371,11 @@ static int readOHDRHeaderMessageDatatype(struct READER *reader,
     // LCOV_EXCL_STOP
   }
   return MYSOFA_OK;
+}
+
+static int readOHDRHeaderMessageDatatype(struct READER *reader,
+                                         struct DATATYPE *dt) {
+  return readDatatype(reader, dt, 1);
 }
 
 /*
@@ -542,9 +552,6 @@ static int readOHDRHeaderMessageDataLayout(struct READER *reader,
       size *= data->ds.dimension_size[i];
 
     if (validAddress(reader, data_address)) {
-      store = mysofa_tell(reader);
-      if (mysofa_seek(reader, data_address, SEEK_SET) < 0)
-        return errno; // LCOV_EXCL_LINE
       if (!data->data) {
         /* reAL: the contiguous layout's limit (case 1): 0x100000000 passed sizes a 32-bit size_t cuts to a
            block of the low bits, as little as none, that treeRead then fills as the whole */
@@ -555,11 +562,7 @@ static int readOHDRHeaderMessageDataLayout(struct READER *reader,
         if (!data->data)
           return MYSOFA_NO_MEMORY; // LCOV_EXCL_LINE
       }
-      err = treeRead(reader, data);
-      if (err)
-        return err; // LCOV_EXCL_LINE
-      if (mysofa_seek(reader, store, SEEK_SET) < 0)
-        return errno; // LCOV_EXCL_LINE
+      data->tree_address = data_address; /* reAL: read after the last message, when its filters are known */
     }
     break;
 
@@ -622,6 +625,7 @@ static int readOHDRHeaderMessageGroupInfo(struct READER *reader,
 000010d0  00 00 00 00 00 08 17 00  01 00 00 03 02 03 01 48  |...............H|
 */
 static int readOHDRHeaderMessageFilterPipelineV1(struct READER *reader,
+                                                 struct DATAOBJECT *data,
                                                  uint8_t filters) {
   int i, j;
   uint16_t filter_identification_value, flags, number_client_data_values,
@@ -637,6 +641,8 @@ static int readOHDRHeaderMessageFilterPipelineV1(struct READER *reader,
     switch (filter_identification_value) {
     case 1:
     case 2:
+      /* reAL: which filters, in their order (1 deflate, 2 shuffle: 9 is shuffle, then deflate) */
+      data->filters = data->filters * 4 + filter_identification_value;
       break;
     default:
       // LCOV_EXCL_START
@@ -673,6 +679,7 @@ static int readOHDRHeaderMessageFilterPipelineV1(struct READER *reader,
 }
 
 static int readOHDRHeaderMessageFilterPipelineV2(struct READER *reader,
+                                                 struct DATAOBJECT *data,
                                                  uint8_t filters) {
   int i, j;
   uint16_t filter_identification_value, flags, number_client_data_values;
@@ -692,6 +699,8 @@ static int readOHDRHeaderMessageFilterPipelineV2(struct READER *reader,
     switch (filter_identification_value) {
     case 1:
     case 2:
+      /* reAL: which filters, in their order (1 deflate, 2 shuffle: 9 is shuffle, then deflate) */
+      data->filters = data->filters * 4 + filter_identification_value;
       break;
     default:
       // LCOV_EXCL_START
@@ -715,7 +724,8 @@ static int readOHDRHeaderMessageFilterPipelineV2(struct READER *reader,
   return MYSOFA_OK;
 }
 
-static int readOHDRHeaderMessageFilterPipeline(struct READER *reader) {
+static int readOHDRHeaderMessageFilterPipeline(struct READER *reader,
+                                               struct DATAOBJECT *data) {
   int filterversion, filters;
 
   filterversion = mysofa_getc(reader);
@@ -732,11 +742,12 @@ static int readOHDRHeaderMessageFilterPipeline(struct READER *reader) {
     // LCOV_EXCL_STOP
   }
 
+  data->filters = 0;
   switch (filterversion) {
   case 1:
-    return readOHDRHeaderMessageFilterPipelineV1(reader, filters);
+    return readOHDRHeaderMessageFilterPipelineV1(reader, data, filters);
   case 2:
-    return readOHDRHeaderMessageFilterPipelineV2(reader, filters);
+    return readOHDRHeaderMessageFilterPipelineV2(reader, data, filters);
   default:
     // LCOV_EXCL_START
     mylog(
@@ -786,6 +797,7 @@ int readDataVar(struct READER *reader, struct DATAOBJECT *data,
     }
     buffer[dt->size] = 0;
     mylog("STRING %s\n", buffer);
+    free(data->string); /* reAL: (of several, the last one is kept: the others leaked) */
     data->string = buffer;
     break;
 
@@ -870,8 +882,18 @@ int readDataDim(struct READER *reader, struct DATAOBJECT *da,
 
 int readData(struct READER *reader, struct DATAOBJECT *da, struct DATATYPE *dt,
              struct DATASPACE *ds) {
+  uint64_t n = 1;
+  int i;
+
   if (ds->dimensionality == 0) {
     ds->dimension_size[0] = 1;
+  }
+  /* reAL: an attribute of more elements than any has (a reference that can't be read is no error, so a damaged file's
+     10^24 were gone through, long after its end) */
+  for (i = 0; i < ds->dimensionality; i++) {
+    n *= ds->dimension_size[i];
+    if (n > 0x1000)
+      return MYSOFA_UNSUPPORTED_FORMAT;
   }
   return readDataDim(reader, da, dt, ds, 0);
 }
@@ -1020,6 +1042,7 @@ static int readOHDRHeaderMessageAttribute(struct READER *reader,
   if (err) {
     mylog("object OHDR attribute message read data error\n");
     free(name);
+    dataobjectFree(reader, &d); /* reAL: (what was read of it leaked) */
     return MYSOFA_INVALID_FORMAT;
   }
 
@@ -1138,7 +1161,7 @@ static int readOHDRmessages(struct READER *reader,
         return err;
       break;
     case 11: /* Filter Pipeline Message */
-      if (!!(err = readOHDRHeaderMessageFilterPipeline(reader)))
+      if (!!(err = readOHDRHeaderMessageFilterPipeline(reader, dataobject)))
         return err;
       break;
     case 12: /* Attribute Message */
@@ -1238,6 +1261,15 @@ int dataobjectRead(struct READER *reader, struct DATAOBJECT *dataobject,
 
   if (err) {
     return err;
+  }
+
+  /* reAL: a chunked dataset's chunks (they were read at its layout message) */
+  if (dataobject->tree_address && dataobject->data) {
+    if (mysofa_seek(reader, dataobject->tree_address, SEEK_SET) < 0)
+      return errno;
+    err = treeRead(reader, dataobject);
+    if (err)
+      return err;
   }
 
   if (validAddress(reader, dataobject->ai.attribute_name_btree)) {

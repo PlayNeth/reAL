@@ -17,6 +17,15 @@ What reAL changed or added:
   `size_t`, and no fewer allocated than the root node holds.
 - `hdf/dataobject.c`, `readOHDRHeaderMessageDataLayout`: a chunked dataset is held to the contiguous layout's
   256 MB, as its size goes to `calloc` (it was let up to 4 GB, which a 32-bit `size_t` cuts short).
+- `hdf/btree.c`, `treeRead` (now over `nodeRead`): a tree of more than one level is read (more than 64 chunks: the upper
+  nodes' children were taken for chunks), its nodes and chunks no more than the dataset can have; a node's entries are
+  counted, not read until a key looks like the last.
+- `hdf/dataobject.c`, `hdf/reader.h`: the filters a dataset names are kept and undone, shuffle and deflate each only where it
+  is there (every chunk was taken as both: a file with deflate alone was read scrambled). Its chunks are read after its
+  last message.
+- `hdf/dataobject.c`, `readDatatype`: a datatype at most 8 deep in lists and compounds (a damaged file overflowed the
+  stack). `readData`: an attribute of at most 4,096 elements (up to 10^24 were gone through). What an attribute held
+  when it is refused, and all but the last string of several, are freed (they leaked).
 - `hrtf/reader.c`, `getHrtf`: a file refused after its attributes were read frees them too (they leaked).
 - `hrtf/reader.c`, `getArray`: a variable a damaged file names twice frees the first one's values and attributes
   (they leaked); the later one is kept, as before.

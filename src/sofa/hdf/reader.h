@@ -128,6 +128,8 @@ struct DATAOBJECT {
   struct FRACTALHEAP attributes_heap;
 
   int datalayout_chunk[HDF_MAX_DIMENSIONALITY + 1];
+  uint64_t tree_address; /* reAL: of a chunked dataset's B-tree, 0 for none */
+  unsigned filters;      /* reAL: its filters' numbers, four times the ones before added */
 
   struct MYSOFA_ATTRIBUTE *attributes;
   struct DIR *directory;

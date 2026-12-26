@@ -315,6 +315,7 @@ run "./build/test_mixcore"
 run "./build/test_idle"
 run "./build/test_hrtf"
 run "./build/test_echo"
+run "./build/test_sofa"
 # SOFA_TESTS=<libmysofa>/tests loads the SOFA files there (its tester*.sofa hold made-up responses, not a head's)
 [ -z "$SOFA_TESTS" ] || run "./build/test_sofa \$(ls '$SOFA_TESTS'/*.sofa | grep -v /tester) | tail -1"
 run "./build/test_inflate"

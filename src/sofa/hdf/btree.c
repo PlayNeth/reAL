@@ -212,7 +212,9 @@ void btreeFree(struct BTREE *btree) { free(btree->records); }
  *
  */
 
-int treeRead(struct READER *reader, struct DATAOBJECT *data) {
+/* reAL: a node of the tree, `level` above the chunks (-1: the root, at any), was the whole function; *nodes and *chunks are
+ * how many more there can be (a damaged file's node could name itself, or one chunk without end) */
+static int nodeRead(struct READER *reader, struct DATAOBJECT *data, int level, uint64_t *nodes, uint64_t *chunks) {
 
   int i, j, err, olen, elements, size, b, e, sx, sy, sz, sw, k;
   char *input, *output;
@@ -226,7 +228,8 @@ int treeRead(struct READER *reader, struct DATAOBJECT *data) {
 
   char buf[5];
 
-  UNUSED(node_level);
+  const int shuffled = data->filters == 2 || data->filters == 9, deflated = data->filters == 1 || data->filters == 9;
+
   UNUSED(address_of_right_sibling);
   UNUSED(address_of_left_sibling);
   UNUSED(key);
@@ -249,6 +252,11 @@ int treeRead(struct READER *reader, struct DATAOBJECT *data) {
   entries_used = (uint16_t)readValue(reader, 2);
   if (entries_used > 0x1000)
     return MYSOFA_UNSUPPORTED_FORMAT; // LCOV_EXCL_LINE
+  if (!shuffled && !deflated && data->filters)
+    return MYSOFA_UNSUPPORTED_FORMAT;
+  if (node_type != 1 || (level >= 0 && node_level != level) || !*nodes)
+    return MYSOFA_INVALID_FORMAT;
+  --*nodes;
   address_of_left_sibling =
       readValue(reader, reader->superblock.size_of_offsets);
   address_of_right_sibling =
@@ -272,17 +280,21 @@ int treeRead(struct READER *reader, struct DATAOBJECT *data) {
 
   if (elements <= 0 || size <= 0 || elements > INT_MAX / size)
     return MYSOFA_INVALID_FORMAT; // LCOV_EXCL_LINE
-  if (!(output = malloc(elements * size))) {
+  if (node_level)
+    output = NULL; /* reAL: (its children are nodes) */
+  else if (!(output = malloc(elements * size))) {
     return MYSOFA_NO_MEMORY; // LCOV_EXCL_LINE
   }
 
-  for (e = 0; e < entries_used * 2; e++) {
+  /* reAL: (it went on to twice as many, for the last key to stop it: but that is the next node's first, where there is
+   * one) */
+  for (e = 0; e < entries_used; e++) {
     if (node_type == 0) {
       key = readValue(reader, reader->superblock.size_of_lengths);
     } else {
       size_of_chunk = (uint32_t)readValue(reader, 4);
       filter_mask = (uint32_t)readValue(reader, 4);
-      if (filter_mask) {
+      if (filter_mask && !node_level) {
         mylog("TREE all filters must be enabled\n"); // LCOV_EXCL_LINE
         free(output);                                // LCOV_EXCL_LINE
         return MYSOFA_INVALID_FORMAT;                // LCOV_EXCL_LINE
@@ -307,6 +319,20 @@ int treeRead(struct READER *reader, struct DATAOBJECT *data) {
         return errno; // LCOV_EXCL_LINE
       }
 
+      if (node_level) { /* reAL: a node of nodes (more than 64 chunks, as HDF5 writes them) */
+        err = nodeRead(reader, data, node_level - 1, nodes, chunks);
+        if (err)
+          return err;
+        if (mysofa_seek(reader, store, SEEK_SET) < 0)
+          return errno;
+        continue;
+      }
+      if (!*chunks) {
+        free(output);
+        return MYSOFA_INVALID_FORMAT;
+      }
+      --*chunks;
+
       /* reAL: a chunk longer than what is left of the file is damage, and need not be allocated to find out
        * (4 GB can be asked for here) */
       if (!reader->fhd && (reader->memory_pos > reader->memory_len ||
@@ -325,7 +351,13 @@ int treeRead(struct READER *reader, struct DATAOBJECT *data) {
       }
 
       olen = elements * size;
-      err = gunzip(size_of_chunk, input, &olen, output);
+      if (deflated)
+        err = gunzip(size_of_chunk, input, &olen, output);
+      else { /* reAL: a chunk that is not compressed */
+        err = size_of_chunk != (uint32_t)olen;
+        if (!err)
+          memcpy(output, input, olen);
+      }
       free(input);
 
       mylog("   gunzip %d %d %d\n", err, olen, elements * size);
@@ -359,6 +391,9 @@ int treeRead(struct READER *reader, struct DATAOBJECT *data) {
               at = j ? at * sizes[j] + co[j] : co[j];
             }
             if (in) {
+              /* reAL: shuffled, all first bytes come before all second ones */
+              const char *from = shuffled ? output + i : output + (i - b * elements) * size + b;
+              const int step = shuffled ? 1 : size;
               c0 = (int)start[n - 1];
               for (t = 0; t < last; t++) {
                 int c = c0 + t, a2;
@@ -366,7 +401,7 @@ int treeRead(struct READER *reader, struct DATAOBJECT *data) {
                   continue;
                 a2 = (n > 1 ? at * sizes[n - 1] + c : c) * size + b;
                 if (a2 >= 0 && a2 < data->data_len)
-                  ((char *)data->data)[a2] = output[i + t];
+                  ((char *)data->data)[a2] = from[t * step];
               }
             }
             /* the next row: the dimensions before the last counted along */
@@ -386,8 +421,21 @@ int treeRead(struct READER *reader, struct DATAOBJECT *data) {
   }
 
   free(output);
-  if (mysofa_seek(reader, 4, SEEK_CUR) < 0) /* skip checksum */
-    return errno;                           // LCOV_EXCL_LINE
-
   return MYSOFA_OK;
+}
+
+int treeRead(struct READER *reader, struct DATAOBJECT *data) {
+  /* reAL: no more chunks than cover the dataset, nor more nodes than hold them */
+  uint64_t chunks = 1, nodes;
+  int j;
+
+  for (j = 0; j < data->ds.dimensionality; j++) {
+    if (data->datalayout_chunk[j] <= 0)
+      return MYSOFA_INVALID_FORMAT;
+    chunks *= (data->ds.dimension_size[j] + data->datalayout_chunk[j] - 1) / data->datalayout_chunk[j];
+    if (chunks > 0x10000000)
+      return MYSOFA_INVALID_FORMAT;
+  }
+  nodes = 2 * chunks + 16;
+  return nodeRead(reader, data, -1, &nodes, &chunks);
 }

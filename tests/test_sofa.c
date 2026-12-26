@@ -1,4 +1,6 @@
 /* SOFA files as HRTF sets (src/hrtf_sofa.c, libmysofa's reader in src/sofa).
+ *   test_sofa                     files it makes itself: arrays stored in one piece and in chunks, each way HDF5 filters
+ *                                 them, and damage that crashed the reader or kept it busy for good
  *   test_sofa file.sofa ...       loads each, checks it is the right way round, prints what it made of it
  *   test_sofa -fuzz file.sofa n seed out.bin
  *                                 n damaged copies of the file (out.bin: the one being tried, kept if it crashes);
@@ -109,8 +111,235 @@ static int fuzz(const char *path, int n, unsigned seed, const char *out)
     return 0;
 }
 
+/* ---- files made here: HDF5 as NetCDF writes it, as far as the reader looks (no checksums) ---- */
+static unsigned char s_f[1 << 20];
+static size_t s_n;
+static void u(uint64_t v, int bytes) { while (bytes--) { s_f[s_n++] = (unsigned char)v; v >>= 8; } }
+static void str(const char *s, size_t n) { memcpy(s_f + s_n, s, n); s_n += n; }
+static void patch(size_t at, uint64_t v, int bytes) { const size_t n = s_n; s_n = at; u(v, bytes); s_n = n; }
+
+static size_t s_head, s_msg;
+static size_t head(void) { const size_t at = s_n; str("OHDR\2\2", 6); u(0, 4); s_head = s_n; return at; }
+static void head_end(void) { patch(s_head - 4, s_n - s_head, 4); u(0, 4); }
+static void msg(int type) { u(type, 1); u(0, 2); u(0, 1); s_msg = s_n; }
+static void msg_end(void) { patch(s_msg - 3, (s_n - s_msg) & 0xffff, 2); }
+static void space(const uint32_t *dim, int nd)
+{
+    u(2, 1); u(nd, 1); u(0, 1); u(1, 1);
+    for (int i = 0; i < nd; i++) u(dim[i], 8);
+}
+static void attr(const char *name, const char *value)
+{
+    msg(12);
+    u(3, 2); u(strlen(name) + 1, 2); u(8, 2); u(4, 2); u(0, 1);
+    str(name, strlen(name) + 1);
+    u(0x13, 4); u(strlen(value), 4);
+    space(NULL, 0);
+    str(value, strlen(value));
+    msg_end();
+}
+
+enum { SHUFFLE = 1, DEFLATE = 2, LOOP = 4 };      /* LOOP: a damaged tree, whose root names itself */
+/* a chunk of `rows` rows from row r (n doubles a row, 0 past the end), filtered; returns its length */
+static uint32_t chunk(const double *v, uint32_t total, uint32_t r, uint32_t rows, uint32_t n, int how)
+{
+    static unsigned char raw[1 << 16];
+    const uint32_t count = rows * n, len = count * 8;
+    const size_t at = s_n;
+    for (uint32_t k = 0; k < count; k++) {
+        const double d = r + k / n < total ? v[(size_t)r * n + k] : 0.0;
+        unsigned char b[8];
+        memcpy(b, &d, 8);
+        for (int i = 0; i < 8; i++) raw[how & SHUFFLE ? i * count + k : k * 8 + i] = b[i];
+    }
+    if (how & DEFLATE) { u(0x0178, 2); u(1, 1); u(len, 2); u(~len & 0xffff, 2); }      /* (one stored block) */
+    str((const char *)raw, len);
+    if (how & DEFLATE) u(0, 4);
+    return (uint32_t)(s_n - at);
+}
+/* the chunks and their tree, 64 to a node as HDF5 has it; returns the root */
+static size_t tree(const double *v, const uint32_t *dim, int nd, uint32_t rows, int how)
+{
+    static size_t at[1024], leaf[16];
+    static uint32_t len[1024];
+    uint32_t n = 1, count = 0, leaves = 0;
+    for (int i = 1; i < nd; i++) n *= dim[i];
+    for (uint32_t r = 0; r < dim[0]; r += rows) { at[count] = s_n; len[count++] = chunk(v, dim[0], r, rows, n, how); }
+    for (uint32_t c = 0; c < count; c += 64) {
+        const uint32_t used = count - c < 64 ? count - c : 64;
+        leaf[leaves++] = s_n;
+        str("TREE", 4); u(1, 1); u(0, 1); u(used, 2); u(~0ULL, 8); u(~0ULL, 8);
+        for (uint32_t k = c; k <= c + used; k++) {      /* (the key after the last: the next node's first, or the end) */
+            const int end = k == count;
+            u(end ? 0 : len[k], 4); u(0, 4); u((uint64_t)k * rows, 8);
+            for (int i = 1; i < nd; i++) u(0, 8);
+            u(end ? 8 : 0, 8);
+            if (k < c + used) u(at[k], 8);
+        }
+    }
+    if (leaves == 1 && !(how & LOOP)) return leaf[0];
+    const size_t root = s_n;
+    str("TREE", 4); u(1, 1); u(1, 1); u(leaves, 2); u(~0ULL, 8); u(~0ULL, 8);
+    for (uint32_t k = 0; k <= leaves; k++) {
+        u(0, 8); u((uint64_t)k * 64 * rows, 8);
+        for (int i = 1; i < nd; i++) u(0, 8);
+        u(k == leaves ? 8 : 0, 8);
+        if (k < leaves) u(how & LOOP ? root : leaf[k], 8);
+    }
+    return root;
+}
+/* an array of doubles, in one piece (rows 0) or in chunks of so many rows; returns its header */
+static size_t array(const double *v, const uint32_t *dim, int nd, uint32_t rows, int how)
+{
+    size_t n = 8, data = s_n;
+    for (int i = 0; i < nd; i++) n *= dim[i];
+    if (rows) data = tree(v, dim, nd, rows, how); else str((const char *)v, n);
+    const size_t at = head();
+    msg(1); space(dim, nd); msg_end();
+    msg(3); u(0x3f2011, 4); u(8, 4); u(0, 2); u(64, 2); u(52, 1); u(11, 1); u(0, 1); u(52, 1); u(1023, 4); msg_end();
+    if (rows && how & (SHUFFLE | DEFLATE)) {
+        msg(11);
+        u(2, 1); u(!!(how & SHUFFLE) + !!(how & DEFLATE), 1);
+        if (how & SHUFFLE) { u(2, 2); u(1, 2); u(1, 2); u(8, 4); }
+        if (how & DEFLATE) { u(1, 2); u(1, 2); u(1, 2); u(5, 4); }
+        msg_end();
+    }
+    msg(8);
+    u(3, 1);
+    if (rows) { u(2, 1); u(nd + 1, 1); u(data, 8); u(rows, 4); for (int i = 1; i < nd; i++) u(dim[i], 4); u(8, 4); }
+    else { u(1, 1); u(data, 8); u(n, 8); }
+    msg_end();
+    head_end();
+    return at;
+}
+static size_t dimension(uint32_t n)
+{
+    char name[65];
+    snprintf(name, sizeof(name), "This is a netCDF dimension but not a netCDF variable.%10u", n);
+    const size_t at = head();
+    attr("CLASS", "DIMENSION_SCALE");
+    attr("NAME", name);
+    head_end();
+    return at;
+}
+
+/* 72 directions around the head, 32 samples each, Data.IR stored as asked.  nested: a datatype so many lists deep in the
+ * root; many: an attribute of 10^12 references there */
+static void make(uint32_t rows, int how, int nested, int many)
+{
+    enum { M = 72, N = 32 };
+    static double ir[M * 2 * N], pos[M * 3];
+    static const double rate[1] = { 48000.0 }, delay[2] = { 0.0, 0.0 };
+    static const char *const names[] = { "I", "C", "R", "E", "N", "M", "SourcePosition", "Data.IR", "Data.SamplingRate",
+                                         "Data.Delay" };
+    static const uint32_t dims[] = { 1, 3, 2, 1, N, M };
+    memset(ir, 0, sizeof(ir));
+    for (int m = 0; m < M; m++) {
+        const double side = sin(m * 2 * M_PI / M);          /* (counterclockwise: left first) */
+        pos[3 * m] = m * 360.0 / M; pos[3 * m + 1] = 0.0; pos[3 * m + 2] = 1.0;
+        for (int e = 0; e < 2; e++) {
+            const double near = e ? -side : side;
+            double *h = ir + (m * 2 + e) * N + 12 - lrint(8 * near);
+            for (int k = 0; k < 8; k++) h[k] = (1.0 + 0.6 * near) * pow(-0.4, k);
+        }
+    }
+    s_n = 0;
+    str("\x89HDF\r\n\x1a\n\2\10\10", 12);                  /* (the string's own 0: the flags) */
+    u(0, 8); u(~0ULL, 8); u(0, 8); u(0, 8); u(0, 4);
+    size_t at[10];
+    for (int i = 0; i < 6; i++) at[i] = dimension(dims[i]);
+    at[6] = array(pos, (const uint32_t[]){ M, 3 }, 2, 0, 0);
+    at[7] = array(ir, (const uint32_t[]){ M, 2, N }, 3, rows, how);
+    at[8] = array(rate, (const uint32_t[]){ 1 }, 1, 0, 0);
+    at[9] = array(delay, (const uint32_t[]){ 1, 2 }, 2, 0, 0);
+    /* the root's links, in a fractal heap of one block */
+    const size_t block = s_n;
+    str("FHDB", 5); u(0, 8); u(0, 4);
+    for (int i = 0; i < 10; i++) {
+        u(1, 1); u(4, 1); u(0, 8);
+        u(strlen(names[i]), 1); str(names[i], strlen(names[i]));
+        u(at[i], 8);
+    }
+    u(0, 16);
+    const size_t heap = s_n;
+    str("FRHP", 5); u(8, 2); u(0, 2); u(0, 1); u(4096, 4);
+    for (int i = 0; i < 12; i++) u(0, 8);
+    u(4, 2); u(4096, 8); u(65536, 8); u(32, 2); u(1, 2); u(block, 8); u(0, 2); u(0, 4);
+    patch(36, head(), 8);
+    attr("Conventions", "SOFA");
+    attr("DataType", "FIR");
+    if (many) {
+        msg(12);
+        u(3, 2); u(2, 2); u(8, 2); u(20, 2); u(0, 1);
+        str("A", 2);
+        u(0x17, 4); u(8, 4);
+        space((const uint32_t[]){ 1000000, 1000000 }, 2);
+        msg_end();
+    }
+    if (nested) {
+        msg(3);
+        for (int i = 0; i < nested; i++) { u(0x19, 4); u(16, 4); }
+        u(0x13, 4); u(8, 4);
+        msg_end();
+    }
+    msg(2); u(0, 2); u(heap, 8); u(~0ULL, 8); msg_end();
+    head_end();
+    patch(28, s_n, 8);
+}
+static int s_bad;
+static void expect(const char *what, const rl_hrtf_set *like, rl_hrtf_set *s)
+{
+    char why[160] = "";
+    alarm(20);
+    const int ok = rl_hrtf_load_sofa(s, s_f, (uint32_t)s_n, 48000, why, sizeof(why));
+    alarm(0);
+    if (!like && !ok) return;
+    if (like && ok && s->n_dirs == like->n_dirs && !memcmp(s->dirs, like->dirs, s->n_dirs * sizeof(*s->dirs))) return;
+    printf("FAIL: %s: %s\n", what, ok ? like ? "read as something else" : "loaded" : why);
+    s_bad++;
+}
+static int made(void)
+{
+    rl_hrtf_set one, s;
+    char why[160] = "", what[80];
+    make(0, 0, 0, 0);
+    if (!rl_hrtf_load_sofa(&one, s_f, (uint32_t)s_n, 48000, why, sizeof(why))) {
+        printf("FAIL: in one piece: %s\n", why);
+        return 1;
+    }
+    rl_hrtf_filter r;
+    rl_hrtf_lookup(&one, 90.0f, 0.0f, &r);
+    if (one.n_dirs != 72 || !(r.delay[1] < r.delay[0]) || !(energy(&r, 1, one.taps) > energy(&r, 0, one.taps))) {
+        puts("FAIL: the wrong way round");
+        s_bad++;
+    }
+    for (int how = 0; how < 4; how++)
+        for (int k = 0; k < 3; k++) {                       /* (72 chunks: two leaves and a node above them) */
+            const uint32_t rows = (const uint32_t[]){ 9, 1, 7 }[k];
+            make(rows, how, 0, 0);
+            snprintf(what, sizeof(what), "chunks of %u,%s%s", rows,
+                     how & SHUFFLE ? " shuffled" : "", how & DEFLATE ? " deflated" : "");
+            expect(what, &one, &s);
+            rl_hrtf_free(&s);
+        }
+    make(0, 0, 3, 0);
+    expect("a type in three lists", &one, &s);
+    rl_hrtf_free(&s);
+    make(0, 0, 100000, 0);
+    expect("a type in 100000 lists", NULL, &s);
+    make(0, 0, 0, 1);
+    expect("an attribute of 10^12 references", NULL, &s);
+    make(1, LOOP, 0, 0);
+    expect("a tree whose root names itself", NULL, &s);
+    rl_hrtf_free(&one);
+    if (s_bad) printf("sofa tests: %d of the files made here FAILED\n", s_bad);
+    else puts("sofa tests: the files made here all read as they should");
+    return s_bad != 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 1) return made();
     if (argc > 1 && !strcmp(argv[1], "-fuzz"))
         return argc < 6 ? 2 : fuzz(argv[2], atoi(argv[3]), (unsigned)atoi(argv[4]), argv[5]);
     int fails = 0;
