@@ -62,6 +62,9 @@ static void rv_pan(float out[2], const float v[3])
 {
     float x = v[0], y = v[1], z = v[2];
     float m = (float)(((double)x * x + (double)y * y) + (double)z * z);
+    /* (with fixes: a NaN or infinite pan, which ALLPARAMETERS takes unchecked, is no pan.  Its gains are NaN, and stay in
+     * their ramp and in the virtualizer's filters whatever is set after: the whole mix silent) */
+    if (eax_fixes && !isfinite(m)) { out[0] = 0.0f; out[1] = 1.0f; return; }
     if (m > 1.0025000572204590f) {
         float l = (float)sqrt((double)m);
         x = (float)((double)x / l);

@@ -385,6 +385,12 @@ void alrv_compute_params(alrv_params *P, const alrv_props *E, uint32_t rate)
         P->fdn_gain[i] = pu.gain[i] * pu.cos2;
         P->lap_gain[i] = pu.gain[4 + i] * pu.cos2;
     }
+    /* with fixes an HF reference past half the rate is half the rate, as for the sources (eax_lp_coef).  ALchemy's one-pole
+     * filters take it round the circle: 20 kHz at 22050 Hz cuts from 2 kHz, and at the rate itself the reverb is silent */
+    if (eax_fixes) {
+        if (P->in_lp_f > 0.5f) P->in_lp_f = 0.5f;
+        for (int i = 0; i < 4; i++) if (P->line_hf_f[i] > 0.5f) P->line_hf_f[i] = 0.5f;
+    }
     P->fdn_rot = P->lap_rot = pu.tan;
     P->lap_coef = (float)(E->diffusion * 0.6180340051651001);
 }

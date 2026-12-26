@@ -157,6 +157,7 @@ $HOST_CC $SAN_WRAP -o "$OUT/test_alrv_params" tests/test_alrv_params.c src/alrv_
 $HOST_CC $SAN_WRAP -o "$OUT/test_eax" tests/test_eax.c src/eax.c src/eax4fx.c src/alrv_params.c -lm
 $HOST_CC $SAN_WRAP -o "$OUT/test_eax4" tests/test_eax4.c src/eax.c src/eax4fx.c src/alrv_params.c -lm
 $HOST_CC $SAN_WRAP -o "$OUT/test_fx" tests/test_fx.c src/eax4dsp.c -lm
+"$OUT/test_fx" --self
 
 GT="${REAL_GT:-../re/gt}"
 if [ -f "$GT/params.bin" ]; then

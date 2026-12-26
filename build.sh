@@ -324,6 +324,7 @@ run "./build/test_speakers tests/gt/speakers_gt.txt"
 run "./build/test_cmss3 tests/gt/cmss3_gt.bin"
 run "./build/test_virt tests/gt/virt_gt.bin"
 run "./build/test_dsfx --self"
+run "./build/test_fx --self"
 run "./build/test_msynth --self"
 run "./build/test_perf --self"
 GT=${REAL_GT:-../re/gt}

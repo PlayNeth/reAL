@@ -286,6 +286,49 @@ static void test_reverb_pan(void)
     CHECK(fabs(c) < 1.0 && right > 3.0 && left < -3.0);
 }
 
+/* a NaN or infinite pan in ALLPARAMETERS (a game's 0 / 0) is no pan, and leaves nothing behind */
+static void test_reverb_bad_pan(void)
+{
+    static const float bad[2] = { NAN, INFINITY };
+    for (int k = 0; k < 2; k++) {
+        rl_reverb r;
+        eax3_listener l;
+        alrv_props p;
+        memset(&l, 0, sizeof(l));
+        eax3l_reset(&l);
+        alrv_props_default(&p);
+        rl_reverb_init(&r, 48000);
+        eax3_reverb all = l.p;
+        all.reverb_pan[0] = bad[k]; all.reflections_pan[2] = -bad[k];
+        CHECK(eax3l_set(&l, EAX3L_ALL, &all, sizeof(all)) == EAX_OK);
+        eax3l_apply(&l, &p);
+        CHECK(p.reverb_pan[0] == 0.0f && p.reverb_pan[1] == 1.0f);
+        CHECK(p.reflections_pan[0] == 0.0f && p.reflections_pan[1] == 1.0f);
+        rl_reverb_set_props(&r, &p);
+        static float in[4800], out[9600];
+        for (int i = 0; i < 4800; i++) in[i] = (float)(i * 7919 % 1000) / 1000.0f - 0.5f;
+        double e = 0;
+        for (int b = 0; b < 4; b++) {
+            memset(out, 0, sizeof(out));
+            rl_reverb_process(&r, in, out, 4800);
+            for (int i = 0; i < 9600; i++) e += (double)out[i] * out[i];
+        }
+        CHECK(e > 0.0 && e < 1e6);
+        rl_reverb_free(&r);
+    }
+}
+
+/* an HF reference past half the output rate filters as half the rate does (at the rate itself the reverb was silent) */
+static void test_reverb_hf_reference(void)
+{
+    alrv_props e;
+    alrv_params a, b;
+    alrv_props_default(&e);
+    e.hf_ref = 5512.5f; alrv_compute_params(&a, &e, 11025);
+    e.hf_ref = 11025.0f; alrv_compute_params(&b, &e, 11025);
+    CHECK(a.in_lp_f == 0.5f && !memcmp(&a, &b, sizeof(a)));
+}
+
 /* ---- resampler quality ---- */
 static float rs_src[96000];
 /* level (dB re full scale) of frequency f in x (Hann-windowed single-bin DFT) */
@@ -631,6 +674,8 @@ int main(void)
     test_doppler();
     test_resampler_quality();
     test_reverb_pan();
+    test_reverb_bad_pan();
+    test_reverb_hf_reference();
     test_eax1_conversion();
     test_declick();
     test_reverb();

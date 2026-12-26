@@ -1,5 +1,6 @@
 /* Compare reAL's EAX 4 effect DSP with ALchemy (records from tools/re/gen_fx_gt.py), fixes off.
- * usage: test_fx <effect> <file> */
+ * usage: test_fx <effect> <file>
+ *        test_fx --self    reAL's own fixes */
 #include "../src/eax4dsp.h"
 #include <math.h>
 #include <stdio.h>
@@ -124,8 +125,64 @@ static void v_props(void *s, const uint32_t *p)
 }
 static void v_proc(void *s, float *const ch[2], uint32_t n) { fxv_process(s, ch, n); }
 
+/* ---- --self */
+static float frand(void) { return (float)rand() / (float)RAND_MAX - 0.5f; }
+
+/* the fixes: a new pitch is taken at once, without a jump; a distortion band as wide as the rate leaves no offset
+ * (but for the effect's own, of 1e-8 into its shaper) */
+static int self_fixes(void)
+{
+    int bad = 0;
+    static float l[48000], r[48000];
+    float *ch[2] = { l, r };
+    static const struct { int semis, cents, to; } pt[] = { { 0, 1, 12 }, { 0, -1, -12 }, { 0, 0, 7 }, { 0, 0, -7 } };
+    for (int k = 0; k < 4; k++) {
+        static fx_pshift p;
+        fxp_init(&p, 48000, 0);
+        fxp_set(&p, pt[k].semis, pt[k].cents);
+        p.rate = p.rate_new; p.win_inc = p.win_new;         /* (as a slot starts it) */
+        for (int i = 0; i < 48000; i++) l[i] = sinf((float)i * 0.0261799f);        /* 200 Hz */
+        fxp_process(&p, ch, 48000);
+        const float last = l[47999];
+        fxp_set(&p, pt[k].to, 0);
+        for (int i = 0; i < 48000; i++) l[i] = sinf((float)i * 0.0261799f);
+        fxp_process(&p, ch, 48000);
+        float jump = fabsf(l[0] - last);
+        for (int i = 1; i < 48000; i++) if (fabsf(l[i] - l[i - 1]) > jump) jump = fabsf(l[i] - l[i - 1]);
+        if (p.rate != p.rate_new || jump > 0.06f) {
+            printf("FAIL pitch from %+d cents to %+d semitones: %s, largest step %.3f\n", pt[k].cents, pt[k].to,
+                   p.rate != p.rate_new ? "not taken in a second" : "taken", jump);
+            bad++;
+        }
+    }
+    for (int k = 0; k < 2; k++) {
+        const uint32_t rate = k ? 48000 : 44100;
+        fxd_init(&g_dist, rate);
+        fxd_eq(&g_dist, 1000.0f, 24000.0f);
+        for (int i = 0; i < 48000; i++) l[i] = r[i] = frand();
+        fxd_process(&g_dist, ch, 48000);
+        double heard = 0;
+        for (int i = 24000; i < 48000; i++) heard += (double)l[i] * l[i];
+        memset(l, 0, sizeof(l)); memset(r, 0, sizeof(r));
+        fxd_process(&g_dist, ch, 48000);
+        if (!(fabsf(l[47999]) < 2e-3f) || !(heard > 1.0)) {
+            printf("FAIL distortion, bandwidth 24000 at %u Hz: %g left after a second, energy %g\n", rate, l[47999], heard);
+            bad++;
+        }
+    }
+    return bad;
+}
+
+static int self_test(void)
+{
+    int bad = self_fixes();
+    if (!bad) printf("test_fx --self: all passed\n");
+    return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--self")) return self_test();
     if (argc < 3) { fprintf(stderr, "usage: test_fx effect file\n"); return 2; }
     fx_api fx[] = { { "distortion", &g_dist, d_init, d_props, d_proc },
                     { "ringmod", &g_ring, r_init, r_props, r_proc },

@@ -8,6 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+int eax4dsp_fixes = 1;
+
 static float mb_lin(int32_t mb)
 {
     return mb < -9999 ? 0.0f : rl_mb_lin(mb);
@@ -70,10 +72,13 @@ void fxd_cutoff(fx_distortion *d, float c)                   /* fn 0x10054970 */
 static void eq_coefs(fx_distortion *d)                       /* fn 0x10054a20 */
 {
     double half = (double)d->rate * 0.5;
+    /* (with fixes the bandwidth stays below half the rate: from there on ALchemy's band has its pole on the unit circle and
+     * its gain at 0, so what the ramps let in stays, as an offset, and nothing else is heard) */
+    const float bw = eax4dsp_fixes && d->bandwidth > d->rate * 0.49f ? d->rate * 0.49f : d->bandwidth;
     if ((double)d->center < half) d->eqc_t = -(float)cos((float)((double)d->center * 6.2831854820251465 / d->rate));
     else d->eqc_t = 1.0f;
-    if ((double)d->bandwidth < half) {
-        float t = (float)tan((float)((double)d->bandwidth * 3.1415927410125732 / d->rate));
+    if ((double)bw < half) {
+        float t = (float)tan((float)((double)bw * 3.1415927410125732 / d->rate));
         d->eqb_t = (float)((1.0 - t) / (1.0 + t));
     } else {
         d->eqb_t = -1.0f;
@@ -600,8 +605,6 @@ static void eq_high(eq_filter *f)                              /* fn 0x10070120 
         f->c[4] = (float)(((double)A - R) / N);
     }
 }
-
-int eax4dsp_fixes = 1;
 
 static void peq_coefs(eq_filter *f)
 {
@@ -1316,8 +1319,14 @@ static void pshift_coefs(fx_pshift *p)
 void fxp_set(fx_pshift *p, int32_t semis, int32_t cents)
 {
     p->semis = semis; p->cents = cents; pshift_coefs(p);
-    /* at unity (0 / 0) the window stands still and never wraps, so a new pitch would wait for ever: take it now */
-    if (p->win_inc == 0.0) { p->rate = p->rate_new; p->win_inc = p->win_new; }
+    if (p->alchemy_bug || p->rate_new == p->rate) return;
+    /* near unity the window hardly moves, and a new pitch would wait for its end (1 cent: 2.5 minutes at 48 kHz).  While the
+     * taps keep their direction it is taken now, the window's angle kept; at unity (0 / 0) the window stands at its start.
+     * (To unity, or the other way: at the end of the window, where the taps and the window meet) */
+    if (p->win_inc == 0.0) p->n = 0.0;
+    else if (p->win_new != 0.0 && (p->rate < 0.0) == (p->rate_new < 0.0)) p->n *= p->win_inc / p->win_new;
+    else return;
+    p->rate = p->rate_new; p->win_inc = p->win_new;
 }
 
 void fxp_init(fx_pshift *p, uint32_t rate, int bug)          /* ctor 0x1005a7e0, 0x1005abc0 */
