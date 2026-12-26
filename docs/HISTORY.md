@@ -62,7 +62,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
     - [`midisynth=xp` and Microsoft's `gm.dls` (2.3.0)](#midisynthxp-and-microsofts-gmdls-230)
     - [`midisynth=xp`: where swmidi.sys differs](#midisynthxp-where-swmidisys-differs)
     - [Waves reverb](#waves-reverb)
-    - [After 3.1.0: the synth and SoundFonts](#after-310-the-synth-and-soundfonts)
+    - [3.2.0: the synth and SoundFonts](#320-the-synth-and-soundfonts)
   - [Notifications and audiopaths](#notifications-and-audiopaths)
   - [Audiopath configurations](#audiopath-configurations)
   - [Port objects](#port-objects)
@@ -117,8 +117,9 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [The I3DL2 reverb on SSE2, and shared code (3.0.0)](#the-i3dl2-reverb-on-sse2-and-shared-code-300)
   - [The suite in the repository (3.1.0)](#the-suite-in-the-repository-310)
   - [Clicks in Condemned and F.E.A.R. (panned reverb)](#clicks-in-condemned-and-fear-panned-reverb)
-  - [EAX and the effects after 3.1.0](#eax-and-the-effects-after-310)
+  - [EAX and the effects in 3.2.0](#eax-and-the-effects-in-320)
   - [Ground truth rebuilt (tools/re)](#ground-truth-rebuilt-toolsre)
+  - [3.2.0: the whole code gone through again](#320-the-whole-code-gone-through-again)
 - [What was agreed to remain](#what-was-agreed-to-remain)
 
 ## Output, mixer and resamplers
@@ -140,11 +141,11 @@ rate plays as it is (the same-rate copy, no resampling).
 - The shared stream at another rate than the device's: through Wine, PipeWire switches the device to it when the
   rate is in its allowed rates and nothing else holds the device at another, and resamples otherwise; Windows
   converts (AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM). A rate the device refuses (with or without those flags) falls back
-  to the device's and is not asked for again. After 3.1.0 only once the device's own rate has opened where that one did
+  to the device's and is not asked for again. Since 3.2.0 only once the device's own rate has opened where that one did
   not (another program holding the device for a moment used to end `outrate=` for the session), and a new default
   device is asked again.
 - With `fixes`, while no device opens at all (it is unplugged) the sounds play on in time with nothing heard: they end,
-  their notifications come and the cursors move (`reopen` in `src/device.c`; after 3.1.0). They stood still before, as
+  their notifications come and the cursors move (`reopen` in `src/device.c`; since 3.2.0). They stood still before, as
   they do with `fixes=false`. What Windows and ALchemy do then was not measured.
 
 ### Inaudible voices
@@ -204,12 +205,12 @@ through the sinc resampler: peaks of 4.2, 32% of the samples cut, the error 8 dB
 - `reAL.log` says every five seconds for how long the limiter held the mix down, and by how much at most.
 - Cost at 48 kHz, per 10 ms block: 3 to 13 microseconds (stereo to 7.1) while the mix is below full scale, 30 to
   40 while it is held down (ALchemy's: 6 to 27 either way). At 192 kHz, 23 to 53 and about 360.
-- After 3.1.0 the quiet stretches (the delay alone) and the highest need in sight are worked out several samples at a time,
+- Since 3.2.0 the quiet stretches (the delay alone) and the highest need in sight are worked out several samples at a time,
   bit for bit the same (`tests/test_limiter.c` compares them with a frame at a time). On another machine than the line
   above, 32-bit, 10 ms at 48 kHz: 2.8 to 0.3 microseconds in stereo and 6.0 to 2.8 in 7.1 below full scale, 17 to 13
   held down; held down at 192 kHz, 2.5 ms: about 140 to 43.
 
-- After 3.1.0: a float buffer's NaN, infinity or value of 2^20 and above, once resampled, plays as silence
+- 3.2.0: a float buffer's NaN, infinity or value of 2^20 and above, once resampled, plays as silence
   (`rl_mix_fixes`; `fixes=false` lets it through). One went round in the EAX reverb for good, the mix was no number, and
   the limiter silenced every sound until the game changed rooms; the damping filter and CMSS-3D kept it until the voice
   started again. Whether ALchemy guards against it is not known.
@@ -232,7 +233,7 @@ around and reAL's hold, and a NaN is 0).
   only): triangular noise two steps wide before the rounding. A 16-bit sound played at full volume therefore no
   longer comes out bit for bit: a quarter of its samples are a step off. The
   error is then a steady hiss of half a step (96 dB below full scale) and no longer follows the signal; a sample
-  of exactly 0 gets none. It is made four samples at a time (after 3.1.0: twice as fast, the same samples).
+  of exactly 0 gets none. It is made four samples at a time (3.2.0: twice as fast, the same samples).
   `tests/test_outconv.c`: a tone of 0.4 of a step comes out as nothing rounded and at 0.40
   with dither; a tone of 1.3 steps has a third harmonic of 0.16 rounded and 0.002 with dither.
 - Recorded under Wine on a 16-bit PulseAudio sink, a tone of 0.4 of a step: all zeros with the float stream (the
@@ -255,7 +256,7 @@ unchanged (bit for bit). The output differs from the per-sample path by rounding
   goes on from it (it never goes back, and no notification is skipped); the write cursor while playing is
   unchanged. The DirectMusic sink lines its new buffers up
   with the dry buffer's position, not its play cursor.
-- After 3.1.0: a loop of less than a mix, let run out just after it wrapped, fires its last pass's notifications (only
+- 3.2.0: a loop of less than a mix, let run out just after it wrapped, fires its last pass's notifications (only
   those between the cursor, still before the wrap, and the buffer's end fired).
 
 What the rest costs, from the same benchmark: a heavy scene (64 3D voices with EAX sends, 8 2D streams, the
@@ -281,7 +282,7 @@ effects are compared by `tests/test_fx.c`):
   synth reads while they are stopped), not every 3D buffer loaded: Play works a stopped one's gains out again.
   At 300 loaded buffers an immediate listener Set went from 98 to 11 us, under the lock the mixer takes.
 
-- After 3.1.0, the output the same again (`tests/test_mixcore.c` and `tests/test_cmss3.c` compare the scalar loops, bit
+- Since 3.2.0, the output the same again (`tests/test_mixcore.c` and `tests/test_cmss3.c` compare the scalar loops, bit
   for bit; 32-bit build, per 10 ms): the direct path's HF filter and up to two sends' in one loop (32 voices with EAX
   damping: 241 -> 210 us with one send, 277 -> 214 with two); the speaker weights of a 3D voice that moves, four at a time
   (32 voices: 5.1 286 -> 211 us, 7.1 321 -> 212); CMSS-3D's half-band filters, left and right at once, and its table
@@ -351,7 +352,7 @@ ALchemy's levels for its direction.
   horizon and fewer towards the poles, each from its three nearest measurements (inverse angular distance). Then
   it is a reAL_hrtf.bin in memory, loaded and resampled to the output by the same code. RL_HRTF_MAX_RINGS went from
   16 to 64.
-- After 3.1.0 a file with deflate but no shuffle is read (it was unshuffled all the same, and refused as "no usable
+- Since 3.2.0 a file with deflate but no shuffle is read (it was unshuffled all the same, and refused as "no usable
   responses"), and arrays of more than 64 chunks; a datatype nested without end and an attribute of 10^12 elements, which
   overflowed the stack and hung the loader, are refused. `tests/test_sofa.c` makes such files itself.
 - `tests/test_sofa.c` with libmysofa's test files (`SOFA_TESTS=<libmysofa>/tests ./build.sh`): CIPIC, FHK, SADIE
@@ -462,7 +463,7 @@ York, Apache License 2.0; `src/hrtf_ku100_data.h`, made by `tools/hrtf_sadie.py`
 - The device's secondary buffers are lost at that level (any DirectSound object's, see below): they stop, Lock /
   Play / Restore answer DSERR_BUFFERLOST,
   GetStatus DSBSTATUS_BUFFERLOST; after the owner leaves it, Restore finds them again. Buffers made at that level
-  start lost. reAL's own buffers are not (after 3.1.0): the waveOut streams and the music, which no DirectSound object
+  start lost. reAL's own buffers are not (3.2.0): the waveOut streams and the music, which no DirectSound object
   made. They stayed silent for good, as nothing restored them, and a game waiting for its waveOut buffers waited for ever.
 - Below that level the primary buffer is as before (ALchemy's): it can be locked (what is written plays nowhere),
   GetCurrentPosition 0, GetCaps 4096 bytes, SetFormat at any level.
@@ -711,7 +712,7 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 
 #### Sound, reDM and reAL pages
 
-- Sound, reDM and reAL pages: every key of `reAL.ini` (A3D's two added after 3.1.0), kept in `%APPDATA%\reAL\reAL.ini`. What shows for a key the
+- Sound, reDM and reAL pages: every key of `reAL.ini` (A3D's two since 3.2.0), kept in `%APPDATA%\reAL\reAL.ini`. What shows for a key the
   user's file has not is what holds without it (`%WINDIR%\reAL.ini`, else reAL's default); a key set to just that,
   or emptied, is taken out of the file. `music=`, reDM's switch before 2.0, is read and replaced by `redm=` when
   saved. Paths the system's code page cannot write are refused: reAL reads its ini files in it. Since 2.3.0 a
@@ -771,7 +772,7 @@ its name before 2.0, is still understood.
 
 ## winmm.dll, waveOut and install.sh
 
-After 3.1.0 the game's `reAL.ini`, the `dsound.ini` and HRTF files beside the DLL, `REAL_INI` and the default `reAL.log` are
+Since 3.2.0 the game's `reAL.ini`, the `dsound.ini` and HRTF files beside the DLL, `REAL_INI` and the default `reAL.log` are
 opened by their wide names too: in a folder with letters outside the code page none of them was found. A UTF-8 mark at
 the start of a file no longer spoils its first line.
 
@@ -852,7 +853,7 @@ the start of a file no longer spoils its first line.
   file, so a prefix whose system DLLs are links into its Wine does not have reAL written through them, and gets
   its links back. Once reAL's winmm is the system's, every later run looks after it too. A Wine with only a
   placeholder `winmm.dll` there is refused for the whole-prefix install (`dsound.dll` is installed as usual).
-- After 3.1.0 (`tests/test_install.sh`, on a made-up prefix with a stand-in for Wine): `--winmm game.exe` keeps a
+- Since 3.2.0 (`tests/test_install.sh`, on a made-up prefix with a stand-in for Wine): `--winmm game.exe` keeps a
   `winmm.dll` the game has of its own (a mod's loader) as `winmm.dll.reAL-backup`, where it was written over; games are
   found from the folder the script is called from, and looked at before anything is touched; an option it does not know
   is an error, where it installed for every program; `--app` takes a path by its name; one game's `realdsound=` no longer
@@ -943,7 +944,7 @@ the start of a file no longer spoils its first line.
   waveOutClose return once theirs have run, as Wine's. A callback function is called through a thunk that keeps
   EBX, ESI and EDI and clears the direction flag (Windows 10 and 11's winmm counts on them after a callback).
 
-- A DLL of the game's that closes or resets its stream as the process ends (after 3.1.0): ExitProcess has ended the
+- A DLL of the game's that closes or resets its stream as the process ends (3.2.0): ExitProcess has ended the
   callback thread by then, and the wait for the last callbacks never did; it ends with that thread.
   `wotest.exe exit`.
 
@@ -996,12 +997,12 @@ the start of a file no longer spoils its first line.
   tester heard that 1 to 7 dB at 9 to 11 kHz as "less bright". Vista's and later's audio engine is duller still
   there (Windows 7 and 10: −4 dB at 9 to 10 kHz, −11 at 10 to 10.5), so `vista` keeps reAL's.
 
-- midiStream's callbacks (after 3.1.0): the stream's thread sends those that fall due together one after the other. A stream
+- midiStream's callbacks (3.2.0): the stream's thread sends those that fall due together one after the other. A stream
   closed from the first of them had the rest sent after MOM_CLOSE, with what the game had freed; they go out before it now.
-  midiStreamStop and midiOutReset return once the callbacks already begun are through (two seconds at most, as the close),
+  midiStreamStop and midiOutReset return once the callbacks already begun are through (0.2 s at most, the close 2 s),
   as a game may free its buffers then. A buffer queued again from a MOM_DONE of the close is refused, where it never came
   back. A stream whose thread cannot be started is not opened. `streamtest.exe close`.
-- The jump into a hooked function's start goes in whole (after 3.1.0, `rl_hotpatch`): it was written in two pieces, and a
+- The jump into a hooked function's start goes in whole (3.2.0, `rl_hotpatch`): it was written in two pieces, and a
   thread that called the function in between jumped somewhere else. With `dsound.dll` loaded late, music may be playing.
 
 #### `midisynth=xp` without the limiter
@@ -1086,7 +1087,7 @@ the start of a file no longer spoils its first line.
 
 - The Waves reverb.
 
-#### After 3.1.0: the synth and SoundFonts
+#### 3.2.0: the synth and SoundFonts
 
 - A wide bend (48 semitones, or 24 at 11025 Hz) at its top on a high note crashed: the voice's step
   (`cents2ratio * base`, 32 bits as in dmsynth) went below 0 and the voice ran backwards out of its wave. gm.dls did it
@@ -1144,7 +1145,7 @@ the start of a file no longer spoils its first line.
   in the sink: effects cloned from the configuration and run as each block is written (no JIT, no Discontinuity, as
   dsound's sink), sends (GUID_DSFX_SEND, its IDirectSoundFXSend object, dsound's fixed-point mixing and millibel
   table) into mix-in buffers, which are written after the buffers that send to them.
-- A category or name of 64 characters in the 'DMAP' form is cut to 63, so that it ends (after 3.1.0).
+- A category or name of 64 characters in the 'DMAP' form is cut to 63, so that it ends (3.2.0).
 - GetObjectInPath for configured paths: buffers (dwBuffer across the maps), their effects, mix-ins (PChannel 0 only),
   the primary buffer; ConvertPChannel as dmime (broadcast values pass, others DMUS_E_NOT_FOUND).
 - `tests/cfgcmp.sh` runs `tests/cfgtest.c`'s configurations one by one against Microsoft's: all match, the port and
@@ -1556,7 +1557,7 @@ the start of a file no longer spoils its first line.
   freeing it, as during CloseDown, so nothing past the first tool was heard. `tests/comcmp.sh tooltest.exe` plays
   through two tools after a second InitAudio.
 
-- After 3.1.0: a PlaySegment under way while another thread closes the performance down (between its checks and the play, or
+- 3.2.0: a PlaySegment under way while another thread closes the performance down (between its checks and the play, or
   while a script track's Init has let the engine lock go) answers DMUS_E_NO_MASTER_CLOCK. The state used to stay in the
   closed performance, and played by itself after the next Init. `tests/test_perf.c --self`.
 
@@ -1785,7 +1786,7 @@ clocktracks`, `tests/playtest.c` usepath, params and stopmsg with `cases.py segp
   ticks nothing to speak of). Under DM_FIX_GUARDS a loop shorter than a 128th note (24 ticks) is not repeated.
   A segment with a length in clock time (a wave file's) is left alone: a short sound looped is a thing games do.
 
-- After 3.1.0:
+- 3.2.0:
   - The measure and beat notifications of a segment within a beat of 2^31 ticks (a file's start point) had no end: the
     next beat's time wrapped. Each round queued a message, with the engine lock held, until memory ran out. They stop at
     the last beat there is, with the fixes or without (time signature and style tracks). The file fuzzer had not asked for
@@ -2151,7 +2152,7 @@ isn't the object's changes is changed unconditionally; what a game could see is 
 - **Cheaper, the same output:** the reverb's line wrap, the EAX 4 one-input effects' copy of the bus, script calls
   resolved at load, the composer's valid starts in one walk.
 
-- After 3.1.0:
+- 3.2.0:
   - an EAX 4 slot's reverb goes when the slot takes another effect or none, as the other effects do: it was kept as it
     stood, and played the rest of its old tail when a reverb was loaded again;
   - with `fixes`, slot 0's reverb takes the slot's own room again when a game comes back to EAX 4 from another version
@@ -2242,7 +2243,7 @@ The other report from Condemned (a voice's pitch changes while the speaker moves
 velocities in its own units with distance factor 1 (no SetDistanceFactor), e.g. 61 units/s for one frame when a
 voice starts, an 18% shift; ALchemy computes the same (verified port), so it is the game's.
 
-### EAX and the effects after 3.1.0
+### EAX and the effects in 3.2.0
 
 With the fixes, all but the last two (`tests/test_mixcore.c`, `tests/test_fx.c --self`, `tests/test_dsfx.c --self`):
 - **A NaN or infinite reverb pan** in EAX 3's or EAX 4's ALLPARAMETERS (a game's 0 / 0 for a sound at the listener) silenced
@@ -2301,6 +2302,25 @@ rebuilt from notes, and what the rebuilt ones had missed came out when they were
   need, `wotest` without reAL's winmm.dll, and the DirectMusic ones without `redm=1`, so on Wine's own. As they should be
   run, all pass; `dsreg.sh` now looks in the log for what they ran on. (Wine 9.0's dmime crashes in `multiperf`: its
   Segment::Clone gives out a broken object.)
+
+### 3.2.0: the whole code gone through again
+
+Every line of `src/`, `winmm/`, the tracers, the configurator and the scripts, in nine parts, and then the fixes together
+once more. Each is told where it belongs; in short:
+- A mix that went silent for good, twice, with EAX on: a pan that is no number in the reverb's ALLPARAMETERS, and one bad
+  sample in a float buffer (both with the fixes). The synth ran out of a wave on a high note bent far.
+- Where parts met: A3D moved the DirectSound3D listener of the game's own sounds; DSSCL_WRITEPRIMARY lost reAL's own
+  streams and A3D's sources for good; a slot of EAX 4 played an old reverb's tail, or another version's room.
+- Hangs: a waveOut stream closed as the process ends, beat notifications near 2^31 ticks, MIDIToMusic with a key of 245 and
+  above, a damaged SOFA file.
+- SSE2, the output the same: the CMSS-3D upmixer, the HF filters and the speakers' weights in the mixer, the limiter, the
+  dither, A3D's echoes, the synth; and EAX 4's chorus costs next to nothing while nothing is sent to it.
+  `bench_mix` under Wine, 3.1.0 against 3.2.0: CMSS-3D voices 30% cheaper on stereo and 46% on 5.1, 3D voices with an EAX
+  send 6 to 10%, a scene of 64 of them 6 to 8%; plain 2D voices as before, within a few percent.
+
+Not done, as what the original does is not known well enough: a DirectMusic port that is deactivated goes on sounding
+(dmsynth frees its voices and stops its sink; what it does with the notes of a reactivation is open), and the output stays on
+its device when another one becomes the default while it works.
 
 ## What was agreed to remain
 

@@ -15,7 +15,7 @@ Ground rules carried through the project:
   `/usr/share/sounds/sf2/default-GM.sf2` or `FluidR3_GM.sf2` (Debian, Ubuntu). It is read whole and converted, so
   a large one (FluidR3_GM is about 140 MB) takes a moment and that much memory.
 
-The version is 3.1.0. The other documents:
+The version is 3.2.0. The other documents:
 - [HISTORY.md](HISTORY.md): what was found, measured and changed in each part, and in the audits and releases.
 - [TESTING.md](TESTING.md): how to run each test and what it needs.
 - [alchemy-re-notes.md](alchemy-re-notes.md), [dmstyle_notes.md](dmstyle_notes.md),
@@ -119,6 +119,7 @@ open:
 - Not known of ALchemy: whether it filters a multichannel 3D buffer's treble in DS3DMODE_DISABLE with EAX
   ([2.2.1](HISTORY.md#221-tidy-ups-and-what-was-left-as-it-is)), and whether an ALLPARAMETERS on a new EAX 4 effect is
   converted whole ([2.4.0](HISTORY.md#240-what-fixesfalse-gives)).
+- The output stays on its device while that works, whichever becomes the default.
 - A3D: how a card plays a reflection is not known, so that part is reAL's own; the rules for sources, occlusion and
   reflections come from a reconstruction, not from measuring.
 - waveOut: of the compressed formats only mu-law and IMA ADPCM were run.
@@ -133,5 +134,6 @@ open:
     everything.
   - Two cases of tracks played on their own call rand() in
     [another order](HISTORY.md#track-objects-on-their-own) than dmstyle.
+  - A port that is deactivated goes on sounding, where [Microsoft's falls silent](HISTORY.md#320-the-synth-and-soundfonts).
 - The configurator has [no database of known games](HISTORY.md#not-in-the-configurator-yet), does not write
   `[game.exe]` sections, and is in English only.
