@@ -9,7 +9,8 @@
  * calls, the listener, the matrices and the geometry's, but for what says that there is a card: here there is one, with
  * occlusion and reflections.  That DLL makes no source there, so the sources and the rules below are the re-a3d-api
  * reconstruction's, not measured.  What is worked out once a frame, in Flush, is in a3dwalk.c: what is set between two
- * Flushes waits for the second, a Play too.
+ * Flushes waits for the second, a Play too; but Stop, a new position in the sound and Play on one that plays (looping or not)
+ * act at once.
  *
  * Polygons stay from one Flush to the next until Clear.  A list records them once, to be called after each Clear (as
  * Unreal does, one for each surface of the level). */
@@ -34,9 +35,10 @@ G(IID_A3dList,      0xc398e564, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0x
 G(IID_A3dMaterial,  0xc398e565, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
 
 #define ERR(n) ((HRESULT)(0x80040000u | (n)))
-enum { E_CREATEBUF = 10, E_NODATA = 15, E_STOP = 18, E_NEEDFMT = 19, E_NOTSOURCE = 21, E_OUTSIDE = 26, E_NOBEGIN = 28,
-       E_BADBEGIN = 29, E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_FMTSET = 68, E_CSONCE = 75, E_NORMAL = 27 };
-enum { E_MEMORY = 1, E_BOXLATE = 67, E_LISTCLOSED = 72, E_LISTNOTBEGUN = 73 };
+enum { E_MEMORY = 1, E_OPENFILE = 9, E_CREATEBUF = 10, E_LOCKBUF = 12, E_BADWAVE = 14, E_NODATA = 15, E_STOP = 18, E_NEEDFMT = 19,
+       E_NOTSOURCE = 21, E_DUPLICATE = 22, E_NOOUTPUT = 23, E_OUTSIDE = 26, E_NORMAL = 27, E_NOBEGIN = 28, E_BADBEGIN = 29,
+       E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_BOXLATE = 67, E_FMTSET = 68,
+       E_LISTCLOSED = 72, E_LISTNOTBEGUN = 73, E_CSONCE = 75 };
 
 static const float s_id[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
 /* One lock for all of A3D, never deleted: a source may be released on another thread (Unreal's timer does) while its
@@ -157,7 +159,7 @@ static HRESULT src_alloc(a3d_root *r, a3d_source *s, INT bytes)
 /* a WAVE file in memory: its format and its data */
 static HRESULT src_load(a3d_root *r, a3d_source *s, const BYTE *p, DWORD n)
 {
-    if (!p || n < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WAVE", 4)) return ERR(14);
+    if (!p || n < 12 || memcmp(p, "RIFF", 4) || memcmp(p + 8, "WAVE", 4)) return ERR(E_BADWAVE);
     const BYTE *data = NULL;
     DWORD len = 0;
     WAVEFORMATEX fmt;
@@ -172,9 +174,9 @@ static HRESULT src_load(a3d_root *r, a3d_source *s, const BYTE *p, DWORD n)
         if (use >= room) break;
         at += 8 + use + (use & 1);      /* (at most n: use < room) */
     }
-    if (!data || !fmt.nBlockAlign || fmt.wFormatTag != WAVE_FORMAT_PCM) return ERR(14);
+    if (!data || !fmt.nBlockAlign || fmt.wFormatTag != WAVE_FORMAT_PCM) return ERR(E_BADWAVE);
     len -= len % fmt.nBlockAlign;
-    if (!len) return ERR(14);
+    if (!len) return ERR(E_BADWAVE);
     const WAVEFORMATEX old = s->fmt;            /* (kept if the new one is refused) */
     const BOOL had = s->has_fmt;
     s->fmt = fmt; s->has_fmt = TRUE;
@@ -182,7 +184,7 @@ static HRESULT src_load(a3d_root *r, a3d_source *s, const BYTE *p, DWORD n)
     if (FAILED(hr)) { if (s->buf) { s->fmt = old; s->has_fmt = had; } return hr; }
     void *q; DWORD m;
     hr = IDirectSoundBuffer_Lock(s->buf, 0, len, &q, &m, NULL, NULL, 0);
-    if (FAILED(hr)) return ERR(12);
+    if (FAILED(hr)) return ERR(E_LOCKBUF);
     memcpy(q, data, m);
     IDirectSoundBuffer_Unlock(s->buf, q, m, NULL, 0);
     return S_OK;
@@ -191,11 +193,11 @@ static HRESULT WINAPI src_LoadWaveFile(void *p_, LPSTR name)
 {
     if (!name) return E_POINTER;
     HANDLE f = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (f == INVALID_HANDLE_VALUE) return ERR(9);
+    if (f == INVALID_HANDLE_VALUE) return ERR(E_OPENFILE);
     const DWORD n = GetFileSize(f, NULL);
     DWORD got = 0;
     BYTE *m = n && n < 0x10000000u ? HeapAlloc(GetProcessHeap(), 0, n) : NULL;
-    HRESULT hr = m && ReadFile(f, m, n, &got, NULL) ? S_OK : ERR(9);
+    HRESULT hr = m && ReadFile(f, m, n, &got, NULL) ? S_OK : ERR(E_OPENFILE);
     CloseHandle(f);
     if (SUCCEEDED(hr)) { SB; hr = src_load(r, s, m, got); LEAVE(); }
     if (m) HeapFree(GetProcessHeap(), 0, m);
@@ -690,7 +692,7 @@ static HRESULT WINAPI root_Init(void *p_, GUID *dev, DWORD features, DWORD prefs
     } else {
         LOG_INFO("A3D: no output (%08lx)", hr);
         root_close(r);
-        hr = ERR(23);
+        hr = ERR(E_NOOUTPUT);
     }
     LEAVE();
     return hr;
@@ -749,7 +751,7 @@ static HRESULT WINAPI root_DuplicateSource(void *p_, void *from, void **out)
         hr = IDirectSound_DuplicateSoundBuffer(r->ds, o->buf, &s->buf);
         if (SUCCEEDED(hr)) source_mark(s);
         if (SUCCEEDED(hr)) { if (o->b3d) IDirectSoundBuffer_QueryInterface(s->buf, &IID_IDirectSound3DBuffer, (void **)&s->b3d); }
-        else { src_Release(s); *out = NULL; hr = ERR(22); }
+        else { src_Release(s); *out = NULL; hr = ERR(E_DUPLICATE); }
     }
     LEAVE();
     return hr;

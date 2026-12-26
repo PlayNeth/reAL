@@ -647,6 +647,7 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
   Play and Stop.) The metre for four or more speakers is A3D's
   (SetUnitsPerMeter). DSSCL_WRITEPRIMARY does not lose A3D's buffers, which have no Restore. A velocity that is not
   finite gives no Doppler shift (it gave 100 Hz).
+- SetHFAbsorbFactor is kept and read back, and changes nothing: what Aureal's does with it is not known here.
 - `a3dreflections=` scales their level. "Not to reflect" holds for the rest of a Begin block, with the fixes too: Nerf
   Arena Blast gives a wall as one block, small triangles not to reflect first, and with all walls reflecting its weapons
   had far too much echo. Unreal gives each triangle its own block.
