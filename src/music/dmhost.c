@@ -243,6 +243,15 @@ static void hwdl_release(dm_host *h, hwdl *d)
     free(d);
 }
 
+/* one channel of a wave (8 or 16-bit), under the engine lock: a copy sized at run time per sample took 13 ms a minute of
+ * stereo, longer for a whole song than the sink is ahead */
+static void wave_channel(uint8_t *o, const dm_wave *w, uint32_t bps, uint32_t c)
+{
+    const uint32_t n = w->frames, nch = w->channels;
+    if (nch == 1) memcpy(o, w->data, n * bps);
+    else if (bps == 2) for (uint32_t k = 0; k < n; k++) ((int16_t *)o)[k] = ((const int16_t *)w->data)[k * nch + c];
+    else for (uint32_t k = 0; k < n; k++) o[k] = w->data[k * nch + c];
+}
 static void *port_wave_download(void *ctx, dm_wave *w, rtime_t hint, int *hr)
 {
     dm_host *h = ctx;
@@ -263,9 +272,7 @@ static void *port_wave_download(void *ctx, dm_wave *w, rtime_t hint, int *hr)
         if (!b) { *hr = (int)0x8007000e; d->nch = c; hwdl_release(h, d); return NULL; }
         uint32_t bid = h->waveid++;
         b[0] = 6; b[1] = bid; b[2] = 2; b[3] = size; b[4] = 0x18; b[5] = 0x1c; b[6] = bytes;
-        uint8_t *o = (uint8_t *)(b + 7);
-        for (uint32_t k = 0; k < w->frames; k++)
-            memcpy(o + k * bps, w->data + (k * d->nch + c) * bps, bps);
+        wave_channel((uint8_t *)(b + 7), w, bps, c);
         int r = msynth_download(h->syn, b, size, &d->buf[c]);
         free(b);
         if (r < 0) { *hr = (int)0x80004005; d->nch = c; hwdl_release(h, d); return NULL; }
@@ -608,7 +615,8 @@ dm_host *dm_host_new_why(uint32_t rate, uint32_t voices, uint32_t groups, int ch
     int mono = channels == 1;
     h->syn = msynth_new(h->rate, voices ? (int)voices : 64, groups ? (int)groups : 64, !mono);
     if (h->syn) msynth_set_clock(h->syn, host_clock_ms);
-    if (h->syn) msynth_set_fixes(h->syn, MS_FIX_WAVE_END | MS_FIX_WAVE_PASTEND | MS_FIX_DEFAULT_ARTIC | MS_FIX_MMX_WRAP);
+    if (h->syn) msynth_set_fixes(h->syn, MS_FIX_WAVE_END | MS_FIX_WAVE_PASTEND | MS_FIX_DEFAULT_ARTIC | MS_FIX_MMX_WRAP |
+                                              MS_FIX_STEP);
     if (h->syn) msynth_set_gain(h->syn, 0);
     dls_sink sk = { sink_dl, sink_ul };
     h->dls = dls_port_new(&sk, h);
@@ -941,19 +949,23 @@ void dm_host_path_close(dm_host *h, const int *idx, int nidx)
  * What dsound's sink does for DirectMusic (IDirectSoundConnect::CreateSoundBuffer / CreateSoundBufferFromConfig):
  * a 16-bit buffer at the synth rate on new buses (one per function), playing; its effects cloned from the
  * configuration's, sends found among the sink's buffers by GUID.  A buffer without buses is a mix-in. */
+/* what a send keeps of its target: the slot, and which of the buffers that have had it (seq), as a sender can outlive its
+ * target and the slot goes to another buffer */
+static int send_id(const dm_host *h, int k) { return (int)((h->hb[k].seq & 0x1ffffff) * MAXHB) + k; }
 static int send_find(void *ctx, REFGUID g)
 {
     dm_host *h = ctx;
-    for (int k = 0; k < MAXHB; k++) if (h->hb[k].b && h->hb[k].kind == HB_CFG && IsEqualGUID(&h->hb[k].guid, g)) return k;
+    for (int k = 0; k < MAXHB; k++)
+        if (h->hb[k].b && h->hb[k].kind == HB_CFG && IsEqualGUID(&h->hb[k].guid, g)) return send_id(h, k);
     return -1;
 }
 /* 6efda6ce: the send's data into the target's block (copied by the first send of the block, added by the others) */
 static void send_mix(void *ctx, int t, const BYTE *data, DWORD bytes, uint16_t gain, int srcch)
 {
     dm_host *h = ctx;
-    if (t < 0 || t >= MAXHB) return;
-    hbuf *x = &h->hb[t];
-    if (!x->b) return;
+    if (t < 0) return;
+    hbuf *x = &h->hb[t % MAXHB];
+    if (!x->b || send_id(h, t % MAXHB) != t) return;     /* (the target is gone) */
     DWORD n = bytes / 2;
     BOOL dup = srcch != x->nch;
     if (dup && srcch == 2) n /= 2;              /* (stereo into mono: as many samples as fit) */

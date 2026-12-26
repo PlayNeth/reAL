@@ -62,6 +62,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
     - [`midisynth=xp` and Microsoft's `gm.dls` (2.3.0)](#midisynthxp-and-microsofts-gmdls-230)
     - [`midisynth=xp`: where swmidi.sys differs](#midisynthxp-where-swmidisys-differs)
     - [Waves reverb](#waves-reverb)
+    - [After 3.1.0: the synth and SoundFonts](#after-310-the-synth-and-soundfonts)
   - [Notifications and audiopaths](#notifications-and-audiopaths)
   - [Audiopath configurations](#audiopath-configurations)
   - [Port objects](#port-objects)
@@ -1064,6 +1065,24 @@ the start of a file no longer spoils its first line.
 #### Waves reverb
 
 - The Waves reverb.
+
+#### After 3.1.0: the synth and SoundFonts
+
+- A wide bend (48 semitones, or 24 at 11025 Hz) at its top on a high note crashed: the voice's step (`cents2ratio * base`, 32 bits
+  as in dmsynth) went below 0 and the voice ran backwards out of its wave. gm.dls did it at 11025 to 44100 Hz. Such a
+  voice now plays at the highest step there is. With `MS_FIX_STEP` the sums don't wrap at all; without it they wrap as
+  dmsynth's, but never below 0. `test_msynth --self` has it.
+- A damaged SoundFont whose zones multiply (each preset zone meets every zone of its instrument) kept the conversion busy
+  for 13 s, holding the collections' lock; past 4 million pairs it is refused. `test_sf2 --self`.
+- An audiopath's send whose target buffer had gone fed whichever buffer took its slot; it plays to nothing now.
+- IDirectSoundConnect::AddSource holds the source while it asks for its format (another thread could remove it).
+- A wave's channels are copied in typed loops at download: 13 ms a minute of 44.1 kHz stereo to 4, under the engine lock.
+- Not done: a port deactivated (`Activate(FALSE)`, a game that lost the focus) only refuses PlayBuffer, and IDirectMusic's
+  own Activate doesn't reach a performance's port. dmusic's goes to every port it made (77189c75), each to its synth
+  (77191122 / 7719243a to 7748f860), which frees every voice at once (77484ef0), refuses events and reads
+  (DMUS_E_SYNTHINACTIVE) and has dsound's sink stop and clear its buffers (6efd6fb7). Notes already queued stay queued.
+  What isn't known is how it comes back: where the stopped sink's clock and those notes are, and what dmime makes of the
+  refused events. To be measured first.
 
 ### Notifications and audiopaths
 

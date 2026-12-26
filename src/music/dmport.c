@@ -421,7 +421,8 @@ static HRESULT WINAPI dp_GetNumChannelGroups(IDirectMusicPort *i, LPDWORD n)
     *n = port_groups(pt(i));
     return S_OK;
 }
-/* S_FALSE when it was so already (dmusic's) */
+/* S_FALSE when it was so already (dmusic's).  Off, reDM only refuses PlayBuffer; dmsynth (7748f860) also frees every voice
+ * at once, refuses the performance's events and has its sink stop: not done, see HISTORY.md */
 static HRESULT WINAPI dp_Activate(IDirectMusicPort *i, WINBOOL on) { return InterlockedExchange(&pt(i)->active, on != 0) == (on != 0) ? S_FALSE : S_OK; }
 
 /* IDirectMusic::Activate (77189c75): every port that IDirectMusic made, activated or not; a DirectMusic never asked for
@@ -745,7 +746,8 @@ static HRESULT WINAPI ss_GetLatencyClock(struct dssink *i, IReferenceClock **c)
     if (!c) return E_INVALIDARG;
     return sink_qi(ss(i), &IID_IReferenceClock, (void **)c);
 }
-/* 6efd7f27 -> 6efd790b: the sources' Activate (reDM's synth renders while its port is active) */
+/* 6efd7f27 -> 6efd790b: every buffer stopped and cleared, or started (reDM's sink goes on whatever is asked; see
+ * dp_Activate) */
 static HRESULT WINAPI ss_Activate(struct dssink *i, BOOL on) { return S_OK; }
 static HRESULT WINAPI ss_SampleToRefTime(struct dssink *i, LONGLONG s, REFERENCE_TIME *t)
 {
@@ -798,7 +800,7 @@ static HRESULT WINAPI sx_AddSource(struct dsconn *i, IUnknown *src)
     rm_port *p = sx(i)->port;
     dm_host *h = port_hold(p);
     DWORD rate = h ? dm_host_rate(h) : 22050;
-    if (src) IUnknown_AddRef(src);
+    if (src) { IUnknown_AddRef(src); IUnknown_AddRef(src); }     /* (the sink's, and this call's: another thread may remove it) */
     IUnknown *old = p->source;
     p->source = src;
     if (h) port_drop();
@@ -811,11 +813,13 @@ static HRESULT WINAPI sx_AddSource(struct dsconn *i, IUnknown *src)
     HRESULT hr = ((HRESULT (WINAPI *)(IUnknown *, WAVEFORMATEX *, DWORD, DWORD *))((void **)src->lpVtbl)[4])(src, &f, sizeof(f), &got);
     if (SUCCEEDED(hr) && rate * 30 / 1000 != f.nSamplesPerSec * 30 / 1000) {
         h = port_hold(p);
-        if (p->source == src) p->source = NULL;
+        const BOOL held = p->source == src;
+        if (held) p->source = NULL;
         if (h) port_drop();
-        IUnknown_Release(src);
-        return E_NOTIMPL;
+        if (held) IUnknown_Release(src);
+        hr = E_NOTIMPL;
     }
+    IUnknown_Release(src);
     return hr;
 }
 /* 6efd720d: let go of the source if it is that one */
