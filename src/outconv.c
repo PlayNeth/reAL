@@ -71,6 +71,31 @@ void rl_out_s16(int16_t *dst, const float *src, uint32_t n, uint32_t *dither)
                 for (uint32_t k = 0; k < 4; k++) dst[i + k] = rl_out_s16_one(src[i + k], NULL);
             }
         }
+    } else {
+        /* four at a time, the generator's steps one after the other: the same numbers as one by one.  A group with a 0 in
+         * it, which takes none, or with a sample to be held within the range, goes one by one */
+        const __m128 sc = _mm_set1_ps(32768.0f), lo = _mm_set1_ps(-32768.0f), hi = _mm_set1_ps(32767.5f), z = _mm_setzero_ps();
+        const __m128 u = _mm_set1_ps(1.0f / 65536.0f);
+        const __m128i m16 = _mm_set1_epi32(0xffff);
+        uint32_t s = *dither;
+        for (; i + 4 <= n; i += 4) {
+            const __m128 x = _mm_loadu_ps(src + i);
+            uint32_t q[4], t = s ? s : 0x9e3779b9u;
+            for (int k = 0; k < 4; k++) { t ^= t << 13; t ^= t >> 17; t ^= t << 5; q[k] = t; }
+            const __m128i r = _mm_set_epi32((int)q[3], (int)q[2], (int)q[1], (int)q[0]);
+            const __m128 v = _mm_add_ps(_mm_mul_ps(x, sc),
+                _mm_mul_ps(_mm_cvtepi32_ps(_mm_sub_epi32(_mm_and_si128(r, m16), _mm_srli_epi32(r, 16))), u));
+            if (_mm_movemask_ps(_mm_and_ps(_mm_cmpneq_ps(x, z), _mm_and_ps(_mm_cmpge_ps(v, lo), _mm_cmplt_ps(v, hi)))) == 0xF) {
+                const __m128i i0 = nearest2_pd(_mm_cvtps_pd(v)), i1 = nearest2_pd(_mm_cvtps_pd(_mm_movehl_ps(v, v)));
+                _mm_storel_epi64((__m128i *)(dst + i), _mm_packs_epi32(_mm_unpacklo_epi64(i0, i1), _mm_setzero_si128()));
+                s = t;
+            } else {
+                *dither = s;
+                for (uint32_t k = 0; k < 4; k++) dst[i + k] = rl_out_s16_one(src[i + k], dither);
+                s = *dither;
+            }
+        }
+        *dither = s;
     }
 #endif
     for (; i < n; i++) dst[i] = rl_out_s16_one(src[i], dither);

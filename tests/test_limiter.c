@@ -324,6 +324,68 @@ static uint32_t run(uint32_t rate, int pattern, int level, uint32_t seed)
     return h;
 }
 
+/* reAL's own as it is written down: a frame at a time, everything worked out for each.  limiter.c takes the quiet stretches
+ * and the highest need several at a time, and has to give the same, its state included */
+static void plain_fixed(rl_limiter *l, float *buf, uint32_t frames)
+{
+    const uint32_t D = l->delay, nch = l->nch;
+    for (uint32_t k = 0; k < frames; k++, buf += nch) {
+        const uint32_t at = l->ch[0].at;
+        float most = 0.0f, peak = 0.0f, need = 0.0f, sum[RL_LIM_MAXCH] = { 0 };
+        for (uint32_t i = 0; i < D; i++) { const float x = l->need[(at + i) % D] * l->weight[i]; if (x > most) most = x; }
+        l->gain += l->up;
+        if (l->gain > 1.0f - most) l->gain = 1.0f - most;
+        for (uint32_t c = 0; c < nch; c++) {
+            const float in = isfinite(buf[c]) ? buf[c] : 0.0f;
+            if (fabsf(in) > peak) peak = fabsf(in);
+            for (uint32_t o = 0; o < l->fold_out; o++) sum[o] += in * l->fold[c][o];
+            buf[c] = l->ch[c].ring[at] * l->gain;
+            l->ch[c].ring[at] = in;
+        }
+        if (l->fold_out) peak = 0.0f;
+        for (uint32_t o = 0; o < l->fold_out; o++) if (fabsf(sum[o]) > peak) peak = fabsf(sum[o]);
+        if (peak > 1.0f) need = 1.0f - 0.98f / peak;
+        l->needed += (need != 0.0f) - (l->need[at] != 0.0f);
+        l->need[at] = need;
+        l->ch[0].at = (at + 1) % D;
+        if (l->gain < 1.0f) { l->limited++; if (l->gain < l->lowest) l->lowest = l->gain; }
+    }
+}
+static void against_plain(void)
+{
+    static const uint32_t rates[] = { 300, 8000, 44100, 48000, 192000 }, chs[] = { 1, 2, 3, 4, 6, 8 };
+    static const float m[8][8] = { { 1 }, { 0, 1 }, { 0.7f, 0.7f }, { 0.7f, 0.7f }, { 1 }, { 0, 1 }, { 1 }, { 0, 1 } };
+    static rl_limiter a, b;
+    static float x[8 * 600], y[8 * 600];
+    uint32_t s = 21, bad = 0, blocks = 0;
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD != 0
+    return;                                 /* (an x87 build: what is kept in a register differs) */
+#endif
+    for (unsigned r = 0; r < sizeof(rates) / sizeof(*rates); r++)
+        for (unsigned c = 0; c < sizeof(chs) / sizeof(*chs); c++)
+            for (int fold = 0; fold < 2; fold++) {
+                const uint32_t nch = chs[c];
+                rl_limiter_init(&a, rates[r], nch, 1);
+                if (fold) rl_limiter_fold(&a, &m[0][0], 8, 2);
+                b = a;
+                for (int k = 0; k < 60; k++, blocks++) {
+                    s = lcg(s);
+                    const uint32_t n = (s >> 8) % 600 + 1;
+                    const float level = (s >> 20) % 4 ? 0.9f : (float)((s >> 24) % 5 + 1);
+                    for (uint32_t i = 0; i < n * nch; i++) {
+                        s = lcg(s);
+                        x[i] = (float)((int)((s >> 8) & 0xffff) - 32768) / 32768.0f * level;
+                        if (!(s >> 20)) x[i] = (s >> 19) & 1 ? NAN : (s >> 18) & 1 ? INFINITY : 1.0f;
+                    }
+                    memcpy(y, x, n * nch * sizeof(*x));
+                    rl_limiter_process(&a, x, n);
+                    plain_fixed(&b, y, n);
+                    bad += memcmp(x, y, n * nch * sizeof(*x)) || memcmp(&a, &b, sizeof(a));
+                }
+            }
+    CHECK(!bad, "fixed: %u of %u blocks not as a frame at a time gives", bad, blocks);
+}
+
 int main(void)
 {
     int same = 0;
@@ -507,6 +569,7 @@ int main(void)
         for (int i = 0; i < 4800; i += 480) rl_limiter_process(&l, x + 6 * i, 480);
         CHECK(l.limited > 2400 && l.limited <= 4800, "%s: limited %u of 4800 frames", fixed ? "fixed" : "ALchemy's", l.limited);
     }
+    against_plain();
     if (fails) { printf("test_limiter: %d FAILED\n", fails); return 1; }
     printf("test_limiter: all passed\n");
     return 0;

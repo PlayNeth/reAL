@@ -7,8 +7,8 @@
 #include <math.h>
 #include <float.h>
 #include "limiter.h"
-#ifdef __SSE__
-#include <xmmintrin.h>
+#ifdef __SSE2__
+#include <emmintrin.h>
 #endif
 
 void rl_limiter_init(rl_limiter *l, uint32_t rate, uint32_t nch, int fixed)
@@ -129,8 +129,16 @@ static float most_needed(const rl_limiter *l, uint32_t at)
         const float *nd = half ? l->need : l->need + at, *w = half ? l->weight + (D - at) : l->weight;
         const uint32_t n = half ? at : D - at;
         uint32_t j = 0;
-#ifdef __SSE__
-        __m128 m = _mm_setzero_ps();
+#ifdef __SSE2__
+        /* (four maxima at once: with one, each step waited for the last) */
+        __m128 m = _mm_setzero_ps(), m1 = m, m2 = m, m3 = m;
+        for (; j + 16 <= n; j += 16) {
+            m  = _mm_max_ps(m,  _mm_mul_ps(_mm_loadu_ps(nd + j),      _mm_loadu_ps(w + j)));
+            m1 = _mm_max_ps(m1, _mm_mul_ps(_mm_loadu_ps(nd + j + 4),  _mm_loadu_ps(w + j + 4)));
+            m2 = _mm_max_ps(m2, _mm_mul_ps(_mm_loadu_ps(nd + j + 8),  _mm_loadu_ps(w + j + 8)));
+            m3 = _mm_max_ps(m3, _mm_mul_ps(_mm_loadu_ps(nd + j + 12), _mm_loadu_ps(w + j + 12)));
+        }
+        m = _mm_max_ps(_mm_max_ps(m, m1), _mm_max_ps(m2, m3));
         for (; j + 4 <= n; j += 4) m = _mm_max_ps(m, _mm_mul_ps(_mm_loadu_ps(nd + j), _mm_loadu_ps(w + j)));
         float q[4];
         _mm_storeu_ps(q, m);
@@ -148,7 +156,38 @@ void rl_limiter_fold(rl_limiter *l, const float *m, uint32_t stride, uint32_t no
         for (uint32_t o = 0; o < l->fold_out; o++) l->fold[c][o] = m[(size_t)c * stride + o];
 }
 
-static void process_fixed(rl_limiter *l, float *buf, uint32_t frames)
+#ifdef __SSE2__
+/* the usual case: nothing held down and none of these frames above full scale (or no number), so the limiter is its delay
+ * alone and nothing else in it changes.  The frames done; 0: not that case, or too few left before the ring's end */
+static uint32_t delay_only(rl_limiter *l, float *buf, uint32_t frames)
+{
+    const uint32_t D = l->delay, nch = l->nch, at = l->ch[0].at;
+    uint32_t n = frames < D - at ? frames : D - at;
+    if (n > 64) n = 64;
+    n &= ~3u;
+    const __m128 one = _mm_set1_ps(1.0f), mag = _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff));
+    for (uint32_t i = 0; i < n * nch; i += 4)
+        if (_mm_movemask_ps(_mm_cmple_ps(_mm_and_ps(_mm_loadu_ps(buf + i), mag), one)) != 0xF) return 0;
+    if (nch == 2) {
+        float *a = l->ch[0].ring + at, *b = l->ch[1].ring + at;
+        for (uint32_t k = 0; k < n; k += 4) {
+            const __m128 x = _mm_loadu_ps(buf + 2 * k), y = _mm_loadu_ps(buf + 2 * k + 4);
+            const __m128 p = _mm_loadu_ps(a + k), q = _mm_loadu_ps(b + k);
+            _mm_storeu_ps(a + k, _mm_shuffle_ps(x, y, _MM_SHUFFLE(2, 0, 2, 0)));
+            _mm_storeu_ps(b + k, _mm_shuffle_ps(x, y, _MM_SHUFFLE(3, 1, 3, 1)));
+            _mm_storeu_ps(buf + 2 * k, _mm_unpacklo_ps(p, q));
+            _mm_storeu_ps(buf + 2 * k + 4, _mm_unpackhi_ps(p, q));
+        }
+    } else for (uint32_t c = 0; c < nch; c++) {
+        float *a = l->ch[c].ring + at, *x = buf + c;
+        for (uint32_t k = 0; k < n; k++, x += nch) { const float in = *x; *x = a[k]; a[k] = in; }
+    }
+    l->ch[0].at = at + n >= D ? 0 : at + n;
+    return n;
+}
+#endif
+
+static void hold_down(rl_limiter *l, float *buf, uint32_t frames)
 {
     const uint32_t D = l->delay, nch = l->nch;
     uint32_t at = l->ch[0].at;
@@ -188,6 +227,18 @@ static void process_fixed(rl_limiter *l, float *buf, uint32_t frames)
     }
     l->ch[0].at = at;
     l->gain = g;
+}
+static void process_fixed(rl_limiter *l, float *buf, uint32_t frames)
+{
+#ifdef __SSE2__
+    while (frames && !l->fold_out) {        /* (folded, a sum may be above full scale where no channel is) */
+        uint32_t n = !l->needed && l->gain == 1.0f ? delay_only(l, buf, frames) : 0;
+        if (!n) hold_down(l, buf, n = frames < 64 ? frames : 64);
+        buf += (size_t)n * l->nch;
+        frames -= n;
+    }
+#endif
+    hold_down(l, buf, frames);
 }
 
 void rl_limiter_process(rl_limiter *l, float *buf, uint32_t frames)

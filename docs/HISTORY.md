@@ -202,6 +202,10 @@ through the sinc resampler: peaks of 4.2, 32% of the samples cut, the error 8 dB
 - `reAL.log` says every five seconds for how long the limiter held the mix down, and by how much at most.
 - Cost at 48 kHz, per 10 ms block: 3 to 13 microseconds (stereo to 7.1) while the mix is below full scale, 30 to
   40 while it is held down (ALchemy's: 6 to 27 either way). At 192 kHz, 23 to 53 and about 360.
+- After 3.1.0 the quiet stretches (the delay alone) and the highest need in sight are worked out several samples at a time,
+  bit for bit the same (`tests/test_limiter.c` compares them with a frame at a time). On another machine than the line
+  above, 32-bit, 10 ms at 48 kHz: 2.8 to 0.3 microseconds in stereo and 6.0 to 2.8 in 7.1 below full scale, 17 to 13
+  held down; held down at 192 kHz, 2.5 ms: about 140 to 43.
 
 ### Output conversion and dither (`outbits=16`)
 
@@ -221,7 +225,8 @@ around and reAL's hold, and a NaN is 0).
   only): triangular noise two steps wide before the rounding. A 16-bit sound played at full volume therefore no
   longer comes out bit for bit: a quarter of its samples are a step off. The
   error is then a steady hiss of half a step (96 dB below full scale) and no longer follows the signal; a sample
-  of exactly 0 gets none. `tests/test_outconv.c`: a tone of 0.4 of a step comes out as nothing rounded and at 0.40
+  of exactly 0 gets none. It is made four samples at a time (after 3.1.0: twice as fast, the same samples).
+  `tests/test_outconv.c`: a tone of 0.4 of a step comes out as nothing rounded and at 0.40
   with dither; a tone of 1.3 steps has a third harmonic of 0.16 rounded and 0.002 with dither.
 - Recorded under Wine on a 16-bit PulseAudio sink, a tone of 0.4 of a step: all zeros with the float stream (the
   server rounds), and with `outbits=16` without dither; 0.40 of a step with it.

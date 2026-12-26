@@ -119,6 +119,23 @@ int main(void)
         for (int i = 0; i < N; i++) { const int v = abs(out[i] - plain[i]); if (v > worst) worst = v; }
         CHECK(worst == 1, "dither: a loud tone moved by %d steps", worst);
     }
+    /* the dither four samples at a time: as one by one, sample for sample, and the generator left at the same place */
+    {
+        static int16_t one[N];
+        uint32_t d = 0, d1 = 0, s = 9, bad = 0;
+        for (int b = 0; b < 4000; b++) {
+            const uint32_t n = s % 37 + 1, from = s % 5;
+            const float level = b % 3 ? 0.01f : 1.2f;
+            for (uint32_t i = from; i < from + n; i++) {
+                s = s * 1664525u + 1013904223u;
+                in[i] = (s >> 28) ? (float)((int)((s >> 8) & 0xffff) - 32768) / 32768 * level : (s >> 27) & 1 ? 0.0f : (s >> 26) & 1 ? NAN : -INFINITY;
+            }
+            rl_out_s16(out, in + from, n, &d);
+            for (uint32_t i = 0; i < n; i++) one[i] = rl_out_s16_one(in[from + i], &d1);
+            bad += memcmp(out, one, n * sizeof(*out)) || d != d1;
+        }
+        CHECK(!bad, "dither: %u of 4000 blocks not as sample by sample", bad);
+    }
     if (fails) { printf("test_outconv: %d FAILED\n", fails); return 1; }
     printf("test_outconv: all passed\n");
     return 0;
