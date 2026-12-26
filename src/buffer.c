@@ -34,10 +34,10 @@ void rl_signal_event(void *ev) { if (ev) SetEvent((HANDLE)ev); }
 
 /* ======================================================================= helpers */
 
-/* Runs on the game's threads: some games unmask FPU exceptions or drop the x87 to 24-bit precision
- * (Direct3D does). Compute with a known FPU state and give the game its own back. */
 static void update_gains(rl_buffer *b);
 
+/* Runs on the game's threads: some games unmask FPU exceptions or drop the x87 to 24-bit precision
+ * (Direct3D does). Compute with a known FPU state and give the game its own back. */
 unsigned int rl_fpu_enter(void)
 {
     unsigned int cw = _controlfp(0, 0);
@@ -566,6 +566,38 @@ DWORD rl_buffer_position_bytes(rl_buffer *b)
     return p;
 }
 
+/* the primary buffer's own half of rl_buffer_create (b: made, with its descriptor) */
+static HRESULT create_primary(rl_device *dev, rl_buffer *b, const char *flags, rl_buffer **out)
+{
+    b->is_primary = TRUE;
+    /* its listener only if it was made with CTRL3D: ALchemy refuses it to a primary asked without (the kit's fuzz
+     * runs), and Windows to the object made without, even when a later request with CTRL3D gets the same object
+     * (tests/primtest.c more, object) */
+    b->listener_ok = (b->desc.dwFlags & DSBCAPS_CTRL3D) != 0;
+    /* what an owner at DSSCL_WRITEPRIMARY writes: silence in the primary format to start with (Windows' 0x80 for
+     * its 8-bit default) */
+    b->shared = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*b->shared));
+    BYTE *data = b->shared ? HeapAlloc(GetProcessHeap(), 0, PRIMARY_BYTES) : NULL;
+    if (!data) {
+        HeapFree(GetProcessHeap(), 0, b->shared);
+        HeapFree(GetProcessHeap(), 0, b);
+        return DSERR_OUTOFMEMORY;
+    }
+    b->shared->ref = 1;
+    b->shared->data = data;
+    b->shared->size = PRIMARY_BYTES;
+    rl_device_addref(dev);
+    EnterCriticalSection(&dev->lock);
+    memset(data, dev->primary_fmt.wFormatTag == WAVE_FORMAT_PCM && dev->primary_fmt.wBitsPerSample == 8 ? 0x80 : 0,
+           PRIMARY_BYTES);
+    list_add_all(dev, b);
+    prim_format(b);
+    LeaveCriticalSection(&dev->lock);
+    LOG_CALL("CreateSoundBuffer[%d] primary: %s", b->id, flags);
+    *out = b;
+    return DS_OK;
+}
+
 HRESULT rl_buffer_create(rl_device *dev, rl_dsound *owner, LPCDSBUFFERDESC desc, rl_buffer **out)
 {
     char fl[400];
@@ -580,35 +612,7 @@ HRESULT rl_buffer_create(rl_device *dev, rl_dsound *owner, LPCDSBUFFERDESC desc,
     b->desc.dwSize = sizeof(b->desc);
     b->desc.lpwfxFormat = NULL;
 
-    if (desc->dwFlags & DSBCAPS_PRIMARYBUFFER) {
-        b->is_primary = TRUE;
-        /* its listener only if it was made with CTRL3D: ALchemy refuses it to a primary asked without (the kit's fuzz
-         * runs), and Windows to the object made without, even when a later request with CTRL3D gets the same object
-         * (tests/primtest.c more, object) */
-        b->listener_ok = (desc->dwFlags & DSBCAPS_CTRL3D) != 0;
-        /* what an owner at DSSCL_WRITEPRIMARY writes: silence in the primary format to start with (Windows' 0x80 for
-         * its 8-bit default) */
-        b->shared = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*b->shared));
-        BYTE *data = b->shared ? HeapAlloc(GetProcessHeap(), 0, PRIMARY_BYTES) : NULL;
-        if (!data) {
-            HeapFree(GetProcessHeap(), 0, b->shared);
-            HeapFree(GetProcessHeap(), 0, b);
-            return DSERR_OUTOFMEMORY;
-        }
-        b->shared->ref = 1;
-        b->shared->data = data;
-        b->shared->size = PRIMARY_BYTES;
-        rl_device_addref(dev);
-        EnterCriticalSection(&dev->lock);
-        memset(data, dev->primary_fmt.wFormatTag == WAVE_FORMAT_PCM && dev->primary_fmt.wBitsPerSample == 8 ? 0x80 : 0,
-               PRIMARY_BYTES);
-        list_add_all(dev, b);
-        prim_format(b);
-        LeaveCriticalSection(&dev->lock);
-        LOG_CALL("CreateSoundBuffer[%d] primary: %s", b->id, fl);
-        *out = b;
-        return DS_OK;
-    }
+    if (desc->dwFlags & DSBCAPS_PRIMARYBUFFER) return create_primary(dev, b, fl, out);
 
     rl_sfmt sfmt;
     HRESULT hr = parse_format(desc->lpwfxFormat, &b->fmt, &sfmt);
@@ -719,6 +723,7 @@ HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl
     if (!b) return DSERR_OUTOFMEMORY;
     b->owner = owner;
 
+    rl_device_addref(dev);                     /* (before the list has it, as rl_buffer_create) */
     EnterCriticalSection(&dev->lock);
     b->desc = src->desc;
     b->fmt = src->fmt;
@@ -755,7 +760,6 @@ HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl
     list_add_all(dev, b);
     if (!(b->desc.dwFlags & DSBCAPS_LOCSOFTWARE)) dev->n_hw_buffers++;
     LeaveCriticalSection(&dev->lock);
-    rl_device_addref(dev);
 
     LOG_CALL("DuplicateSoundBuffer[%d] from [%d]", b->id, src->id);
     *out = b;

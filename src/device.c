@@ -134,11 +134,6 @@ void rl_device_eax_use(rl_device *dev, int version)
     update_all_gains(dev);
 }
 
-void rl_device_eax1_changed(rl_device *dev)
-{
-    dev->reverb_dirty = TRUE;
-}
-
 void rl_device_eax_listener_changed(rl_device *dev)
 {
     dev->reverb_dirty = TRUE;
@@ -272,6 +267,66 @@ void rl_device_echo_drop(rl_device *dev, rl_buffer *b)
     b->echo = NULL;
 }
 
+/* the mix's last stages, on the mixer thread's own buffers (no lock): the primary's volume, the limiter, and `post`:
+ * something is in postbuf */
+static void finish_mix(rl_device *dev, UINT32 frames, UINT32 nch, float master, BOOL post)
+{
+    if (master != 1.0f) {
+        const UINT32 tot = frames * nch;
+        UINT32 i = 0;
+#ifdef __SSE2__
+        const __m128 mv = _mm_set1_ps(master);
+        for (; i + 4 <= tot; i += 4)
+            _mm_storeu_ps(dev->mixbuf + i, _mm_mul_ps(_mm_loadu_ps(dev->mixbuf + i), mv));
+#endif
+        for (; i < tot; i++) dev->mixbuf[i] *= master;
+    }
+
+    /* ALchemy's limiter, the last thing before the samples are converted (and clipped) for the device: a mix that
+     * goes above full scale is turned down for as long as it does, with 3 ms of warning, where it was cut off flat
+     * (many sounds at once; one loud sound through the sinc resampler, whose peaks between two samples are higher
+     * than the samples).  With the fixes, reAL's own (limiter.h) */
+    _Static_assert(RL_MAXOUT <= RL_LIM_MAXCH, "a limiter channel for every output channel");
+    if (dev->limiter_rate != dev->out_rate || dev->limiter.nch != nch || dev->limiter.fixed != (g_cfg.fixes != 0)) {
+        rl_limiter_init(&dev->limiter, dev->out_rate, nch, g_cfg.fixes != 0);
+        dev->limiter_rate = dev->out_rate;
+        dev->limiter_frames = 0;
+    }
+    /* (speakers= with a layout the device does not have: write_out folds the mix to the device's, after this) */
+    if (g_cfg.fixes)
+        rl_limiter_fold(&dev->limiter, !dev->out_direct && dev->dev_layout.n >= 2 ? &dev->out_mtx[0][0] : NULL, RL_MAXOUT,
+                        dev->dev_layout.n < RL_MAXOUT ? dev->dev_layout.n : RL_MAXOUT);
+    rl_limiter_process(&dev->limiter, dev->mixbuf, frames);
+    dev->limiter_frames += frames;
+    if (dev->limiter_frames >= 5 * dev->out_rate) {     /* (what it did, every five seconds that it did anything) */
+        if (dev->limiter.limited)
+            LOG_INFO("mix: above full scale, held down by the limiter for %u ms of the last %u, by %.1f dB at most",
+                     (unsigned)((UINT64)dev->limiter.limited * 1000 / dev->out_rate),
+                     (unsigned)((UINT64)dev->limiter_frames * 1000 / dev->out_rate),
+                     -20.0 * log10(dev->limiter.lowest > 1e-6f ? dev->limiter.lowest : 1e-6f));
+        dev->limiter.limited = 0; dev->limiter.lowest = 1.0f;
+        dev->limiter_frames = 0;
+    }
+    /* what the limiter doesn't see (rl_buffer_set_unlimited): added to what it let through, and the sum cut off at
+     * 16 bits' full scale here, as XP's kmixer cut it.  (Not left to write_out: ALchemy's 32-bit conversion wraps a
+     * sample of exactly 1.0, which the limiter kept rare.)  The limiter holds the rest 3 ms back; these aren't. */
+    if (post) {
+        const UINT32 tot = frames * nch;
+        UINT32 i = 0;
+#ifdef __SSE2__
+        const __m128 mv = _mm_set1_ps(master), lo = _mm_set1_ps(-1.0f), hi = _mm_set1_ps(32767.0f / 32768.0f);
+        for (; i + 4 <= tot; i += 4) {
+            __m128 v = _mm_add_ps(_mm_loadu_ps(dev->mixbuf + i), _mm_mul_ps(_mm_loadu_ps(dev->postbuf + i), mv));
+            _mm_storeu_ps(dev->mixbuf + i, _mm_min_ps(_mm_max_ps(v, lo), hi));
+        }
+#endif
+        for (; i < tot; i++) {
+            float v = dev->mixbuf[i] + dev->postbuf[i] * master;
+            dev->mixbuf[i] = v > 32767.0f / 32768.0f ? 32767.0f / 32768.0f : v < -1.0f ? -1.0f : v;
+        }
+    }
+}
+
 static void mix(rl_device *dev, UINT32 frames)
 {
     if (frames > dev->mixbuf_frames) {
@@ -401,60 +456,7 @@ static void mix(rl_device *dev, UINT32 frames)
         rl_reverb_process_n(fxr[k], bus[k], dev->mixbuf, &dev->layout, frames);
     }
 
-    if (master != 1.0f) {
-        const UINT32 tot = frames * nch;
-        UINT32 i = 0;
-#ifdef __SSE2__
-        const __m128 mv = _mm_set1_ps(master);
-        for (; i + 4 <= tot; i += 4)
-            _mm_storeu_ps(dev->mixbuf + i, _mm_mul_ps(_mm_loadu_ps(dev->mixbuf + i), mv));
-#endif
-        for (; i < tot; i++) dev->mixbuf[i] *= master;
-    }
-
-    /* ALchemy's limiter, the last thing before the samples are converted (and clipped) for the device: a mix that
-     * goes above full scale is turned down for as long as it does, with 3 ms of warning, where it was cut off flat
-     * (many sounds at once; one loud sound through the sinc resampler, whose peaks between two samples are higher
-     * than the samples).  With the fixes, reAL's own (limiter.h) */
-    _Static_assert(RL_MAXOUT <= RL_LIM_MAXCH, "a limiter channel for every output channel");
-    if (dev->limiter_rate != dev->out_rate || dev->limiter.nch != nch || dev->limiter.fixed != (g_cfg.fixes != 0)) {
-        rl_limiter_init(&dev->limiter, dev->out_rate, nch, g_cfg.fixes != 0);
-        dev->limiter_rate = dev->out_rate;
-        dev->limiter_frames = 0;
-    }
-    /* (speakers= with a layout the device does not have: write_out folds the mix to the device's, after this) */
-    if (g_cfg.fixes)
-        rl_limiter_fold(&dev->limiter, !dev->out_direct && dev->dev_layout.n >= 2 ? &dev->out_mtx[0][0] : NULL, RL_MAXOUT,
-                        dev->dev_layout.n < RL_MAXOUT ? dev->dev_layout.n : RL_MAXOUT);
-    rl_limiter_process(&dev->limiter, dev->mixbuf, frames);
-    dev->limiter_frames += frames;
-    if (dev->limiter_frames >= 5 * dev->out_rate) {     /* (what it did, every five seconds that it did anything) */
-        if (dev->limiter.limited)
-            LOG_INFO("mix: above full scale, held down by the limiter for %u ms of the last %u, by %.1f dB at most",
-                     (unsigned)((UINT64)dev->limiter.limited * 1000 / dev->out_rate),
-                     (unsigned)((UINT64)dev->limiter_frames * 1000 / dev->out_rate),
-                     -20.0 * log10(dev->limiter.lowest > 1e-6f ? dev->limiter.lowest : 1e-6f));
-        dev->limiter.limited = 0; dev->limiter.lowest = 1.0f;
-        dev->limiter_frames = 0;
-    }
-    /* what the limiter doesn't see (rl_buffer_set_unlimited): added to what it let through, and the sum cut off at
-     * 16 bits' full scale here, as XP's kmixer cut it.  (Not left to write_out: ALchemy's 32-bit conversion wraps a
-     * sample of exactly 1.0, which the limiter kept rare.)  The limiter holds the rest 3 ms back; these aren't. */
-    if (post) {
-        const UINT32 tot = frames * nch;
-        UINT32 i = 0;
-#ifdef __SSE2__
-        const __m128 mv = _mm_set1_ps(master), lo = _mm_set1_ps(-1.0f), hi = _mm_set1_ps(32767.0f / 32768.0f);
-        for (; i + 4 <= tot; i += 4) {
-            __m128 v = _mm_add_ps(_mm_loadu_ps(dev->mixbuf + i), _mm_mul_ps(_mm_loadu_ps(dev->postbuf + i), mv));
-            _mm_storeu_ps(dev->mixbuf + i, _mm_min_ps(_mm_max_ps(v, lo), hi));
-        }
-#endif
-        for (; i < tot; i++) {
-            float v = dev->mixbuf[i] + dev->postbuf[i] * master;
-            dev->mixbuf[i] = v > 32767.0f / 32768.0f ? 32767.0f / 32768.0f : v < -1.0f ? -1.0f : v;
-        }
-    }
+    finish_mix(dev, frames, nch, master, post);
 }
 
 static inline float clampf(float v) { return v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v; }
@@ -498,7 +500,7 @@ static void write_out(const rl_device *dev, wasapi_out *w, BYTE *dst, UINT32 fra
     for (UINT32 i = 0; i < frames; i++) {
         const float *x = src + (size_t)i * n;
         if (ch == 1) { put(w, dst, i, (clampf(x[0]) + clampf(x[1])) * 0.5f); continue; }
-        if (dev->out_direct) {
+        if (dev->out_direct) {      /* (a device of more than 8 channels: 7.1 on its first ones) */
             for (UINT32 c = 0; c < ch; c++) put(w, dst, i * ch + c, c < n ? x[c] : 0.0f);
             continue;
         }
@@ -609,7 +611,7 @@ static void set_hrtf(rl_device *dev, rl_hrtf_set *set)
     rl_hrtf_free(&dev->hrtf);
     dev->hrtf = *set;
     dev->echo_stale = TRUE;
-    for (rl_buffer *b = dev->all; b; b = b->next_all) rl_buffer_update_gains(b);
+    update_all_gains(dev);
     LeaveCriticalSection(&dev->lock);
 }
 
@@ -984,6 +986,28 @@ static rl_device *device_new(void)
     return dev;
 }
 
+/* what a device starts with, the graveyard's too */
+static void device_defaults(rl_device *dev)
+{
+    dev->ref = 1;
+    rl_listener_defaults(&dev->listener);
+    dev->listener_pending = dev->listener;
+    dev->primary_fmt.wFormatTag = WAVE_FORMAT_PCM;
+    dev->primary_fmt.nChannels = 2;
+    dev->primary_fmt.nSamplesPerSec = 22050;
+    dev->primary_fmt.wBitsPerSample = 8;
+    dev->primary_fmt.nBlockAlign = 2;
+    dev->primary_fmt.nAvgBytesPerSec = 44100;
+    dev->speaker_config = 4;     /* DSSPEAKER_STEREO, until the device is open (ALchemy reports no geometry) */
+    dev->eax1_env = 0;  /* EAX_ENVIRONMENT_GENERIC */
+    dev->eax1_volume = rl_eax1_presets[0].volume;
+    dev->eax1_decay = rl_eax1_presets[0].decay;
+    dev->eax1_damping = rl_eax1_presets[0].damping;
+    eax2l_reset(&dev->eax2l);
+    eax3l_reset(&dev->eax3l);
+    alrv_props_default(&dev->eax_props);
+}
+
 /* a device whose thread has ended, or never ran */
 static void device_free(rl_device *dev)
 {
@@ -1018,23 +1042,7 @@ HRESULT rl_device_acquire(rl_device **out)
 
     rl_device *dev = device_new();
     if (!dev) { LeaveCriticalSection(&s_dev_cs); return DSERR_OUTOFMEMORY; }
-    dev->ref = 1;
-    rl_listener_defaults(&dev->listener);
-    dev->listener_pending = dev->listener;
-    dev->primary_fmt.wFormatTag = WAVE_FORMAT_PCM;
-    dev->primary_fmt.nChannels = 2;
-    dev->primary_fmt.nSamplesPerSec = 22050;
-    dev->primary_fmt.wBitsPerSample = 8;
-    dev->primary_fmt.nBlockAlign = 2;
-    dev->primary_fmt.nAvgBytesPerSec = 44100;
-    dev->speaker_config = 4;     /* DSSPEAKER_STEREO, until the device is open (ALchemy reports no geometry) */
-    dev->eax1_env = 0;  /* EAX_ENVIRONMENT_GENERIC */
-    dev->eax1_volume = rl_eax1_presets[0].volume;
-    dev->eax1_decay = rl_eax1_presets[0].decay;
-    dev->eax1_damping = rl_eax1_presets[0].damping;
-    eax2l_reset(&dev->eax2l);
-    eax3l_reset(&dev->eax3l);
-    alrv_props_default(&dev->eax_props);
+    device_defaults(dev);
     dev->quit_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     dev->running = 1;
 
@@ -1084,23 +1092,11 @@ static BOOL CALLBACK grave_init(PINIT_ONCE o, PVOID p, PVOID *c)
     rl_device *g = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*g));
     if (!g) return TRUE;
     InitializeCriticalSection(&g->lock);
-    g->ref = 1;                                 /* (its own: never reaches 0) */
-    rl_listener_defaults(&g->listener);
-    g->listener_pending = g->listener;
+    device_defaults(g);                         /* (its reference its own: never reaches 0) */
     rl_layout_init(&g->layout, 0x3);
     g->dev_layout = g->layout;
     g->out_rate = 48000;
     g->out_channels = 2;
-    g->primary_fmt.wFormatTag = WAVE_FORMAT_PCM;
-    g->primary_fmt.nChannels = 2;
-    g->primary_fmt.nSamplesPerSec = 22050;
-    g->primary_fmt.wBitsPerSample = 8;
-    g->primary_fmt.nBlockAlign = 2;
-    g->primary_fmt.nAvgBytesPerSec = 44100;
-    g->speaker_config = 4;
-    eax2l_reset(&g->eax2l);
-    eax3l_reset(&g->eax3l);
-    alrv_props_default(&g->eax_props);
     s_grave = g;
     return TRUE;
 }

@@ -49,9 +49,9 @@ HMODULE rl_real_dsound(void)
 
 #define REAL_PROC(name) (rl_real_dsound() ? (void *)GetProcAddress(rl_real_dsound(), name) : NULL)
 
-/* ---------------------------------------------------------------- reDM: COM hooks
+/* ---------------------------------------------------------------- COM hooks: DirectMusic (reDM) and A3D
  * DirectMusic is a set of COM servers, so a game gets it from CoCreateInstance (or CoCreateInstanceEx /
- * CoGetClassObject).  With music enabled those functions are hot-patched in ole32/combase themselves, so every
+ * CoGetClassObject).  With redm or a3d enabled those functions are hot-patched in ole32/combase themselves, so every
  * caller is covered (protected executables, dynamic lookups, other DLLs), and the DirectMusic classes reAL
  * implements (loader, performance, segment, DirectMusic) are created in place; everything else goes on to COM. */
 typedef HRESULT (WINAPI *cocreate_fn)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
@@ -116,6 +116,7 @@ static HRESULT WINAPI hook_cocreateex(REFCLSID clsid, IUnknown *outer, DWORD ctx
 typedef struct { IClassFactory iface; CLSID clsid; LONG refs; } rm_factory;
 static HRESULT WINAPI rmf_qi(IClassFactory *i, REFIID riid, void **out)
 {
+    if (!out) return E_POINTER;
     if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IClassFactory)) { *out = i; i->lpVtbl->AddRef(i); return S_OK; }
     *out = NULL;
     return E_NOINTERFACE;
@@ -254,10 +255,10 @@ void *rl_hotpatch(void *fn, void *repl, const char *name, void **orig)
     return t;
 }
 
-static volatile LONG s_music_done;
-static LONG s_music_reported;
+static volatile LONG s_com_done;
+static LONG s_com_reported;
 
-static void music_hook_once(int can_load)
+static void com_hook_once(int can_load)
 {
     static HANDLE mine;
     if (!mine) {   /* only one copy of reAL in a process hooks COM */
@@ -266,43 +267,43 @@ static void music_hook_once(int can_load)
         HANDLE m = CreateMutexA(NULL, FALSE, name);
         if (m && GetLastError() == ERROR_ALREADY_EXISTS) {
             CloseHandle(m);
-            s_music_done = 1;
-            LOG_INFO("music: another reAL in this process already serves DirectMusic");
+            s_com_done = 1;
+            LOG_INFO("COM: another reAL in this process already serves DirectMusic and A3D");
             return;
         }
         mine = m;
         /* reDM's threads, objects and COM hooks live in this module: games that FreeLibrary dsound.dll when
          * they release DirectSound (Midnight Club II does) must not unload it under them */
         HMODULE pin;
-        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)music_hook_once, &pin))
-            LOG_INFO("music: cannot pin reAL in memory (%lu)", GetLastError());
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)com_hook_once, &pin))
+            LOG_INFO("COM: cannot pin reAL in memory (%lu)", GetLastError());
     }
     HMODULE ole = GetModuleHandleA("ole32.dll");
     if (!ole && can_load) ole = LoadLibraryA("ole32.dll");
     if (!ole) {
-        if (!s_music_reported) { s_music_reported = 1; LOG_INFO("music: ole32 not loaded yet, hooking later"); }
+        if (!s_com_reported) { s_com_reported = 1; LOG_INFO("COM: ole32 not loaded yet, hooking later"); }
         return;
     }
-    s_music_done = 1;
+    s_com_done = 1;
     void *a = (void *)GetProcAddress(ole, "CoCreateInstance");
     void *b = (void *)GetProcAddress(ole, "CoCreateInstanceEx");
     void *c = (void *)GetProcAddress(ole, "CoGetClassObject");
     if (a) rl_hotpatch(a, (void *)hook_cocreate, "CoCreateInstance", (void **)&s_cocreate);
     if (b) rl_hotpatch(b, (void *)hook_cocreateex, "CoCreateInstanceEx", (void **)&s_cocreateex);
     if (c) rl_hotpatch(c, (void *)hook_cogetclass, "CoGetClassObject", (void **)&s_cogetclass);
-    if (!s_cocreate) LOG_INFO("music: CoCreateInstance not hooked; DirectMusic stays with Windows");
+    if (!s_cocreate) LOG_INFO("COM: CoCreateInstance not hooked; DirectMusic (and A3D) stay with Windows");
 }
 
 /* called at load (ole32 already mapped) and again from DirectSoundCreate, where ole32 can be loaded */
-static void rl_music_hook(int can_load)
+static void rl_com_hook(int can_load)
 {
     static SRWLOCK lock = SRWLOCK_INIT;
-    if (!g_cfg.enabled || !(g_cfg.music || g_cfg.a3d) || s_music_done) return;
+    if (!g_cfg.enabled || !(g_cfg.music || g_cfg.a3d) || s_com_done) return;
     /* two threads creating DirectSound at once must not hot-patch twice (the second patch would hook our
      * own hook and recurse) */
     AcquireSRWLockExclusive(&lock);
-    if (s_music_done) { ReleaseSRWLockExclusive(&lock); return; }
-    music_hook_once(can_load);
+    if (s_com_done) { ReleaseSRWLockExclusive(&lock); return; }
+    com_hook_once(can_load);
     ReleaseSRWLockExclusive(&lock);
 }
 
@@ -314,7 +315,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         DisableThreadLibraryCalls(inst);
         rl_config_load();
         rl_refused_install();
-        rl_music_hook(0);
+        rl_com_hook(0);
         rl_midi_hook(0);
     } else if (reason == DLL_PROCESS_DETACH) {
         rl_refused_summary(reserved != NULL);
@@ -330,7 +331,7 @@ HRESULT WINAPI DirectSoundCreate(LPCGUID guid, LPDIRECTSOUND *out, LPUNKNOWN out
 {
     char gb[64];
     LOG_CALL("DirectSoundCreate(%s)", rl_guid_str(guid, gb));
-    rl_music_hook(1);
+    rl_com_hook(1);
     rl_midi_hook(1);
     if (!g_cfg.enabled) {
         HRESULT (WINAPI *fn)(LPCGUID, LPDIRECTSOUND *, LPUNKNOWN) = REAL_PROC("DirectSoundCreate");
@@ -352,7 +353,7 @@ HRESULT WINAPI DirectSoundCreate8(LPCGUID guid, LPDIRECTSOUND8 *out, LPUNKNOWN o
 {
     char gb[64];
     LOG_CALL("DirectSoundCreate8(%s)", rl_guid_str(guid, gb));
-    rl_music_hook(1);
+    rl_com_hook(1);
     rl_midi_hook(1);
     if (!g_cfg.enabled) {
         HRESULT (WINAPI *fn)(LPCGUID, LPDIRECTSOUND8 *, LPUNKNOWN) = REAL_PROC("DirectSoundCreate8");
@@ -455,6 +456,7 @@ typedef struct { IClassFactory IClassFactory_iface; BOOL ds8; } rl_factory;
 
 static HRESULT WINAPI cf_QueryInterface(IClassFactory *iface, REFIID riid, void **out)
 {
+    if (!out) return E_POINTER;
     if (IsEqualIID(riid, &IID_IUnknown) || IsEqualIID(riid, &IID_IClassFactory)) {
         *out = iface;
         return S_OK;
@@ -599,7 +601,7 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, LPVOID *out)
         if (!out) return E_POINTER;     /* (these two answers are reAL's: a fault before; Microsoft's not measured) */
         *out = NULL;
         if (!g_cfg.enabled || !g_cfg.music) return music_forward(clsid, riid, out);
-        rl_music_hook(1);                     /* from here on the COM hooks serve the game directly */
+        rl_com_hook(1);                     /* from here on the COM hooks serve the game directly */
         return hook_cogetclass(clsid, CLSCTX_INPROC_SERVER, NULL, riid, out);
     }
     /* DirectSound's private device-enumeration class: ALchemy does not offer it (CLASS_E_CLASSNOTAVAILABLE).

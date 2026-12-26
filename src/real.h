@@ -42,7 +42,7 @@ typedef struct rl_config {
     int  log_eax;
     char log_file[MAX_PATH];    /* "": reAL.log next to the program */
     char real_dsound[MAX_PATH];
-    int  hrtf_mode;             /* 0 off, 1 auto (use reAL_hrtf.bin if found), 2 builtin (SADIE II KU100) */
+    int  hrtf_mode;             /* 0 off, 1 auto (a reAL_hrtf.bin or .sofa if found), 2 builtin (SADIE II KU100) */
     char hrtf_path[MAX_PATH];   /* explicit file, overrides the search */
     int  resampler;             /* RL_INTERP_* (default sinc) */
     uint32_t speakers;          /* output layout (RL_LAYOUT_*); 0 = the device's (ALchemy: Windows' speaker setup) */
@@ -162,7 +162,7 @@ typedef struct rl_device {
     float       fx_gain[4];       /* slot volume, linear */
     struct eax4fx_unit *fxunit[4];/* the other effects (eax4dsp.c), created by the mixer thread */
 
-    /* HRTF (loaded from reAL_hrtf.bin once the output rate is known) */
+    /* HRTF (a reAL_hrtf.bin, a SOFA file or the built-in set, loaded once the output rate is known) */
     rl_hrtf_set hrtf;
 
     /* A3D's reflections (echo.c) */
@@ -310,9 +310,8 @@ void    rl_buffer_fx_run(rl_buffer *b, UINT32 out_frames, UINT32 out_rate);   /*
 unsigned int rl_fpu_enter(void);
 void    rl_fpu_leave(unsigned int cw);
 void    rl_signal_event(void *ev);
-void    rl_device_eax1_changed(rl_device *dev);  /* lock held */
 void    rl_device_eax_use(rl_device *dev, int version);   /* lock held: an EAX <version> call was made */
-void    rl_device_eax_listener_changed(rl_device *dev);   /* lock held: EAX 2/3 listener properties set */
+void    rl_device_eax_listener_changed(rl_device *dev);   /* lock held: a version's listener properties set */
 
 /* GUIDs not always present in import libs */
 extern const GUID RL_DEVICE_GUID;

@@ -318,7 +318,7 @@ static HRESULT ks_set(IKsPropertySet *iface, REFGUID set, ULONG id, LPVOID inst,
                 break;
             }
             }
-            if (hr == DS_OK) rl_device_eax1_changed(dev);
+            if (hr == DS_OK) rl_device_eax_listener_changed(dev);
         }
         LOG_EAX("Buffer[%d]::KsProp Set EAX1 listener id %lu -> env %lu vol %.3f decay %.3f damp %.3f (%08lx)", This->id,
                 (unsigned long)id, (unsigned long)dev->eax1_env, dev->eax1_volume, dev->eax1_decay, dev->eax1_damping,
