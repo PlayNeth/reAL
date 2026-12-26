@@ -1281,20 +1281,19 @@ static int track_play(dm_perf *pf, dm_segstate *ss, sstrack *e, mtime_t start, m
     return DM_OK;
 }
 
-/* PlayEx with DMUS_TRACKF_CLOCK. The wave track keeps its items in 100 ns. dmime's other tracks with an
- * IDirectMusicTrack8 (tempo 7731c75c, sequence 7731a6cd, sysex 7731b8e7, and 77324096 for lyrics, segment trigger
- * and parameter control) divide the three times by 10000 and play as ever on what are then milliseconds, their
- * items' times taken as milliseconds too, and stamp each message in reference time after the offset (tstamp).
- * -1: not a track that plays in clock time here (the time signature and marker tracks have no PlayEx; the band,
- * script and style tracks are other DLLs', not looked at). */
 /* whether dmime's class for the kind has an IDirectMusicTrack8 (the time signature and marker tracks don't): the
  * segment state's GetParam asks such a track in clock time when it is set to play so (77315bc6) */
 static int track_has8(int kind) { return kind != TRK_TIMESIG && kind != TRK_MARKER && kind != TRK_OTHER; }
+/* the tracks played in clock time here (the band, script and style tracks are other DLLs', not looked at) */
 static int track_clock_kind(int kind)
 {
     return kind == TRK_WAVE || kind == TRK_TEMPO || kind == TRK_SEQ || kind == TRK_SYSEX || kind == TRK_LYRICS ||
            kind == TRK_SEGTRIG || kind == TRK_PARAMCTL;
 }
+/* PlayEx with DMUS_TRACKF_CLOCK. The wave track keeps its items in 100 ns. dmime's other tracks with an
+ * IDirectMusicTrack8 (tempo 7731c75c, sequence 7731a6cd, sysex 7731b8e7, and 77324096 for lyrics, segment trigger
+ * and parameter control) divide the three times by 10000 and play as ever on what are then milliseconds, their
+ * items' times taken as milliseconds too, and stamp each message in reference time after the offset (tstamp) */
 static int track_play_clock(dm_perf *pf, dm_segstate *ss, sstrack *e, rtime_t start, rtime_t end, rtime_t off, uint32_t flags)
 {
     if (e->t->kind == TRK_WAVE) return wt_play(pf, ss, e, start, end, off, flags | TF_CLOCK, 1);

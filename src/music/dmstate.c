@@ -299,8 +299,8 @@ static uint32_t track_flags(const dm_segstate *ss, sstrack *e, uint32_t cfg)
 
 /* 773164ce: play one piece of len (100 ns units) of a segment whose loop and length are in clock time
  * (DMUS_SEGIOF_CLOCKTIME): the state's position, loop (rtloopstart to rtloopend) and length (rtlength) are all kept
- * in clock time, and only tracks set to play in it (DMUS_TRACKCONFIG_PLAY_CLOCKTIME) play.  Of those reDM plays wave
- * tracks; dmime calls any track's PlayEx. */
+ * in clock time, and only tracks set to play in it (DMUS_TRACKCONFIG_PLAY_CLOCKTIME) play.  Of those reDM plays the
+ * ones of track_clock_kind; dmime calls any track's PlayEx. */
 static int ss_play_clock(dm_perf *pf, dm_segstate *ss, rtime_t len)
 {
     if (len <= 0) return DM_E_INVALIDARG;
@@ -1221,26 +1221,32 @@ void dm_perf_invalidate(dm_perf *pf, mtime_t mt, uint32_t flags)
     invalidate(pf, mt, flags);
 }
 
+/* every state on the path that can be stopped, in all the lists, each held (stopping one changes the lists, and may let
+ * go of another): in the caller's array of cap, or, with more, in one the caller frees; out of memory, those so far */
+static dm_segstate **path_states(dm_perf *pf, const dm_audiopath *ap, dm_segstate **stack, int cap, int *n)
+{
+    dm_segstate **v = stack;
+    *n = 0;
+    for (int k = 0; k < 9; k++)
+        for (dm_segstate *s = pf->lists[k]; s; s = s->lnext) {
+            if (s->audiopath != ap || !s->canstop) continue;
+            if (*n == cap) {
+                dm_segstate **nv = v == stack ? malloc((size_t)cap * 2 * sizeof(*v)) : realloc(v, (size_t)cap * 2 * sizeof(*v));
+                if (!nv) return v;
+                if (v == stack) memcpy(nv, stack, (size_t)cap * sizeof(*v));
+                v = nv; cap *= 2;
+            }
+            v[(*n)++] = s; s->refs++;
+        }
+    return v;
+}
 /* StopEx with an audiopath (77304bfb): every state on it that can be stopped, in all the lists; E_INVALIDARG when
  * there was none */
 int dm_perf_stop_audiopath(dm_perf *pf, dm_audiopath *ap, mtime_t mt, uint32_t flags)
 {
     int hr = DM_E_INVALIDARG;
-    /* collected first (stopping one changes the lists); every one of them, not the first 256 */
-    dm_segstate *stack[256], **v = stack;
-    int n = 0, cap = 256;
-    for (int k = 0; k < 9; k++)
-        for (dm_segstate *s = pf->lists[k]; s; s = s->lnext) {
-            if (s->audiopath != ap || !s->canstop) continue;
-            if (n == cap) {
-                dm_segstate **nv = v == stack ? malloc((size_t)cap * 2 * sizeof(*v)) : realloc(v, (size_t)cap * 2 * sizeof(*v));
-                if (!nv) goto full;             /* (out of memory: the ones collected) */
-                if (v == stack) memcpy(nv, stack, sizeof(stack));
-                v = nv; cap *= 2;
-            }
-            v[n++] = s; s->refs++;      /* (held, as dm_audiopath_activate's) */
-        }
-full:
+    int n;
+    dm_segstate *stack[64], **v = path_states(pf, ap, stack, 64, &n);
     for (int i = 0; i < n; i++) { hr = dm_perf_stop(pf, NULL, v[i], mt, flags); ss_unref(v[i]); }
     if (v != stack) free(v);
     return hr;

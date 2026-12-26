@@ -7,7 +7,7 @@
  *   LIST 'pcsl' (LIST 'pcfl'...)                        port configurations (77320245):
  *       'pcfh' 'pprh' (both required), LIST 'dbfl' / RIFF 'DSBC' (the port's buffers),
  *       LIST 'pchl' ('pchh': DMUS_IO_PCHANNELTOBUFFER_HEADER and the buffers' GUIDs)
- *   RIFF 'DMTG'                                        a tool graph (not kept here)
+ *   RIFF 'DMTG'                                        a tool graph (a path made from it gets a clone)
  * A 'DSBC' form (dsound 6efdb7de): 'guid', 'dsbd' (DSOUND_IO_DSBUFFERDESC), 'bsid' (bus functions), 'ds3d'
  * (DSOUND_IO_3D), LIST 'fxls' of RIFF 'DSFX' ('fxhr' DSOUND_IO_DXDMO_HEADER, 'data': the effect's IPersistStream data,
  * or a send's level).  An effect only counts after 'dsbd'; its object is made at load. */
@@ -19,7 +19,7 @@
 #include "dmscript.h"
 #include <string.h>
 
-#define FCC(a, b, c, d) ((DWORD)(a) | ((DWORD)(b) << 8) | ((DWORD)(c) << 16) | ((DWORD)(d) << 24))
+#define FCC RIFF_FCC
 #define E_DMAP_NOTDMAP ((HRESULT)0x88781210)
 #define E_DMAP_PORTHDR ((HRESULT)0x88781117)
 #define E_DSBC_RESERVED ((HRESULT)0x8878122d)

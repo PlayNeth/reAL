@@ -174,9 +174,7 @@ struct dm_pmsg {
     void *ext;
 };
 #define WAVEF_OFF 1
-#define WAVEF_STREAMING 2
 #define WAVEF_NOINVALIDATE 4
-#define WAVEF_NOPREROLL 8
 #define WAVEF_IGNORELOOPS 0x20
 
 typedef struct { dm_pmsg *head, *hint; } dm_queue;
@@ -305,7 +303,6 @@ typedef struct dm_marker { struct dm_marker *next; mtime_t t; } dm_marker;
 typedef struct { dm_marker *starts, *plays; } dm_markertrack;
 /* the 'MARK' list's chunks (the data after the list type) */
 dm_markertrack *dm_markertrack_load(const uint8_t *p, size_t n, int32_t *hr);
-void dm_markertrack_free(dm_markertrack *T);
 /* the lyrics track (dmime 77310adb): 'lyre' events, sorted by logical time; the text as written (UTF-16) */
 typedef struct dm_lyric { struct dm_lyric *next; uint32_t flags, timing; mtime_t logical, physical; uint16_t *text; uint32_t len; } dm_lyric;
 typedef struct { dm_lyric *items; uint32_t gen; } dm_lyricstrack;
@@ -360,7 +357,6 @@ typedef struct dm_segment {
     mtime_t length, playstart, loopstart, loopend;
     dm_segtrack *tracks; int ntracks;  /* segment track order */
     uint32_t *pchs; int npchs;
-    uint32_t version;
     uint32_t dxver;         /* COM interface version (0, 2, or 8), copied to segment state in ss_create */
     char name[64];
     dm_ntype *ntypes; int nntypes;
@@ -392,14 +388,13 @@ int dm_track_remove_notification(dm_track *t, const dm_guid *g);
 /* segment loading: resolve a DLS reference (DMRF) of a band instrument; NULL guid/file means the default GM set */
 typedef dm_collection *(*dm_getcoll_fn)(void *ctx, const dm_guid *guid, const char *file);
 dm_segment *dm_segment_load(const void *data, size_t size, dm_getcoll_fn getcoll, void *ctx);
-/* with wave references too (a wave track's DMRF: guid, file, name); a RIFF WAVE file loads as a one-wave segment */
+/* a wave reference (a wave track's DMRF: guid, file, name) */
 typedef dm_wave *(*dm_getwave_fn)(void *ctx, const dm_guid *guid, const char *file, const char *name);
-dm_segment *dm_segment_load_ex(const void *data, size_t size, dm_getcoll_fn getcoll, dm_getwave_fn getwave, void *ctx);
 /* time(NULL) for the seeds (tests fix it); a style track's creation reseeds the application thread's rand() */
 void dm_set_time_source(long (*fn)(void));
 void dm_style_srand(void);
 uint32_t *dm_app_rand_state(void);
-/* with style references too (a style track's DMRF: guid, file, name; the style comes with a reference) */
+/* a style reference (a style track's DMRF: guid, file, name; the style comes with a reference) */
 struct dms_style;
 typedef struct dms_style *(*dm_getstyle_fn)(void *ctx, const dm_guid *guid, const char *file, const char *name);
 typedef struct dmc_chordmap *(*dm_getcmap_fn)(void *ctx, const dm_guid *guid, const char *file, const char *name);
@@ -426,7 +421,13 @@ dm_segment *dm_band_segment(dm_band *b);
 /* a Standard MIDI File (or RMID) as dmime imports it (dmsmf.c) */
 dm_segment *dm_segment_from_midi(const void *data, size_t size, dm_getcoll_fn getcoll, void *ctx);
 int dm_is_midi(const void *data, size_t size);
-/* dmseg.c internals the MIDI importer builds on */
+/* dmseg.c internals the MIDI importer builds on (and the track classes it makes) */
+static const dm_guid CLSID_TempoTrack   = { 0xd2ac2885, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+static const dm_guid CLSID_SeqTrack     = { 0xd2ac2886, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+static const dm_guid CLSID_SysExTrack   = { 0xd2ac2887, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+static const dm_guid CLSID_TimeSigTrack = { 0xd2ac2888, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+static const dm_guid CLSID_BandTrack    = { 0xd2ac2894, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
+static const dm_guid CLSID_ChordTrack   = { 0xd2ac288b, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 /* a new track object of the kind with its data (one reference; the track owns the data, and frees it when there is
  * no memory for the track); add / drop references */
 dm_track *dm_track_new(int kind, const dm_guid *clsid, void *data);

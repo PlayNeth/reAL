@@ -1,6 +1,7 @@
 /* reDM: segment file (.sgt, RIFF 'DMSG') loading: the segment header and the sequence, tempo, time signature
  * and band tracks, kept in the forms the original track objects keep them (dmime CSeqTrack/CTempoTrack/CTimeSigTrack
- * Load, dmband CBandTrack/CBand Load).  Other tracks (chord, command, ...) are kept as placeholders for track order. */
+ * Load, dmband CBandTrack/CBand Load), and dmime's other tracks; dmstyle's and dmcompos's are in dmstyload.c and dmcomp.c.
+ * A track of a class reDM does not play is kept empty, for the track order. */
 #include "dmi.h"
 #include "dmsty.h"
 #include "dmcomp.h"
@@ -11,7 +12,7 @@
 #include <string.h>
 #include <stdio.h>
 
-#define FCC(a, b, c, d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
+#define FCC RIFF_FCC
 
 typedef riff_rd rd;    /* a chunk's data */
 
@@ -19,12 +20,6 @@ typedef riff_rd rd;    /* a chunk's data */
 #define u16 riff_u16
 #define next_chunk riff_next_body
 
-static const dm_guid CLSID_TempoTrack   = { 0xd2ac2885, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
-static const dm_guid CLSID_SeqTrack     = { 0xd2ac2886, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
-static const dm_guid CLSID_SysExTrack   = { 0xd2ac2887, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
-static const dm_guid CLSID_TimeSigTrack = { 0xd2ac2888, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
-static const dm_guid CLSID_BandTrack    = { 0xd2ac2894, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
-static const dm_guid CLSID_ChordTrack   = { 0xd2ac288b, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const dm_guid CLSID_CommandTrack = { 0xd2ac288c, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const dm_guid CLSID_PatternTrack = { 0xd2ac2897, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } };
 static const dm_guid CLSID_MelodyTrack  = { 0xb0684266, 0xb57f, 0x11d2, { 0x97, 0xf9, 0x00, 0xc0, 0x4f, 0xa3, 0x6e, 0x58 } };
@@ -44,7 +39,7 @@ static const dm_guid CLSID_WaveTrack    = { 0xeed36461, 0x9ea5, 0x11d3, { 0x9b, 
 
 static void get_guid(dm_guid *g, const uint8_t *p)
 {
-    g->d1 = u32(p); g->d2 = u16(p + 4); g->d3 = u16(p + 6); memcpy(g->d4, p + 8, 8);
+    riff_guid(&g->d1, &g->d2, &g->d3, g->d4, p);
 }
 static int guid_eq(const dm_guid *a, const dm_guid *b) { return !memcmp(a, b, sizeof(*a)); }
 
@@ -1278,12 +1273,7 @@ dm_segment *dm_segment_new(void)
 
 dm_segment *dm_segment_load(const void *data, size_t size, dm_getcoll_fn getcoll, void *ctx)
 {
-    return dm_segment_load_ex(data, size, getcoll, NULL, ctx);
-}
-
-dm_segment *dm_segment_load_ex(const void *data, size_t size, dm_getcoll_fn getcoll, dm_getwave_fn getwave, void *ctx)
-{
-    dm_loadcb cb = { getcoll, getwave, NULL, ctx };
+    dm_loadcb cb = { getcoll, NULL, NULL, ctx };
     return dm_segment_load_cb(data, size, &cb);
 }
 
@@ -1319,9 +1309,6 @@ dm_segment *dm_segment_load_cb(const void *data, size_t size, const dm_loadcb *c
     return s;
 }
 
-/* dmime segment Load of a RIFF WAVE (77313d.. / 77328957 AddWave): one wave track (clock time, config 0x78) with
- * one part on PChannel 0 and one item at 0 lasting the wave's length; the segment's length is that, in reference
- * time (whole milliseconds, IDirectSoundWave's GetLength) */
 /* dmstyle 77409532 (IDirectMusicStyle::GetMotif): the motif's parts sorted again, a segment of the motif's length
  * with a motif track (its repeats, resolution, start and loop from 'mtfs', else no repeats and beat resolution) and,
  * when the motif has a band, a band track with it (physical time -64) */
@@ -1379,6 +1366,9 @@ dm_segment *dm_band_segment(dm_band *b)
     return s;
 }
 
+/* dmime segment Load of a RIFF WAVE (77313d.. / 77328957 AddWave): one wave track (clock time, config 0x78) with
+ * one part on PChannel 0 and one item at 0 lasting the wave's length; the segment's length is that, in reference
+ * time (whole milliseconds, IDirectSoundWave's GetLength) */
 dm_segment *dm_segment_from_wave(dm_wave *w)
 {
     dm_segment *s = calloc(1, sizeof(*s));
@@ -1407,6 +1397,7 @@ dm_segment *dm_segment_from_wave(dm_wave *w)
     return s;
 }
 
+static void dm_markertrack_free(dm_markertrack *T);
 static void free_track(dm_track *t)
 {
     if (!t->data) return;
@@ -1621,7 +1612,7 @@ dm_band *dm_band_copy(const dm_band *b)        /* 77202d94's copy of a band: ins
 }
 /* ------------------------------------------------------------------ the marker track (dmime CMarkerTrack) */
 static void markers_free(dm_marker *m) { while (m) { dm_marker *n = m->next; free(m); m = n; } }
-void dm_markertrack_free(dm_markertrack *T)
+static void dm_markertrack_free(dm_markertrack *T)
 {
     if (!T) return;
     markers_free(T->starts); markers_free(T->plays);

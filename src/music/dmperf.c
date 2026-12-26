@@ -109,10 +109,8 @@ struct dm_perf {
     int closed;                                 /* CloseDown: messages coming back from application tools are freed */
     int inplay;                                 /* +0x110 */
     dm_queue early, nearq, ontime, tmap, thist, notif, tsq;  /* +0x114 .. +0x144 */
-    double lasttempo; mtime_t lasttempo_mt;     /* +0x150 +0x158 */
     rtime_t rtbase;                             /* +0x2f0 */
     rtime_t adjust;                             /* +0x2f8 */
-    rtime_t lastnoteon;                         /* +0x300 */
     rtime_t latfloor;                           /* +0x308 */
     rtime_t horizon;                            /* +0x310 */
     rtime_t bumper;                             /* +0x320 */
@@ -140,8 +138,7 @@ struct dm_perf {
     rtime_t notif_min;                          /* +0xf8 how long delivered notifications are kept */
     void (*notify_cb)(void *ctx); void *notify_ctx;     /* +0xf0 the notification event */
     struct wdl *wdls;                           /* wave downloads (dmime's process-wide list 7732d4f0) */
-    uint32_t rnd, rndapp;                       /* rand() of the transport thread (srand(time) at its start 7730eb7f)
-                                                 * and of the application thread (seed 1) */
+    uint32_t rnd;                               /* rand() of the transport thread (srand(time) at its start 7730eb7f) */
     int apprand;                                /* running in the application thread (PlaySegment) */
     int clk; rtime_t clkoff;                    /* a track playing in clock time (track_play_clock): its offset */
     dm_segstate *playfrom;                      /* PlaySegmentEx's pFrom state, for the play being made */
@@ -412,8 +409,6 @@ static void tempo_add(dm_perf *pf, double tempo, mtime_t mt, rtime_t rt)
     dm_pmsg *e = pm_alloc(pf, 0x48);
     if (!e) return;
     e->hflags = HF_MAGIC;
-    pf->lasttempo_mt = mt;
-    pf->lasttempo = tempo;
     double t = tempo;
     if (!(t <= 1000.0)) t = 1000.0;         /* also NaN */
     else if (t < 1.0) t = 1.0;
@@ -1391,11 +1386,11 @@ static int curve_table(int shape, int i)
     }
 }
 
-/* 773046e6: the value to send now; moves the curve forward (rt 0 = finished) */
 /* the curve's division (idiv): the same quotient but for INT32_MIN / -1, which faults (a file's duration of
  * 0xffffffff with a time far enough out); that one gives INT32_MIN, as the wrapped negation would */
 static int32_t curve_div(int32_t a, int32_t b) { return b == -1 ? (int32_t)(0u - (uint32_t)a) : a / b; }
 
+/* 773046e6: the value to send now; moves the curve forward (rt 0 = finished) */
 static int32_t curve_value(dm_pmsg *p)
 {
     if (p->c_shape != CURVES_LINEAR && p->c_shape != CURVES_EXP && p->c_shape != CURVES_LOG && p->c_shape != CURVES_SINE) {
@@ -1466,7 +1461,6 @@ static int note_out(dm_perf *pf, dm_pmsg *p, rtime_t rt)
     if (t > po->lastpacked) po->lastpacked = t;
     if (!on) return DMUS_S_FREE;
     p->rtlast = rt;
-    pf->lastnoteon = rt;
     if (!(p->flags & PF_LOCKTOREFTIME)) {
         p->mt += p->n_dur;
         if (p->n_dur > 1) p->mt -= 1;
@@ -2290,20 +2284,8 @@ int dm_audiopath_activate(dm_audiopath *ap, int on)
         pf->xprec = pf->appxprec;
         if (pf->fixes & DM_FIX_PATH_OFF) {
             /* collected first: stopping a control state invalidates, which moves states between the lists */
-            dm_segstate *stack[64], **v = stack;
-            int n = 0, cap = 64;
-            for (int k = 0; k < 9; k++)
-                for (dm_segstate *s = pf->lists[k]; s; s = s->lnext) {
-                    if (s->audiopath != ap || !s->canstop) continue;
-                    if (n == cap) {
-                        dm_segstate **nv = v == stack ? malloc((size_t)cap * 2 * sizeof(*v)) : realloc(v, (size_t)cap * 2 * sizeof(*v));
-                        if (!nv) goto full;
-                        if (v == stack) memcpy(nv, stack, sizeof(stack));
-                        v = nv; cap *= 2;
-                    }
-                    v[n++] = s; s->refs++;      /* (held: stopping one may let go of another) */
-                }
-full:
+            int n;
+            dm_segstate *stack[64], **v = path_states(pf, ap, stack, 64, &n);
             for (int i = 0; i < n; i++) { if (v[i]->canstop) dm_perf_stop(pf, NULL, v[i], 0, 0); ss_unref(v[i]); }
             if (v != stack) free(v);
         } else
@@ -2348,7 +2330,6 @@ dm_perf *dm_perf_new(const dm_hostops *ops, void *ctx)
 {
     dm_perf *pf = calloc(1, sizeof(*pf));
     if (!pf) return NULL;
-    pf->rndapp = 1;
     dm_perf_srand(pf);                  /* the transport thread's srand(time(NULL)) (7730eb7f) */
     pf->ops = *ops; pf->ctx = ctx;
     pf->bumper = 500000; pf->bumper_ms = 50; pf->prepare_ms = 1000; pf->period = 10;
@@ -2432,6 +2413,16 @@ void dm_perf_thread_leave(dm_perf *pf, dm_perf_thread *t) { t->apprand = pf->app
 void dm_perf_thread_enter(dm_perf *pf, const dm_perf_thread *t) { pf->apprand = t->apprand; pf->xprec = t->xprec; }
 
 
+/* the PChannels let go of, with what their mergers hold */
+static void blocks_free(dm_perf *pf)
+{
+    while (pf->blocks) {
+        pchblock *b = pf->blocks; pf->blocks = b->next;
+        for (int i = 0; i < 16; i++) for (int k = 0; k < MG_N; k++) mg_reset(&b->e[i].m[k], 0);
+        free(b);
+    }
+}
+
 /* CloseDown (77308c70): every message freed (the states, graphs and audiopaths they name let go), and with them
  * what dmime's lets go of: the tempo map and its history, the time signatures, the notification types and the
  * event, the PChannels (an audiopath made before has none left), where the transport had got to */
@@ -2444,11 +2435,7 @@ void dm_perf_drop_all_messages(dm_perf *pf)
     pf->apptail = NULL;
     free(pf->ntypes); pf->ntypes = NULL; pf->nntypes = 0;
     pf->notify_cb = NULL; pf->notify_ctx = NULL;
-    while (pf->blocks) {
-        pchblock *b = pf->blocks; pf->blocks = b->next;
-        for (int i = 0; i < 16; i++) for (int k = 0; k < MG_N; k++) mg_reset(&b->e[i].m[k], 0);
-        free(b);
-    }
+    blocks_free(pf);
     while (pf->apblocks) { apblock *b = pf->apblocks; pf->apblocks = b->next; free(b); }
     for (dm_audiopath *ap = pf->paths; ap; ap = ap->next) { ap->n = 0; ap->active = 0; ap->dead = 1; }
     pf->nextpch = 0;
@@ -2466,7 +2453,6 @@ void dm_perf_reopen(dm_perf *pf)
     pf->opens++;
     pf->closed = 0;
     pf->latfloor = 0;
-    pf->lastnoteon = 0;
     pf->master = 1.0f;
     pf->ssplaying = NULL; pf->cfgplaying = 0;
     pf->stopped = 1;
@@ -2511,11 +2497,7 @@ void dm_perf_free(dm_perf *pf)
     while (pf->paths) { dm_audiopath *ap = pf->paths; pf->paths = ap->next; graph_drop(pf, ap->graph); free(ap->virt); free(ap->real); free(ap); }
     graph_drop(pf, pf->graph); pf->graph = NULL;
     while (pf->pool) { dm_pmsg *p = pf->pool; pf->pool = p->next; free(p); }
-    while (pf->blocks) {
-        pchblock *b = pf->blocks; pf->blocks = b->next;
-        for (int i = 0; i < 16; i++) for (int k = 0; k < MG_N; k++) mg_reset(&b->e[i].m[k], 0);
-        free(b);
-    }
+    blocks_free(pf);
     free(pf->ports);
     free(pf->ntypes);
     free(pf);
