@@ -180,6 +180,7 @@ static void perf_test(int dx8, char how)
     else hr = IDirectMusicPerformance8_Init(perf, &dm, NULL, GetDesktopWindow());
     P("Init %08lx, the IDirectMusic's references %lu\n", hr, dm ? (IDirectMusic_AddRef(dm), IDirectMusic_Release(dm)) : 0);
     if (how == 'e') P("Activate %08lx\n", activate(1, FALSE));
+    if (FAILED(hr)) return;
     if (how == 'a') {
         DMUS_PORTPARAMS7 pp;
         memset(&pp, 0, sizeof(pp)); pp.dwSize = sizeof(pp);

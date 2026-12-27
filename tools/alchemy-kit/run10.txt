@@ -1,0 +1,125 @@
+# kitrun's list for run10.bat: name | folder | seconds | needs | command (tests/kitrun.c)
+@
+@ Part 1 of 3: ALchemy, on speakers this program makes up (about 6 minutes)
+al-stereo-eax | ALchemy | 290 | dsound.dll | spkprobe.exe stereo eax
+al-51-eax | ALchemy | 290 | dsound.dll | spkprobe.exe 51 eax
+al-quad | ALchemy | 290 | dsound.dll | spkprobe.exe quad
+al-51 | ALchemy | 290 | dsound.dll | spkprobe.exe 51
+al-71 | ALchemy | 290 | dsound.dll | spkprobe.exe 71
+@
+@ Part 2 of 3: Microsoft's DirectMusic, recorded (about 4 minutes; music and clicks are heard)
+ms-act-port | Microsoft | 60 | rec | acttest.exe port
+ms-act-ctl | Microsoft | 60 | rec | acttest.exe ctl
+ms-act-dm | Microsoft | 60 | rec | acttest.exe dm
+ms-act-perf6 | Microsoft | 60 | rec | acttest.exe perf6
+ms-act-perf8 | Microsoft | 60 | rec | acttest.exe perf8
+ms-act-own | Microsoft | 60 | rec | acttest.exe own
+ms-act-early | Microsoft | 60 | rec | acttest.exe early
+ms-act-added | Microsoft | 60 | rec | acttest.exe added
+ms-act-wave | Microsoft | 60 | rec | acttest.exe wave
+ms-act-stall | Microsoft | 60 | rec | acttest.exe stall
+ms-act-stall2 | Microsoft | 60 | rec | acttest.exe stall2
+ms-act-stall3 | Microsoft | 60 | rec | acttest.exe stall3
+ms-act-stall4 | Microsoft | 60 | rec | acttest.exe stall4
+ms-act-same | Microsoft | 60 | rec | acttest.exe same
+@
+@ Part 3 of 3: Microsoft's DirectMusic and DirectSound, call by call (about 20 minutes)
+ms-001 | Microsoft | 240 |  | comtest.exe
+ms-002 | Microsoft | 240 |  | dx6test.exe port
+ms-003 | Microsoft | 240 |  | dx6test.exe buffer
+ms-004 | Microsoft | 240 |  | dx6test.exe play
+ms-005 | Microsoft | 240 |  | dx6test.exe clock
+ms-006 | Microsoft | 240 |  | dx6test.exe dmversion
+ms-007 | Microsoft | 240 |  | dx7test.exe
+ms-008 | Microsoft | 240 |  | dx7test.exe 6
+ms-009 | Microsoft | 240 |  | dx7test.exe 7
+ms-010 | Microsoft | 240 |  | dx7test.exe 8
+ms-011 | Microsoft | 240 |  | dx7test.exe qi
+ms-012 | Microsoft | 240 |  | dx7test.exe noport
+ms-013 | Microsoft | 240 |  | dx7test.exe stopall
+ms-014 | Microsoft | 240 |  | dx7test.exe closed
+ms-015 | Microsoft | 240 |  | dx7test.exe notify
+ms-016 | Microsoft | 240 |  | dx7test.exe initplay
+ms-017 | Microsoft | 240 |  | dx7test.exe stdpath
+ms-018 | Microsoft | 240 |  | dx7test.exe reopen
+ms-019 | Microsoft | 240 |  | dx7test.exe trackplay bells1.sgt fe_hard_04.sgt basic.sgt c1.sgt
+ms-022 | Microsoft | 240 |  | fxtest.exe process
+ms-025 | Microsoft | 240 |  | porttest.exe
+ms-026 | Microsoft | 240 |  | porttest.exe connect
+ms-027 | Microsoft | 240 |  | porttest.exe download
+ms-028 | Microsoft | 240 |  | porttest.exe inst
+ms-029 | Microsoft | 240 |  | primtest.exe
+ms-030 | Microsoft | 240 |  | primtest.exe levels
+ms-031 | Microsoft | 240 |  | primtest.exe api
+ms-032 | Microsoft | 240 |  | primtest.exe secondary
+ms-033 | Microsoft | 240 |  | primtest.exe more
+ms-034 | Microsoft | 240 |  | primtest.exe object
+ms-035 | Microsoft | 240 |  | primtest.exe refs
+ms-037 | Microsoft | 240 |  | scrtest.exe . lang
+ms-038 | Microsoft | 240 |  | scrtest.exe . files
+ms-039 | Microsoft | 240 |  | scrtest.exe . auto
+ms-040 | Microsoft | 240 |  | scrtest.exe . ole
+ms-041 | Microsoft | 240 |  | scrtest.exe . track
+ms-042 | Microsoft | 240 |  | scrtest.exe . ref
+ms-043 | Microsoft | 240 |  | styletest.exe
+ms-044 | Microsoft | 240 |  | stylecom.exe
+ms-045 | Microsoft | 240 |  | cmapcom.exe
+ms-046 | Microsoft | 240 |  | comptest.exe
+ms-047 | Microsoft | 240 |  | comptest.exe shape
+ms-048 | Microsoft | 240 |  | comptest.exe change
+ms-049 | Microsoft | 240 |  | comptest.exe trans
+ms-050 | Microsoft | 240 |  | comptest.exe join
+ms-051 | Microsoft | 240 |  | comptest.exe recomp
+ms-052 | Microsoft | 240 |  | comptest.exe align
+ms-053 | Microsoft | 240 |  | comptest.exe pattrack
+ms-054 | Microsoft | 240 |  | comptest.exe c1.sgt c2.sgt c3.sgt c4.sgt c5.sgt c6.sgt c7.sgt c8.sgt c9.sgt t1.sgt t2.sgt t3.sgt t4.sgt t5.sgt t6.sgt
+ms-055 | Microsoft | 240 |  | theorytest.exe
+ms-056 | Microsoft | 240 |  | trktest.exe container
+ms-057 | Microsoft | 240 |  | trktest.exe lyrics
+ms-058 | Microsoft | 240 |  | trktest.exe trigger
+ms-059 | Microsoft | 240 |  | trktest.exe param
+ms-060 | Microsoft | 600 |  | trktest.exe standalone lyr.sgt basic.sgt bells1.sgt pctl.sgt c1.sgt params.sgt aprim.sgt
+ms-063 | Microsoft | 240 |  | waveloop.exe 0
+ms-064 | Microsoft | 240 |  | waveloop.exe 2
+ms-065 | Microsoft | 240 |  | waveloop.exe inf
+ms-066 | Microsoft | 240 |  | waveloop.exe 3 loop
+ms-067 | Microsoft | 240 |  | waveloop.exe 2 part
+ms-068 | Microsoft | 240 |  | waveloop.exe 0 start
+ms-069 | Microsoft | 240 |  | waveloop.exe 2 start
+ms-070 | Microsoft | 240 |  | waveloop.exe 0 after
+ms-071 | Microsoft | 240 |  | waveloop.exe 1 after
+ms-072 | Microsoft | 240 |  | waveloop.exe 0 self
+ms-073 | Microsoft | 240 |  | waveloop.exe clock 0
+ms-074 | Microsoft | 240 |  | waveloop.exe clock 2
+ms-075 | Microsoft | 240 |  | waveloop.exe clock 2 100 300
+ms-076 | Microsoft | 240 |  | waveloop.exe clock inf 200 400
+ms-077 | Microsoft | 240 |  | segtest.exe set
+ms-078 | Microsoft | 240 |  | segtest.exe clone
+ms-079 | Microsoft | 240 |  | segtest.exe load
+ms-080 | Microsoft | 240 |  | segtest.exe desc
+ms-081 | Microsoft | 240 |  | playtest.exe before .
+ms-082 | Microsoft | 240 |  | playtest.exe past .
+ms-083 | Microsoft | 240 |  | playtest.exe reps .
+ms-084 | Microsoft | 240 |  | playtest.exe queue .
+ms-085 | Microsoft | 240 |  | playtest.exe stopdef .
+ms-086 | Microsoft | 240 |  | playtest.exe pathstop .
+ms-087 | Microsoft | 240 |  | playtest.exe pathfrom .
+ms-088 | Microsoft | 240 |  | playtest.exe params .
+ms-089 | Microsoft | 240 |  | playtest.exe stopmsg .
+ms-090 | Microsoft | 240 |  | playtest.exe usepath .
+ms-091 | Microsoft | 240 |  | clocktest.exe api
+ms-092 | Microsoft | 240 |  | clocktest.exe . clockseg
+ms-093 | Microsoft | 240 |  | clocktest.exe . clockcfg
+ms-095 | Microsoft | 240 |  | edgetest.exe init
+ms-096 | Microsoft | 240 |  | edgetest.exe ports
+ms-097 | Microsoft | 240 |  | edgetest.exe ptrs
+ms-098 | Microsoft | 240 |  | edgetest.exe sendpmsg
+ms-099 | Microsoft | 240 |  | edgetest.exe otherpath
+ms-100 | Microsoft | 240 |  | edgetest.exe retired
+ms-101 | Microsoft | 240 |  | segtest.exe zombie .
+ms-102 | Microsoft | 240 |  | tooltest.exe .
+ms-103 | Microsoft | 240 |  | vertest.exe
+ms-104 | Microsoft | 240 |  | segtest.exe wave
+ms-105 | Microsoft | 240 |  | segtest.exe init
+ms-106 | Microsoft | 240 |  | segtest.exe objects .
+ms-107 | Microsoft | 60 |  | scrtest.exe . lockup

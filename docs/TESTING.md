@@ -97,11 +97,11 @@ These run through `comcmp.sh` too:
 
 | Program | What it compares |
 |---|---|
-| `segtest.exe`, `playtest.exe`, `clocktest.exe`, `edgetest.exe`, `rmidtest.exe` | the [2.2.0 audit](HISTORY.md#the-segment-object-220-audit): the segment object, playing and stopping, clock time, unusual orders, RMID files (`rmidtest`: a prefix without gm.dls) |
+| `segtest.exe` (its top lists the modes), `playtest.exe`, `clocktest.exe`, `edgetest.exe`, `rmidtest.exe` | the [2.2.0 audit](HISTORY.md#the-segment-object-220-audit): the segment object, playing and stopping, clock time, unusual orders, RMID files (`rmidtest`: a prefix without gm.dls) |
 | `waveloop.exe` | [repeats and clock-time segments](HISTORY.md#loops-repeats-and-clock-time-segments-found-with-mutated-files-162-to-220) |
 | `porttest.exe` | [port objects](HISTORY.md#port-objects), the sink, downloads and instruments |
 | `trktest.exe` | [lyrics, triggers](HISTORY.md#lyrics-and-segment-trigger-tracks), parameter control, containers, the loader, [tracks on their own](HISTORY.md#track-objects-on-their-own) |
-| `scrtest.exe <dir>` | scripts: [`lang`, `files`, `ref`](HISTORY.md#scripts-stages-1-and-2-audiovbscript), [`auto`](HISTORY.md#scripts-stage-3-automation-objects), [`ole`, `track`](HISTORY.md#scripts-stage-4-vbscript-jscript-the-script-track); `cycle` is reAL's own |
+| `scrtest.exe <dir>` | scripts: [`lang`, `files`, `ref`](HISTORY.md#scripts-stages-1-and-2-audiovbscript), [`auto`](HISTORY.md#scripts-stage-3-automation-objects), [`ole`, `track`](HISTORY.md#scripts-stage-4-vbscript-jscript-the-script-track); `cycle` and [`lockup`](HISTORY.md#scripts-and-the-loaders-lock-initaudio-wave-files-described-322) are reAL's own |
 | `styletest.exe`, `stylecom.exe` | [styles](HISTORY.md#styles) |
 | `comptest.exe`, `cmapcom.exe`, `theorytest.exe` | [chord maps and the composer](HISTORY.md#chord-maps-and-the-composer) |
 | `vertest.exe` | [a DirectX 6 segment stays one](HISTORY.md#fixes-for-250-and-251-for-300) |
@@ -152,6 +152,9 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
     `dsound.dll`) runs dsfuzz on a Windows PC, under ALchemy's dsound.dll and under reAL's: 600 seeds of plain
     calls, 600 of EAX calls, and the format sweep. `run2.bat` runs ALchemy alone, one seed per process (a crash
     loses one seed); `run3.bat` runs `alprobe.exe` (tests/alprobe.c, DirectSound and EAX case by case) under ALchemy.
+  - `run10.bat` needs no surround speakers: `spkprobe.exe <stereo|quad|51|71> [eax]` gives the dsound.dll next to it an
+    output of its own and measures what each speaker is sent (`tools/spkcmp.py` compares two of its outputs). It also runs
+    the comparison tests under the PC's own DirectMusic and DirectSound; `kitrun.exe` goes through `run10.txt`, the list.
   - `tests/fuzzcmp.py --files ALchemy_ds.txt reAL_ds.txt` compares what comes back.
   - A crash or hang (`DSFUZZ_TIMEOUT`) is printed and ends the batch without a dialog.
 

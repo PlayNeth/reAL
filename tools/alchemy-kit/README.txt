@@ -44,4 +44,10 @@ More passes, if asked for them:
 - run9.bat runs levelprobe.exe clicks: one sample from each of about a hundred directions, what the speakers get
   written to a file for each dsound.dll (a few MB each); then the noise after asking the same DirectSound object for
   headphones. About six minutes, results9.zip.
+- run10.bat needs no surround speakers: spkprobe.exe gives ALchemy a quad, 5.1 and 7.1 output of its own and
+  measures what each speaker is sent, and what EAX does to sounds with 3D off. Then it runs reAL's comparison
+  tests under Microsoft's own DirectMusic and DirectSound, as this Windows has them. The Microsoft folder has to
+  have the tests and no dsound.dll, and the files they play: what tools/sty/cases.py makes, two of them again as
+  bells1.sgt and fe_hard_04.sgt, and tools/mkdls.py's collection as bells.dls and fe_hard.dls. About half an hour,
+  results10.zip.
 Each pass writes its own folder and zip, so running one doesn't touch another's results.
