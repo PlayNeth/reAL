@@ -27,6 +27,7 @@ with Microsoft's DLLs. Its parts can be run by themselves:
 | `tests/san.sh` | the platform independent parts, under AddressSanitizer and UBSan | ALchemy's captures (`REAL_GT`), Microsoft's rules |
 | `tests/a3d.sh` | A3D | Aureal's answers (`tests/a3dtest_*.txt`) |
 | `tests/dsreg.sh` | DirectSound, DirectMusic, waveOut, MIDI and threads, under Wine | what a good run prints (`tests/expected/dsreg.txt`) |
+| `tests/cfgui.sh` | the configurator's Games page, used through its buttons, under Wine | the files it leaves |
 | `tests/move.sh` | the output following the default device, under Wine with PulseAudio | the moves in reAL's log |
 | `tests/regress.sh` | every line of `comcmp.sh` below | Microsoft's DLLs (`tests/expected/regress.txt`: what has to match, and why the others don't) |
 
@@ -159,6 +160,11 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
     and its reverb for every source property of EAX 2, 3 and 4, with distance and cones, every environment, EAX 4's effects
     and slots, Doppler, volumes, many sounds at once and how long a change takes (the parts are listed in the source).
     reAL's half runs under Wine, with `fixes=false` and `resampler=linear`, and `tools/spkcmp.py` compares.
+  - `run12.bat` is the rest of DirectSound: `dsprobe.exe <part> [speakers] [the output's rate]` (sample rates and formats, pitch,
+    how sounds begin, end and loop, distances, cones and the listener, sounds in motion, overload, writing into a playing
+    sound, the cursors, hardware buffers, focus, the primary buffer), and what `run11.bat` left of EAX: `eaxprobe.exe`'s `more2`,
+    `more3`, `kinds` and `glide`, and its other parts on more speakers and at other rates. Speakers: `stereo`, `phones`, `mono`,
+    `surround`, `quad`, `51`, `51side`, `71`, `71wide`.
   - `tests/fuzzcmp.py --files ALchemy_ds.txt reAL_ds.txt` compares what comes back.
   - A crash or hang (`DSFUZZ_TIMEOUT`) is printed and ends the batch without a dialog.
 

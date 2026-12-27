@@ -1,12 +1,16 @@
 /* wocomp - compressed formats through waveOut (reAL's winmm.dll decodes them; Windows' mapper does otherwise).
  * A 441 Hz tone, rising, as mu-law and as IMA ADPCM, two seconds each in eight buffers; what the calls return, when the
  * buffers come back and where the position ends, in each of its units.
- *   wocomp.exe [split | adpcm | pcm]   split: the ADPCM buffers cut at odd places, not at the codec's blocks;
+ *   wocomp.exe [split | adpcm | pcm | codecs]   split: the ADPCM buffers cut at odd places, not at the codec's blocks;
  *                              adpcm: the ADPCM alone;
- *                              pcm: the tone as it is, for comparison */
+ *                              pcm: the tone as it is, for comparison;
+ *                              codecs: in every format this Windows' own codecs make of it (MS ADPCM, A-law, GSM 6.10
+ *                              and the two above) */
 #include <windows.h>
 #include <mmreg.h>
+#include <msacm.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <math.h>
 #include <string.h>
 
@@ -142,6 +146,36 @@ static void reset_and_loop(WAVEFORMATEX *f, unsigned char *data, DWORD bytes)
     CloseHandle(ev);
 }
 
+static void codecs(short *pcm, int frames, int rate)
+{
+    static const struct { WORD tag; const char *name; } c[] = { { 2, "MS ADPCM" }, { 6, "A-law" }, { 7, "mu-law" }, { 0x11, "IMA ADPCM" }, { 0x31, "GSM 6.10" } };
+    WAVEFORMATEX in = { WAVE_FORMAT_PCM, 1, (DWORD)rate, (DWORD)rate * 2, 2, 16, 0 };
+    for (unsigned k = 0; k < sizeof(c) / sizeof(*c); k++) {
+        union { WAVEFORMATEX f; BYTE b[256]; } o;
+        HACMSTREAM h = NULL;
+        DWORD size = 0;
+        memset(&o, 0, sizeof(o));
+        o.f.wFormatTag = c[k].tag;
+        MMRESULT r = acmFormatSuggest(NULL, &in, &o.f, sizeof(o), ACM_FORMATSUGGESTF_WFORMATTAG);
+        if (!r) r = acmStreamOpen(&h, NULL, &in, &o.f, NULL, 0, 0, ACM_STREAMOPENF_NONREALTIME);
+        if (!r) r = acmStreamSize(h, (DWORD)frames * 2, &size, ACM_STREAMSIZEF_SOURCE);
+        if (r) { printf("%s: no codec makes it here (%u)\n", c[k].name, r); if (h) acmStreamClose(h, 0); continue; }
+        ACMSTREAMHEADER a;
+        memset(&a, 0, sizeof(a));
+        a.cbStruct = sizeof(a);
+        a.pbSrc = (BYTE *)pcm; a.cbSrcLength = (DWORD)frames * 2;
+        a.pbDst = calloc(1, size); a.cbDstLength = size;
+        r = acmStreamPrepareHeader(h, &a, 0);
+        if (!r) r = acmStreamConvert(h, &a, ACM_STREAMCONVERTF_BLOCKALIGN);
+        printf("%s: %lu Hz, blocks of %u, %lu bytes a second, %u more in its format; %lu bytes (%u)\n", c[k].name, (unsigned long)o.f.nSamplesPerSec,
+               o.f.nBlockAlign, (unsigned long)o.f.nAvgBytesPerSec, o.f.cbSize, (unsigned long)a.cbDstLengthUsed, r);
+        if (!r) play(c[k].name, &o.f, a.pbDst, a.cbDstLengthUsed, 0);
+        acmStreamUnprepareHeader(h, &a, 0);
+        acmStreamClose(h, 0);
+        free(a.pbDst);
+    }
+}
+
 int main(int argc, char **argv)
 {
     const int split = argc > 1 && !strcmp(argv[1], "split");
@@ -153,6 +187,11 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "pcm")) {
         WAVEFORMATEX fp = { WAVE_FORMAT_PCM, 1, RATE, RATE * 2, 2, 16, 0 };
         play("PCM", &fp, (unsigned char *)pcm, RATE * SECS * 2, 0);
+        printf("== %d failure(s)\n", fails);
+        return fails != 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "codecs")) {
+        codecs(pcm, RATE * SECS, RATE);
         printf("== %d failure(s)\n", fails);
         return fails != 0;
     }

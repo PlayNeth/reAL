@@ -1,0 +1,50 @@
+# kitrun's list for run12.bat: name | folder | seconds | needs | command (tests/kitrun.c)
+@
+@ Part 1 of 4: DirectSound under ALchemy (about 30 minutes)
+al-ds-misc | ALchemy | 620 | dsound.dll | dsprobe.exe misc stereo
+al-ds-places | ALchemy | 620 | dsound.dll | dsprobe.exe places stereo
+al-ds-rates | ALchemy | 620 | dsound.dll | dsprobe.exe rates stereo
+al-ds-formats | ALchemy | 620 | dsound.dll | dsprobe.exe formats stereo
+al-ds-pitch | ALchemy | 620 | dsound.dll | dsprobe.exe pitch stereo
+al-ds-ends | ALchemy | 620 | dsound.dll | dsprobe.exe ends stereo
+al-ds-moves | ALchemy | 620 | dsound.dll | dsprobe.exe moves stereo
+al-ds-loud | ALchemy | 620 | dsound.dll | dsprobe.exe loud stereo
+al-ds-stream | ALchemy | 620 | dsound.dll | dsprobe.exe stream stereo
+al-ds-cursors | ALchemy | 620 | dsound.dll | dsprobe.exe cursors stereo
+al-ds-out-44100 | ALchemy | 620 | dsound.dll | dsprobe.exe out stereo 44100
+al-ds-out-96000 | ALchemy | 620 | dsound.dll | dsprobe.exe out stereo 96000
+al-ds-out-192000 | ALchemy | 620 | dsound.dll | dsprobe.exe out stereo 192000
+al-ds-places-51 | ALchemy | 620 | dsound.dll | dsprobe.exe places 51
+al-ds-moves-51 | ALchemy | 620 | dsound.dll | dsprobe.exe moves 51
+al-spk-mono | ALchemy | 620 | dsound.dll | spkprobe.exe mono
+al-spk-surround | ALchemy | 620 | dsound.dll | spkprobe.exe surround
+al-spk-51side | ALchemy | 620 | dsound.dll | spkprobe.exe 51side
+al-spk-71wide | ALchemy | 620 | dsound.dll | spkprobe.exe 71wide
+al-ds-out-phones | ALchemy | 620 | dsound.dll | dsprobe.exe out phones
+@
+@ Part 2 of 4: EAX under ALchemy, what run11.bat left out (about 45 minutes)
+al-eax-kinds | ALchemy | 620 | dsound.dll | eaxprobe.exe kinds stereo
+al-eax-more3 | ALchemy | 620 | dsound.dll | eaxprobe.exe more3 stereo
+al-eax-more2 | ALchemy | 620 | dsound.dll | eaxprobe.exe more2 stereo
+al-eax-glide | ALchemy | 620 | dsound.dll | eaxprobe.exe glide stereo
+al-eax-env3-51 | ALchemy | 620 | dsound.dll | eaxprobe.exe env3 51
+al-eax-env3-71 | ALchemy | 620 | dsound.dll | eaxprobe.exe env3 71
+al-eax-env3-quad | ALchemy | 620 | dsound.dll | eaxprobe.exe env3 quad
+al-eax-env1-51 | ALchemy | 620 | dsound.dll | eaxprobe.exe env1 51
+al-eax-more3-51 | ALchemy | 620 | dsound.dll | eaxprobe.exe more3 51
+al-eax-eax3-51 | ALchemy | 620 | dsound.dll | eaxprobe.exe eax3 51
+al-eax-fx-51 | ALchemy | 620 | dsound.dll | eaxprobe.exe fx 51
+al-eax-slots-71 | ALchemy | 620 | dsound.dll | eaxprobe.exe slots 71
+al-eax-env3-51side | ALchemy | 620 | dsound.dll | eaxprobe.exe env3 51side
+al-eax-env3-44100 | ALchemy | 620 | dsound.dll | eaxprobe.exe env3 stereo 44100
+@
+@ Part 3 of 4: reAL, for what depends on this PC's timing (about 8 minutes)
+re-ds-cursors | reAL | 620 | dsound.dll | dsprobe.exe cursors stereo
+re-ds-stream | reAL | 620 | dsound.dll | dsprobe.exe stream stereo
+re-ds-moves | reAL | 620 | dsound.dll | dsprobe.exe moves stereo
+re-ds-loud | reAL | 620 | dsound.dll | dsprobe.exe loud stereo
+re-ds-ends | reAL | 620 | dsound.dll | dsprobe.exe ends stereo
+@
+@ Part 4 of 4: compressed waveOut through reAL (a minute; tones are heard)
+wo-wocomp-codecs | reAL-waveOut | 90 | rec | wocomp.exe codecs
+wo-wocomp | reAL-waveOut | 90 | rec | wocomp.exe

@@ -1,16 +1,20 @@
 /* eaxprobe - EAX as it is heard: what a dsound.dll plays for each property, through an output of this program's own
  * (spkout.h), so that ALchemy's and reAL's can be compared case by case (tools/spkcmp.py).
- *   eaxprobe.exe <part> [stereo|quad|51|71]
+ *   eaxprobe.exe <part> [stereo|phones|mono|surround|quad|51|51side|71|71wide] [the output's rate]
  *     eax2 | eax3 | eax4  a source's properties, distance and cone: the direct path alone, then the reverb alone
  *     env1 | env2 | env3  every environment: a burst of noise, then the reverb 0.3, 0.5, 0.75, 1, 1.25 and 1.5 s after it began
+ *     more2 | more3       the reverb properties env2 and env3 leave out
+ *     kinds               which buffers are heard in the reverb: 2D and 3D, channels, software and hardware
+ *     glide               a tone as EAX's properties change every 10 ms, and as the room does
  *     fx                  EAX 4's effects in a slot: noise by octaves, a tone's two strongest frequencies, a click's echoes
  *     slots               EAX 4's sends, slot volumes, the context and the primary slot
  *     doppler             a tone's frequency as sounds and the listener move, and at other rates
  *     mix                 volumes, pan, 3D volume; many sounds at once
  *     steps               how long a change of level takes to be heard, and what a sound's start and end look like
- * Each part is one process: the EAX version a game used first counts for the rest.  tools/alchemy-kit's run11.bat runs it. */
-#define CAPTURE (3 * RATE)
+ * Each part is one process: the EAX version a game used first counts for the rest.  tools/alchemy-kit's run11.bat and run12.bat run it. */
+#define CAPTURE (9 * RATE)
 #include "spkout.h"
+#include "spkmore.h"
 
 DEFINE_GUID(E1L, 0x4a4e6fc1, 0xc341, 0x11d1, 0xb7, 0x3a, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00);
 DEFINE_GUID(E1B, 0x4a4e6fc0, 0xc341, 0x11d1, 0xb7, 0x3a, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00);
@@ -30,133 +34,11 @@ static const GUID FX_REVERB = { 0x0cf95c8f, 0xa3cc, 0x4849, { 0xb0, 0xb6, 0x83, 
 
 /* (a case's name, with what is added to it, has 44 characters: spkcmp.py's column) */
 
-/* ------------------------------------------------------------------ sounds */
-enum { NOISE, TONE, CLICK, BURST };
-typedef struct { IDirectSoundBuffer *b; IDirectSound3DBuffer *d; IKsPropertySet *ks; } snd;
-static snd sound(int kind, double hz, DWORD flags)
-{
-    snd s = { 0 };
-    WAVEFORMATEX f = { WAVE_FORMAT_PCM, 1, RATE, RATE * 2, 2, 16, 0 };
-    /* (a tone goes round whole; a burst or a click plays once) */
-    const DWORD n = kind == TONE ? RATE : LOOP;
-    DSBUFFERDESC bd = { sizeof(bd), flags | DSBCAPS_CTRLVOLUME | DSBCAPS_GLOBALFOCUS | DSBCAPS_LOCSOFTWARE, n * 2, 0, &f, { 0 } };
-    HRESULT hr = IDirectSound8_CreateSoundBuffer(s_ds, &bd, &s.b, NULL);
-    void *p; DWORD len;
-    if (!s.b || FAILED(IDirectSoundBuffer_Lock(s.b, 0, 0, &p, &len, NULL, NULL, DSBLOCK_ENTIREBUFFER))) {
-        P("no buffer: %08lx\n", hr); ExitProcess(1);
-    }
-    short *q = p;
-    unsigned seed = 4711;
-    double b0 = 0, b1 = 0, b2 = 0;
-    for (DWORD i = 0; i < n; i++) {
-        double v = 0;
-        if (kind == TONE) v = 0.25 * sin(2 * 3.14159265358979 * hz * i / RATE);
-        else if (kind == CLICK) v = i == 0 ? 0.9 : 0;
-        else {
-            seed = seed * 1103515245u + 12345u;
-            const double w = ((seed >> 8) & 0xffff) / 32768.0 - 1.0;
-            b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913;
-            v = (b0 + b1 + b2 + w * 0.1848) * 0.1;
-        }
-        q[i] = (short)((v > 0.99 ? 0.99 : v < -0.99 ? -0.99 : v) * 32767.0);
-    }
-    IDirectSoundBuffer_Unlock(s.b, p, len, NULL, 0);
-    if (flags & DSBCAPS_CTRL3D) {
-        IDirectSoundBuffer_QueryInterface(s.b, &IID_IDirectSound3DBuffer, (void **)&s.d);
-        IDirectSoundBuffer_QueryInterface(s.b, &IID_IKsPropertySet, (void **)&s.ks);
-        if (!s.d || !s.ks) { P("no 3D or no property set\n"); ExitProcess(1); }
-        place(s.d, 0, 0, 1);
-    }
-    return s;
-}
-static void drop(snd *s)
-{
-    IDirectSoundBuffer_Stop(s->b);
-    if (s->ks) IKsPropertySet_Release(s->ks);
-    if (s->d) IDirectSound3DBuffer_Release(s->d);
-    IDirectSoundBuffer_Release(s->b);
-}
 static IDirectSound3DListener *s_l;
 static HRESULT set(snd *s, const GUID *g, DWORD id, const void *v, DWORD n) { return IKsPropertySet_Set(s->ks, g, id, NULL, 0, (void *)v, n); }
 static HRESULT seti(snd *s, const GUID *g, DWORD id, LONG v) { return set(s, g, id, &v, 4); }
 static HRESULT setf(snd *s, const GUID *g, DWORD id, float v) { return set(s, g, id, &v, 4); }
 
-/* ------------------------------------------------------------------ more measurements */
-static void line(const double v[MAXCH][3])
-{
-    for (int c = 0; c < s_ch; c++) P(" %s %6.1f %6.1f %6.1f", s_names[c], v[c][0], v[c][1], v[c][2]);
-    P("\n");
-}
-#define FFTN 32768
-static double s_re[FFTN], s_im[FFTN], s_pw[MAXCH][FFTN / 2];
-static void fft(void)
-{
-    for (int i = 1, j = 0; i < FFTN; i++) {
-        int bit = FFTN >> 1;
-        for (; j & bit; bit >>= 1) j ^= bit;
-        j ^= bit;
-        if (i < j) { double t = s_re[i]; s_re[i] = s_re[j]; s_re[j] = t; }
-    }
-    memset(s_im, 0, sizeof(s_im));
-    for (int len = 2; len <= FFTN; len <<= 1) {
-        const double a = -2 * 3.14159265358979 / len;
-        for (int k = 0; k < len / 2; k++) {
-            const double wr = cos(a * k), wi = sin(a * k);
-            for (int i = k; i < FFTN; i += len) {
-                const int j = i + len / 2;
-                const double tr = s_re[j] * wr - s_im[j] * wi, ti = s_re[j] * wi + s_im[j] * wr;
-                s_re[j] = s_re[i] - tr; s_im[j] = s_im[i] - ti; s_re[i] += tr; s_im[i] += ti;
-            }
-        }
-    }
-}
-static void spectrum(const char *what)  /* `what` captured: each speaker's power by bin, averaged over the time there is */
-{
-    capture(FFTN * 3);
-    captured(what);
-    memset(s_pw, 0, sizeof(s_pw));
-    for (int c = 0; c < s_ch; c++) for (int part = 0; part < 5; part++) {
-        for (int i = 0; i < FFTN; i++) s_re[i] = o.cap[part * FFTN / 2 + i][c] * (0.5 - 0.5 * cos(2 * 3.14159265358979 * i / FFTN));
-        fft();
-        /* (scaled so that the bins of a sound add up to its mean square) */
-        for (int k = 1; k < FFTN / 2; k++) s_pw[c][k] += 2 * (s_re[k] * s_re[k] + s_im[k] * s_im[k]) / ((double)FFTN * FFTN * 0.375 * 5);
-    }
-}
-static void octaves(const char *what)   /* three lines: 63..250, 500..2000 and 4000..16000 Hz */
-{
-    char w[64];
-    double v[MAXCH][3];
-    snprintf(w, sizeof(w), "%s, 63-250", what);
-    spectrum(w);
-    for (int part = 0; part < 3; part++) {
-        for (int c = 0; c < s_ch; c++) for (int k = 0; k < 3; k++) {
-            const double mid = 62.5 * (1 << (3 * part + k)), bin = (double)RATE / FFTN;
-            double sum = 0;
-            for (int i = (int)(mid / 1.41421356 / bin); i < (int)(mid * 1.41421356 / bin) && i < FFTN / 2; i++) sum += s_pw[c][i];
-            v[c][k] = db(sum);
-        }
-        if (part) { snprintf(w, sizeof(w), "%s, %s", what, part == 1 ? "500-2000" : "4000-16000"); P("%-44s", w); }
-        line(v);
-    }
-}
-static void peaks(const char *what)     /* the two strongest frequencies (Hz) with the first one's level between */
-{
-    double v[MAXCH][3];
-    spectrum(what);
-    for (int c = 0; c < s_ch; c++) {
-        double *p = s_pw[c];
-        for (int k = 0; k < 2; k++) {
-            int at = 3;
-            for (int i = 3; i < FFTN / 2 - 3; i++) if (p[i] > p[at]) at = i;
-            double sum = 0, mom = 0;
-            for (int i = at - 3; i <= at + 3; i++) { sum += p[i]; mom += p[i] * i; }
-            if (!k) v[c][1] = db(sum);
-            v[c][2 * k] = sum > 1e-9 ? mom / sum * RATE / FFTN : 0;
-            for (int i = at - 12; i <= at + 12; i++) if (i >= 0 && i < FFTN / 2) p[i] = 0;
-        }
-    }
-    line(v);
-}
 /* a sound played once from its beginning; six windows, in ms after it is first heard, on two lines */
 static void shot(snd *s, const char *what, const int at[6], int width, int seconds10)
 {
@@ -164,7 +46,7 @@ static void shot(snd *s, const char *what, const int at[6], int width, int secon
     double v[MAXCH][3];
     IDirectSoundBuffer_Stop(s->b);
     IDirectSoundBuffer_SetCurrentPosition(s->b, 0);
-    capture((UINT32)(RATE / 10 * seconds10));
+    capture((UINT32)(s_rate / 10 * seconds10));
     Sleep(20);
     IDirectSoundBuffer_Play(s->b, 0, 0, 0);
     snprintf(w, sizeof(w), "%s, %d-%d", what, at[0], at[2]);
@@ -174,7 +56,7 @@ static void shot(snd *s, const char *what, const int at[6], int width, int secon
     for (int half = 0; half < 2; half++) {
         for (int c = 0; c < s_ch; c++) for (int k = 0; k < 3; k++) {
             double sum = 0;
-            const UINT32 a = on + (UINT32)(at[3 * half + k] * RATE / 1000), n = (UINT32)(width * RATE / 1000);
+            const UINT32 a = on + (UINT32)(at[3 * half + k] * (s_rate / 1000.0)), n = (UINT32)(width * (s_rate / 1000.0));
             for (UINT32 i = a; i < a + n && i < o.capn; i++) sum += (double)o.cap[i][c] * o.cap[i][c];
             v[c][k] = a + n <= o.capn ? db(sum / n) : -200;
         }
@@ -375,6 +257,135 @@ static void environments(int ver)
     drop(&s); drop(&k);
 }
 
+/* room 5 with one or two properties changed: the same syntax as a source's case, l alone */
+static void more(int ver)
+{
+    static const tcase t2[] = {
+        { "nothing", "" }, { "room -30", "l2=-3000" }, { "room HF -30", "l3=-3000" }, { "reflections +10", "l7=1000" }, { "reflections -100", "l7=-10000" },
+        { "reverb +10", "l9=1000" }, { "reverb -100", "l9=-10000" }, { "both -100", "l7=-10000 l9=-10000" }, { "flags 0, size 50", "l15=0 l12~50" },
+        { "flags 0, size 2", "l15=0 l12~2" }, { "no HF limit, air -10", "l15=31 l14~-10" }, { "HF limit, air -10", "l15=63 l14~-10" },
+        { "decay 0.1", "l5~0.1" }, { "decay 20", "l5~20" }, { "reflections delay 0", "l8~0" }, { "reverb delay 0", "l10~0" }, { "size 1", "l12~1" }, { "size 100", "l12~100" },
+        { "diffusion 0.5", "l13~0.5" }, { "decay HF 0.5, decay 5", "l5~5 l6~0.5" },
+    };
+    static const tcase t3[] = {
+        { "nothing", "" }, { "room -30", "l5=-3000" }, { "room HF -30", "l6=-3000" }, { "room LF -30", "l7=-3000" }, { "reflections +10", "l11=1000" },
+        { "reflections -100", "l11=-10000" }, { "reverb +10", "l14=1000" }, { "reverb -100", "l14=-10000" }, { "both -100", "l11=-10000 l14=-10000" },
+        { "reflections right", "l13>1" }, { "reflections half right", "l13>0.5" }, { "reflections left", "l13>-1" }, { "reverb right", "l16>1" },
+        { "reverb half right", "l16>0.5" }, { "both left", "l13>-1 l16>-1" }, { "echo 0.075, depth 1", "l17~0.075 l18~1" }, { "echo 0.25, depth 0.5", "l17~0.25 l18~0.5" },
+        { "modulation 0.04, depth 1", "l19~0.04 l20~1" }, { "modulation 4, depth 0.5", "l19~4 l20~0.5" }, { "flags 0, size 50", "l25=0 l3~50" },
+        { "flags 0, size 2", "l25=0 l3~2" }, { "no HF limit, air -10", "l25=31 l21~-10" }, { "HF limit, air -10", "l25=63 l21~-10" }, { "decay LF 2", "l10~2" },
+        { "decay 0.1", "l8~0.1" }, { "decay 20", "l8~20" }, { "reflections delay 0", "l12~0" }, { "reverb delay 0", "l15~0" }, { "size 1", "l3~1" },
+        { "size 100", "l3~100" }, { "diffusion 0.5", "l4~0.5" }, { "HF reference 20000", "l22~20000 l9~0.3" }, { "LF reference 20", "l23~20 l10~0.2" },
+    };
+    static const int at[6] = { 300, 500, 750, 1000, 1250, 1450 }, near_[6] = { 0, 20, 40, 70, 110, 160 };
+    const tcase *t = ver == 2 ? t2 : t3;
+    const int n = (int)(ver == 2 ? sizeof(t2) / sizeof(*t2) : sizeof(t3) / sizeof(*t3));
+    const GUID *g = ver == 2 ? &E2L : &E3L, *gb = ver == 2 ? &E2B : &E3B;
+    const DWORD env = ver == 2 ? 11 : 2, decay = ver == 2 ? 5 : 8, direct = ver == 2 ? 2 : 5;
+    snd s = sound(BURST, 0, DSBCAPS_CTRL3D);
+    char w[64];
+    for (int k = 0; k < n; k++) {
+        /* (the room before made short first, so that nothing of it is left) */
+        setf(&s, g, decay, 0.1f); Sleep(1500);
+        seti(&s, g, env, 5);
+        seti(&s, gb, direct, -10000);
+        const HRESULT hr = apply(&s, ver, t[k].set);
+        Sleep(700);
+        snprintf(w, sizeof(w), "5: %s%s", t[k].name, FAILED(hr) ? " (refused)" : "");
+        shot(&s, w, at, 50, 18);
+        snprintf(w, sizeof(w), "5: %s, begins", t[k].name);
+        setf(&s, g, decay, 0.1f); Sleep(1500);
+        seti(&s, g, env, 5); apply(&s, ver, t[k].set); Sleep(700);
+        shot(&s, w, near_, 20, 6);
+    }
+    drop(&s);
+}
+static void kinds(void)
+{
+    static const struct { const char *name; DWORD flags; int ch; DWORD rate; int bits, off; } k[] = {
+        { "2D mono", 0, 1, RATE, 16, 0 }, { "2D stereo", 0, 2, RATE, 16, 0 }, { "3D mono", DSBCAPS_CTRL3D, 1, RATE, 16, 0 },
+        { "3D stereo", DSBCAPS_CTRL3D, 2, RATE, 16, 0 }, { "3D mono, 11025/8", DSBCAPS_CTRL3D, 1, 11025, 8, 0 },
+        { "3D mono, 3D off", DSBCAPS_CTRL3D, 1, RATE, 16, 1 }, { "3D stereo, 3D off", DSBCAPS_CTRL3D, 2, RATE, 16, 1 },
+        { "3D mono, relative", DSBCAPS_CTRL3D, 1, RATE, 16, 2 },
+    };
+    char w[64];
+    HRESULT hr;
+    snd l = sound(NOISE, 0, DSBCAPS_CTRL3D);
+    for (int ver = 1; ver < 4; ver++) {
+        if (ver == 1) seti(&l, &E1L, 1, 5); else if (ver == 2) seti(&l, &E2L, 11, 5); else seti(&l, &E3L, 2, 5);
+        for (unsigned i = 0; i < sizeof(k) / sizeof(*k); i++) for (int quiet = 0; quiet < 2; quiet++) {
+            snd s = sound_as(NOISE, 0, k[i].flags, k[i].rate, k[i].ch, k[i].bits, k[i].rate / 4, 0, &hr);
+            if (!s.b) { P("%s: not made, %08lx\n", k[i].name, hr); continue; }
+            if (s.d && k[i].off) IDirectSound3DBuffer_SetMode(s.d, k[i].off == 1 ? DS3DMODE_DISABLE : DS3DMODE_HEADRELATIVE, DS3D_IMMEDIATE);
+            if (s.d) place(s.d, 45, 0, 2);
+            if (quiet) {                /* (the reverb alone, where the version has a way to it) */
+                if (!s.ks || ver == 1) { drop(&s); continue; }
+                seti(&s, ver == 2 ? &E2B : &E3B, ver == 2 ? 2 : 5, -10000);
+            }
+            IDirectSoundBuffer_Play(s.b, 0, 0, DSBPLAY_LOOPING);
+            Sleep(3500);
+            snprintf(w, sizeof(w), "EAX %d, %s%s", ver, k[i].name, quiet ? ", wet" : "");
+            octaves(w);
+            drop(&s);
+            Sleep(2500);
+        }
+    }
+    drop(&l);
+}
+static volatile LONG s_stop;
+static int s_what;
+static DWORD WINAPI changer(LPVOID p)
+{
+    snd *s = p;
+    LARGE_INTEGER f, t0, t;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t0);
+    timeBeginPeriod(1);
+    for (int n = 0; !s_stop; n++) {
+        const double every = s_what >= 7 ? 0.5 : 0.01;
+        for (;;) { QueryPerformanceCounter(&t); if ((double)(t.QuadPart - t0.QuadPart) / f.QuadPart >= n * every || s_stop) break; Sleep(1); }
+        const double tri = fabs(fmod((double)(t.QuadPart - t0.QuadPart) / f.QuadPart, 2.0) - 1.0);
+        switch (s_what) {
+        case 0: seti(s, &E3B, 11, (LONG)(-4000 * tri)); break;
+        case 1: seti(s, &E3B, 9, (LONG)(-4000 * tri)); break;
+        case 2: seti(s, &E3B, 6, (LONG)(-6000 * tri)); break;
+        case 3: seti(s, &E3B, 5, (LONG)(-3000 * tri)); break;
+        case 4: seti(s, &E3B, 7, (LONG)(-3000 * tri)); break;
+        case 5: seti(s, &E3L, 5, (LONG)(-3000 * tri)); break;
+        case 6: setf(s, &E3L, 8, (float)(1 + 2 * tri)); break;
+        case 7: seti(s, &E3L, 2, n & 1 ? 5 : 6); break;
+        case 8: seti(s, &E3L, 2, n & 1 ? 5 : 0); break;
+        }
+    }
+    timeEndPeriod(1);
+    return 0;
+}
+static void glide(void)
+{
+    static const char *name[] = { "still", "occlusion 0 to -40", "obstruction 0 to -40", "direct HF 0 to -60", "direct 0 to -30", "room 0 to -30", "the listener's room 0 to -30",
+                                  "decay 1 to 3", "rooms 5 and 6 in turn", "rooms 5 and 0 in turn" };
+    static const double hz[] = { 200, 1000, 5000 };
+    char w[64];
+    for (int f = 0; f < 3; f++) for (int k = 0; k < 10; k++) for (int wet = 0; wet < 2; wet++) {
+        snd s = sound(TONE, hz[f], DSBCAPS_CTRL3D);
+        if (wet ? k == 4 : k > 4) { drop(&s); continue; }
+        seti(&s, &E3L, 2, 5);
+        seti(&s, &E3L, 5, wet ? 0 : -10000);
+        if (wet) seti(&s, &E3B, 5, -10000);
+        IDirectSoundBuffer_Play(s.b, 0, 0, DSBPLAY_LOOPING);
+        s_what = k - 1; s_stop = 0;
+        Sleep(1200);
+        HANDLE h = k ? CreateThread(NULL, 0, changer, &s, 0, NULL) : NULL;
+        Sleep(600);
+        snprintf(w, sizeof(w), "%g Hz%s, %s", hz[f], wet ? ", wet" : "", name[k]);
+        clean(w);
+        s_stop = 1;
+        if (h) { WaitForSingleObject(h, 2000); CloseHandle(h); }
+        drop(&s);
+        Sleep(300);
+    }
+}
+
 /* ------------------------------------------------------------------ EAX 4's effects and slots */
 static void send_to(snd *s, int a, int b)       /* the source to slots a and b alone, nothing direct */
 {
@@ -550,25 +561,6 @@ static void levels(void)
         Sleep(300);
     }
 }
-/* the level before (dB), ms from 10% to 90% of the change, the level after */
-static void step(const char *what)
-{
-    double v[MAXCH][3];
-    captured(what);
-    enum { W = 48 };                    /* (a period of the tone) */
-    static double e[CAPTURE / W];
-    const int n = (int)(o.capn / W);
-    for (int c = 0; c < s_ch; c++) {
-        for (int k = 0; k < n; k++) { double sum = 0; for (int i = 0; i < W; i++) sum += (double)o.cap[k * W + i][c] * o.cap[k * W + i][c]; e[k] = sqrt(sum / W); }
-        double a = 0, b = 0;
-        for (int k = 0; k < 40; k++) { a += e[k] / 40; b += e[n - 1 - k] / 40; }
-        int from = 0, to = 0;
-        for (int k = 0; k < n && !from; k++) if (fabs(e[k] - a) > 0.1 * fabs(b - a)) from = k + 1;
-        for (int k = n - 1; k >= 0 && !to; k--) if (fabs(e[k] - b) > 0.1 * fabs(b - a)) to = k + 1;
-        v[c][0] = db(a * a); v[c][1] = fabs(b - a) > 1e-4 && to >= from ? to - from + 1 : 0; v[c][2] = db(b * b);
-    }
-    line(v);
-}
 static void steps(void)
 {
     snd s = sound(TONE, 1000, 0), d = sound(TONE, 1000, DSBCAPS_CTRL3D);
@@ -597,14 +589,17 @@ int main(int argc, char **argv)
         { "eax2", source_cases, NULL, 2 }, { "eax3", source_cases, NULL, 3 }, { "eax4", source_cases, NULL, 4 },
         { "env1", environments, NULL, 1 }, { "env2", environments, NULL, 2 }, { "env3", environments, NULL, 3 },
         { "fx", NULL, effects, 0 }, { "slots", NULL, slot_cases, 0 }, { "doppler", NULL, doppler, 0 }, { "mix", NULL, levels, 0 },
-        { "steps", NULL, steps, 0 },
+        { "steps", NULL, steps, 0 }, { "more2", more, NULL, 2 }, { "more3", more, NULL, 3 }, { "kinds", NULL, kinds, 0 }, { "glide", NULL, glide, 0 },
     };
     unsigned k = 0;
     while (k < sizeof(part) / sizeof(*part) && (argc < 2 || strcmp(argv[1], part[k].name))) k++;
-    if (k == sizeof(part) / sizeof(*part) || !layout(argc > 2 ? argv[2] : "stereo")) {
-        P("eaxprobe <eax2|eax3|eax4|env1|env2|env3|fx|slots|doppler|mix|steps> [stereo|quad|51|71]\n"); return 2;
+    if (argc > 3) s_rate = atoi(argv[3]);
+    if (k == sizeof(part) / sizeof(*part) || !layout(argc > 2 ? argv[2] : "stereo") || s_rate < 8000 || s_rate > 192000) {
+        P("eaxprobe <eax2|eax3|eax4|env1|env2|env3|more2|more3|kinds|glide|fx|slots|doppler|mix|steps> [speakers] [rate]\n"); return 2;
     }
-    P("eaxprobe %s %s\n", argv[1], argc > 2 ? argv[2] : "stereo");
+    P("eaxprobe %s %s", argv[1], argc > 2 ? argv[2] : "stereo");
+    if (s_rate != RATE) P(" %d", s_rate);
+    P("\n");
     if (!begin(600)) return 1;
     DSBUFFERDESC pd = { sizeof(pd), DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRL3D, 0, 0, NULL, { 0 } };
     IDirectSoundBuffer *prim = NULL;

@@ -37,6 +37,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
 - [Configurator and ini files](#configurator-and-ini-files)
   - [reALcfg.exe](#realcfgexe)
     - [Games page](#games-page)
+    - [Where a game's settings are kept, and known games (3.3.0)](#where-a-games-settings-are-kept-and-known-games-330)
     - [Sound, reDM and reAL pages](#sound-redm-and-real-pages)
     - [COM registrations and the manifest](#com-registrations-and-the-manifest)
     - [Looks, resources, scaling and tests](#looks-resources-scaling-and-tests)
@@ -125,6 +126,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [Scripts and the loader's lock, InitAudio, wave files described (3.2.2)](#scripts-and-the-loaders-lock-initaudio-wave-files-described-322)
   - [ALchemy on four speakers and more, and its treble filter (3.2.2)](#alchemy-on-four-speakers-and-more-and-its-treble-filter-322)
   - [EAX as it is heard (3.2.2)](#eax-as-it-is-heard-322)
+  - [The mixer in parts (3.3.0)](#the-mixer-in-parts-330)
 - [What was agreed to remain](#what-was-agreed-to-remain)
 
 ## Output, mixer and resamplers
@@ -723,6 +725,21 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
     DLLs carry as well: Wine answers a version query for a file named `dsound.dll` with its own DLL's. A reAL from
     before 2.0 is known as reAL (by `reAL_winmm_bind`, or `reAL.ini` for one before 1.7.1) without its version.
 
+#### Where a game's settings are kept, and known games (3.3.0)
+
+- "Kept in": the `reAL.ini` of the game's folder, as before, or a `[game.exe]` section of the user's own file, for a folder
+  that needs an administrator to write. The page shows what is in either (the folder's wins, as in reAL). Saving keeps
+  them in one place: written there first, then taken out of the other. A game with none yet starts with its folder, or with
+  the user's file where the folder can't be written. A section goes by the exe's name, so it holds for every game whose
+  exe has that name; the page says so when the list has another. Keys in the section that the page has no field for stay, and
+  are shown read-only. An exe whose name reAL couldn't find as a section (letters outside the code page, a `]`) has its folder only.
+- "Fill in what it needs" shows for a game known to need something: `s_known` in `config/reALcfg.c`, only what was found with
+  the game itself. It fills in the fields and the `winmm.dll` box; nothing is written until Save and Install.
+  - Nerf Arena Blast (`nerf.exe`): `a3d=true`, `resampler=linear`, `winmm.dll`.
+  - Unreal (`Unreal.exe` with `Galaxy.dll` beside it): `a3d=true`, `winmm.dll`. Its A3D plays with `Use3dHardware=True`.
+  - Pajama Sam 2 (`PAJAMA2.HE0` beside it, whatever the exe): `winmm.dll`.
+- `tests/cfgui.c` (`tests/cfgui.sh`, in the suite) uses the page through its buttons with made-up games.
+
 #### Sound, reDM and reAL pages
 
 - Sound, reDM and reAL pages: every key of `reAL.ini` (A3D's two since 3.2.0), kept in `%APPDATA%\reAL\reAL.ini`. What shows for a key the
@@ -770,8 +787,7 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 
 #### Not in the configurator yet
 
-- Not yet: a database of known games, writing `[game.exe]` sections or keys outside sections (the Games page shows
-  the sections it finds, read-only), translations.
+- Not yet: keys outside sections (the Games page shows those it finds, read-only), translations.
 
 ### The user's own ini
 
@@ -2468,6 +2484,19 @@ Left as they are: ALchemy's gains glide for 2 ms and reAL's for 5; a slot's send
 sound's very first sample has no reverb; a reverb's tail ends at -43 dB or so, and one still ringing when the room changes goes
 on in the new room (reAL lets it ring out in the old one); with EAX 3, a change of velocities alone shifts nothing until a
 position changes too (0x1004c8b0's early return). The LFO phases of the chorus and flanger are not in step.
+
+### The mixer in parts (3.3.0)
+
+`mix_inner` in `src/mixcore.c` had grown to 261 lines, each send's filter and gain worked out eight ways in it, and `mix_inner_mc`
+set its sends up with the same lines again; 3.2.2 fixed two mistakes there. It is now steps of their own (`sends_begin`,
+`send_mix`, `direct_filter`, `add_pair`, `crossfade` and so on), the sends' shared with `mix_inner_mc`.
+- The same output to the bit in 180,000 random blocks, old against new (1 to 6 channels, four rates, every send, filters
+  opening and shutting, jumps, idling, HRTF's mono left out). With -ffast-math, as the DLL is built, the compiler orders the
+  arithmetic otherwise: at most 4e-6 apart at a peak of 3.2.
+- As fast: `bench_mix` within its own scatter, its scene of 72 sounds with a reverb 5% faster.
+- One thing changed: a damped source of more than two channels that goes from 2D to 3D or back has other filters each way,
+  and those held what they had when it last went that way, which was heard for a moment. They start empty
+  (`tests/test_mixcore.c`, `test_eax_way`).
 
 ## What was agreed to remain
 

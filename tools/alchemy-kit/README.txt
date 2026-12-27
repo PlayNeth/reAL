@@ -53,4 +53,10 @@ More passes, if asked for them:
 - run11.bat runs eaxprobe.exe under ALchemy: how loud each sound and its reverb come out for every EAX property, with
   distance and cones, every environment, EAX 4's effects and slots, Doppler, volumes, many sounds at once, and how
   long changes take. Its output is one of its own, so nothing should be heard. About 20 minutes, results11.zip.
+- run12.bat runs dsprobe.exe under ALchemy: DirectSound without EAX (sample rates and formats, pitch, how sounds begin,
+  end and loop, distances and cones, sounds in motion, overload, writing into a playing sound, the cursors, hardware
+  buffers, focus, the primary buffer), on more speaker layouts and output rates; then eaxprobe.exe for what run11.bat
+  left out (surround, the other reverb properties, which sounds reach the reverb, EAX changing as a sound plays). A part
+  of it runs with reAL, whose reAL.ini has fixes=false and resampler=linear, and the last minute plays tones through
+  waveOut in the formats this Windows has codecs for. About an hour and a half, results12.zip.
 Each pass writes its own folder and zip, so running one doesn't touch another's results.

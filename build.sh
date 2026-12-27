@@ -45,7 +45,7 @@ SOFA_SRCS="src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhe
 # the test programs: tests/<name>.c
 PROGRAMS="dstest movetest surround hrtfprobe eaxtest streamtest wotest a3dtest voltest wocomp dmplay waveloop segtest playtest
     rmidtest edgetest clocktest notiftest aptest dopptest comtest tooltest fxtest cfgtest porttest acttest dx6test primtest dsfuzz
-    alprobe applyprobe levelprobe spkprobe eaxprobe kitrun vertest dx7test theorytest styletest stylecom cmapcom comptest trktest scrtest ldfuzz
+    alprobe applyprobe levelprobe spkprobe eaxprobe dsprobe kitrun cfgui vertest dx7test theorytest styletest stylecom cmapcom comptest trktest scrtest ldfuzz
     lockstress lockorder multiperf miditest dsreload alblock unloadtest mc2sim"
 CFLAGS_BASE="-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -msse2 -mfpmath=sse"
 UBSAN_FLAGS=""
@@ -230,7 +230,7 @@ link build/bench_mix.exe "$CC $CFLAGS -o build/bench_mix.exe @OBJECTS@" $BENCH_O
 cp dmtrace/test.mid build/dmtrace/
 
 # --- the test programs (what each is for is at its top, and in docs/TESTING.md) ----------------------------------
-LIBS="-ldsound -lole32 -loleaut32 -luuid -ldxguid -lwinmm -ladvapi32 -luser32 -lshlwapi -lm"
+LIBS="-ldsound -lole32 -loleaut32 -luuid -ldxguid -lwinmm -ladvapi32 -luser32 -lshlwapi -lmsacm32 -lm"
 # <file made> <source> [more flags] [what else it is made from]
 program() { DEPS="$2 $4"; step "$1" "$CC -O1 -Wno-format $3 -MMD -MF build/steps/$(echo "$1" | tr / _).d -o $1 $2 $LIBS"; }
 for t in $PROGRAMS; do program build/$t.exe tests/$t.c; done

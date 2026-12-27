@@ -1,5 +1,5 @@
 /* spkout.h - an output of a test program's own for the dsound.dll next to it, with every sample it writes measured: used by
- * spkprobe.c and eaxprobe.c.  The dsound.dll's IMMDevice::Activate answers with an IAudioClient made here, and the
+ * spkprobe.c, eaxprobe.c and dsprobe.c.  The dsound.dll's IMMDevice::Activate answers with an IAudioClient made here, and the
  * system's GetSpeakerConfig (which ALchemy asks) with the layout: setup().  A level line: the case, then each speaker's
  * level in all, below 500 Hz and above 4 kHz (dB full scale; -200 silence); tools/spkcmp.py compares them. */
 #define COBJMACROS
@@ -31,7 +31,7 @@ static int s_trace;
 #endif
 #define MAXCH 8
 
-static int s_ch;
+static int s_ch, s_rate = RATE;        /* the output's channels and rate */
 static DWORD s_mask, s_config;
 static const char *s_names[MAXCH];
 static HMODULE s_tested;
@@ -115,10 +115,10 @@ static void mix_format(WAVEFORMATEXTENSIBLE *w)
     memset(w, 0, sizeof(*w));
     w->Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
     w->Format.nChannels = (WORD)s_ch;
-    w->Format.nSamplesPerSec = RATE;
+    w->Format.nSamplesPerSec = s_rate;
     w->Format.wBitsPerSample = 32;
     w->Format.nBlockAlign = (WORD)(4 * s_ch);
-    w->Format.nAvgBytesPerSec = RATE * 4 * s_ch;
+    w->Format.nAvgBytesPerSec = s_rate * 4 * s_ch;
     w->Format.cbSize = 22;
     w->Samples.wValidBitsPerSample = 32;
     w->dwChannelMask = s_mask;
@@ -268,7 +268,7 @@ static void capture(UINT32 frames)      /* the next so many written, from now */
 {
     EnterCriticalSection(&o.cs);
     o.capn = 0;
-    o.want = frames;
+    o.want = frames < CAPTURE ? frames : CAPTURE;
     o.capturing = 1;
     LeaveCriticalSection(&o.cs);
 }
@@ -356,17 +356,23 @@ static void place(IDirectSound3DBuffer *d, double az, double el, double r)
 }
 
 /* ------------------------------------------------------------------ the start */
-static int layout(const char *name)     /* stereo, quad, 51 or 71 */
+static int layout(const char *name)     /* one of these */
 {
     static const struct { const char *name; int ch; DWORD mask, config; const char *n[MAXCH]; } lay[] = {
         { "stereo", 2, 0x3, DSSPEAKER_STEREO, { "FL", "FR" } },
+        { "phones", 2, 0x3, DSSPEAKER_HEADPHONE, { "FL", "FR" } },
+        { "mono", 1, 0x4, DSSPEAKER_MONO, { "FC" } },
+        { "surround", 4, 0x107, DSSPEAKER_SURROUND, { "FL", "FR", "FC", "BC" } },
+        { "51side", 6, 0x60f, 9, { "FL", "FR", "FC", "LF", "SL", "SR" } },
+        { "71wide", 8, 0xff, 7, { "FL", "FR", "FC", "LF", "BL", "BR", "S6", "S7" } },
         { "quad", 4, 0x33, DSSPEAKER_QUAD, { "FL", "FR", "BL", "BR" } },
         { "51", 6, 0x3f, 6, { "FL", "FR", "FC", "LF", "BL", "BR" } },
         { "71", 8, 0x63f, 8, { "FL", "FR", "FC", "LF", "BL", "BR", "SL", "SR" } },
     };
     int k = 0;
-    while (k < 4 && strcmp(name, lay[k].name)) k++;
-    if (k == 4) return 0;
+    const int n = sizeof(lay) / sizeof(lay[0]);
+    while (k < n && strcmp(name, lay[k].name)) k++;
+    if (k == n) return 0;
     s_ch = lay[k].ch; s_mask = lay[k].mask; s_config = lay[k].config;
     memcpy(s_names, lay[k].n, sizeof(s_names));
     return 1;
