@@ -5,13 +5,11 @@
  *
  * Games: a list of games; reAL's dsound.dll (and winmm.dll) put into a game's folder and taken out again (under
  * Wine the game's DLL overrides are set as well); and what the game needs otherwise than the rest, kept in the
- * reAL.ini of its folder.
+ * reAL.ini of its folder ([default]) or, where that can't be written, in a [game.exe] section of the user's own.  For
+ * the games it knows (s_known) it can fill in what they are known to need.
  * Sound, reDM, reAL: reAL's settings for every game, kept in the user's own %APPDATA%\reAL\reAL.ini; and the two
  * COM registrations, both of the DLLs beside this program (DirectSound made through COM pointed at reAL; reDM as
  * DirectMusic's server).
- *
- * Not yet: a database of known games, per-game sections of the user's file (the Games page reads and writes the
- * [default] section of the game's own reAL.ini only).
  *
  * Colours are the system's throughout (a dark scheme under Wine is followed; the visual styles, which would draw
  * light controls on it, are then left off), the widths come from the system's font, and every size is scaled to
@@ -36,11 +34,11 @@
 #define BLUE       RGB(0x0B, 0x5C, 0x8E)
 #define BLUE_LIGHT RGB(0x4F, 0xA8, 0xDB)
 enum { ID_LIST = 100, ID_ADD, ID_REMOVE, ID_INSTALL, ID_UNINSTALL, ID_WINMM, ID_REG, ID_UNREG, ID_COM, ID_UNCOM, ID_SAVE, ID_SAVEGAME,
-       ID_LISTEN, ID_STATUS, ID_GROUP, ID_TAB, ID_SET0 = 200, ID_BROWSE0 = 300, ID_GAME0 = 400 };
+       ID_LISTEN, ID_STATUS, ID_GROUP, ID_TAB, ID_WHERE, ID_KNOWN, ID_SET0 = 200, ID_BROWSE0 = 300, ID_GAME0 = 400 };
 enum { PAGE_GAMES = 1, PAGE_SOUND, PAGE_REDM, PAGE_REAL, NPAGES = PAGE_REAL };
 
 static HINSTANCE s_inst;
-static HWND s_wnd, s_list, s_status, s_gamebox, s_tab, s_focus, s_xpnote, s_gnotes;
+static HWND s_wnd, s_list, s_status, s_gamebox, s_tab, s_focus, s_xpnote, s_gnotes, s_where, s_knownb;
 static WCHAR s_gxp[64], s_gelse[1100];   /* the Games page's two notes, shown together in s_gnotes (two lines) */
 /* every control: the page it is on (0: all) and when it shows (0: always; 1: with a game picked; 2: with none) */
 static struct { HWND h; int page, when; } s_ctl[256];
@@ -135,8 +133,25 @@ static struct gameset { const WCHAR *key, *label, *options; HWND ctl; } s_gset[]
     { L"enabled",   L"reAL enabled", L"true\0false\0", NULL },
 };
 #define NGSET (int)(sizeof(s_gset) / sizeof(*s_gset))
+#define WHERES L"its folder\0your settings\0"        /* (IN_FOLDER, IN_USER) */
+#define KNOWN_LABEL L"Fill in what it needs"
 #define GROWS 6         /* the Games page's rows: three columns of them, the last place the save button's */
-_Static_assert(NGSET <= 3 * GROWS - 1, "the Games page has no room for another setting");
+_Static_assert(NGSET <= 3 * GROWS - 2, "the Games page has no room for another setting");    /* (and "Kept in") */
+
+/* games known to need something, each as it was found with the game itself.  Known by its exe's name, and by a file beside
+ * it where the name alone says too little (exe NULL: by the file alone) */
+static const struct known {
+    const WCHAR *exe, *beside, *title;
+    const WCHAR *set;                   /* "key\0value\0..." of s_gset's */
+    int winmm;
+    const WCHAR *note;
+} s_known[] = {
+    { L"nerf.exe", NULL, L"Nerf Arena Blast", L"a3d\0true\0resampler\0linear\0", 1,
+      L"its A3D sound, and the treble its 11 kHz sounds lack with sinc" },
+    { L"unreal.exe", L"Galaxy.dll", L"Unreal", L"a3d\0true\0", 1,
+      L"its A3D sound, with Use3dHardware=True in Unreal.ini" },
+    { NULL, L"PAJAMA2.HE0", L"Pajama Sam 2", L"", 1, L"it plays through waveOut" },
+};
 
 /* (always ended, whatever the length) */
 static void fmt(WCHAR *out, size_t n, const WCHAR *f, ...)
@@ -328,6 +343,23 @@ static void list_fill(int select)
 }
 static int selected(void) { return ListView_GetNextItem(s_list, -1, LVNI_SELECTED); }
 
+/* the game of s_known this one is, or -1 */
+static int known_as(int g)
+{
+    if (g < 0) return -1;
+    WCHAR dir[MAX_PATH], file[MAX_PATH];
+    folder_of(s_games[g], dir);
+    for (int k = 0; k < (int)(sizeof(s_known) / sizeof(*s_known)); k++) {
+        if (s_known[k].exe && lstrcmpiW(s_known[k].exe, name_of(s_games[g]))) continue;
+        if (s_known[k].beside) {
+            s_cut = 0;
+            fmt(file, MAX_PATH, L"%ls\\%ls", dir, s_known[k].beside);
+            if (s_cut || !exists(file)) continue;
+        }
+        return k;
+    }
+    return -1;
+}
 /* ------------------------------------------------------------------ settings */
 /* what shows: the page's controls, and of those the ones for a game picked or for none (a hint in their place) */
 static void show_page(int g)
@@ -335,7 +367,7 @@ static void show_page(int g)
     for (int i = 0; i < s_nctl; i++) {
         const int on = (!s_ctl[i].page || s_ctl[i].page == s_page) &&
                        (!s_ctl[i].when || (s_ctl[i].when == 1 ? g >= 0 : g < 0));
-        ShowWindow(s_ctl[i].h, on ? SW_SHOW : SW_HIDE);
+        ShowWindow(s_ctl[i].h, on && (s_ctl[i].h != s_knownb || known_as(g) >= 0) ? SW_SHOW : SW_HIDE);
     }
 }
 static void fill(HWND combo, const WCHAR *options)
@@ -352,28 +384,30 @@ static void combo_set(HWND c, const WCHAR *v, int typed)
     SendMessageW(c, CB_SETCURSEL, (WPARAM)at, 0);
 }
 
-/* a key of a file's [default] section; 0: it is not there (an empty value is: reAL takes "gmdls=" as none).
+/* a key of a file's section; 0: it is not there (an empty value is: reAL takes "gmdls=" as none).
  * (Through Windows' profile functions, which for a hand-written file do not read quite as reAL does: of a key
  * written twice they take the first and reAL the last, and they take quotes off a value.) */
-static int ini_get(const WCHAR *ini, const WCHAR *key, WCHAR *v)
+static int ini_get_in(const WCHAR *ini, const WCHAR *section, const WCHAR *key, WCHAR *v)
 {
-    GetPrivateProfileStringW(L"default", key, L"\x01", v, MAX_PATH, ini);
+    GetPrivateProfileStringW(section, key, L"\x01", v, MAX_PATH, ini);
     if (v[0] != 1) return 1;
     v[0] = 0;
     return 0;
 }
 /* the same, with reDM's switch under its name before 2.0 as well (reAL takes whichever comes last; the newer name
  * is taken here, should a file have both) */
-static int ini_get_old(const WCHAR *ini, const WCHAR *key, WCHAR *v)
+static int ini_get_old_in(const WCHAR *ini, const WCHAR *section, const WCHAR *key, WCHAR *v)
 {
-    return ini_get(ini, key, v) || (!lstrcmpW(key, L"redm") && ini_get(ini, L"music", v));
+    return ini_get_in(ini, section, key, v) || (!lstrcmpW(key, L"redm") && ini_get_in(ini, section, L"music", v));
 }
+static int ini_get_old(const WCHAR *ini, const WCHAR *key, WCHAR *v) { return ini_get_old_in(ini, L"default", key, v); }
 /* a key set, or (v NULL) taken out; with redm, the old name goes */
-static int ini_put(const WCHAR *ini, const WCHAR *key, const WCHAR *v)
+static int ini_put_in(const WCHAR *ini, const WCHAR *section, const WCHAR *key, const WCHAR *v)
 {
-    if (!lstrcmpW(key, L"redm")) WritePrivateProfileStringW(L"default", L"music", NULL, ini);
-    return WritePrivateProfileStringW(L"default", key, v, ini) != 0;
+    if (!lstrcmpW(key, L"redm")) WritePrivateProfileStringW(section, L"music", NULL, ini);
+    return WritePrivateProfileStringW(section, key, v, ini) != 0;
 }
+static int ini_put(const WCHAR *ini, const WCHAR *key, const WCHAR *v) { return ini_put_in(ini, L"default", key, v); }
 /* a typed value as it goes into a file: no quotes around it (reAL would take them for part of it) */
 static void unquote(WCHAR *v)
 {
@@ -575,8 +609,14 @@ static void refresh_winmm(int g)
 }
 /* the keys of an ini file that reAL takes for game `exe`, read as its config.c reads them (in the system's code page,
  * every section of a name): those outside any section (KEYS_FLAT), in [default] (KEYS_DEFAULT), in [exe]
- * (KEYS_EXE), as "k=v, k=v" into `out`.  Keys reAL accepts and does nothing with (ALchemy's) are left out */
-enum { KEYS_FLAT = 1, KEYS_DEFAULT = 2, KEYS_EXE = 4 };
+ * (KEYS_EXE), as "k=v, k=v" into `out`.  Keys reAL accepts and does nothing with (ALchemy's) are left out, and with
+ * KEYS_UNSHOWN those the Games page has a field for; with KEYS_FILLED only those whose field there is filled in */
+enum { KEYS_FLAT = 1, KEYS_DEFAULT = 2, KEYS_EXE = 4, KEYS_UNSHOWN = 8, KEYS_FILLED = 16 };
+static int field_filled(int i)
+{
+    if (s_gset[i].options) return SendMessageW(s_gset[i].ctl, CB_GETCURSEL, 0, 0) > 0;
+    return GetWindowTextLengthW(s_gset[i].ctl) > 0;
+}
 static void ini_keys(const WCHAR *path, const WCHAR *exe, int which, WCHAR *out, size_t n)
 {
     static const char *const idle[] = { "disablenativeal", "logdirectsoundtiminginfo", "logstarvation", "preset", "regpath",
@@ -612,6 +652,17 @@ static void ini_keys(const WCHAR *path, const WCHAR *exe, int which, WCHAR *out,
             for (char *t = key + strlen(key); t > key && (t[-1] == ' ' || t[-1] == '\t'); ) *--t = 0;
             int skip = 0;
             for (size_t k = 0; k < sizeof(idle) / sizeof(*idle); k++) if (!_stricmp(key, idle[k])) skip = 1;
+            WCHAR wk[64];
+            if ((which & KEYS_UNSHOWN) && MultiByteToWideChar(CP_ACP, 0, key, -1, wk, 64)) {
+                skip |= !lstrcmpiW(wk, L"music");
+                for (int k = 0; k < NGSET; k++) skip |= !lstrcmpiW(wk, s_gset[k].key);
+            }
+            if ((which & KEYS_FILLED) && MultiByteToWideChar(CP_ACP, 0, key, -1, wk, 64)) {
+                int filled = 0;
+                for (int k = 0; k < NGSET; k++)
+                    filled |= (!lstrcmpiW(wk, s_gset[k].key) || (!lstrcmpiW(wk, L"music") && !lstrcmpW(s_gset[k].key, L"redm"))) && field_filled(k);
+                skip |= !filled;
+            }
             WCHAR w[300];
             if (skip || !MultiByteToWideChar(CP_ACP, 0, line, -1, w, 300)) continue;
             const size_t wl = (size_t)lstrlenW(w);
@@ -625,7 +676,7 @@ static void ini_keys(const WCHAR *path, const WCHAR *exe, int which, WCHAR *out,
     CloseHandle(f);
 }
 /* what reAL takes for this game from elsewhere than the page shows (read-only): a [game.exe] section of the machine's
- * or the user's file; the keys of the game's own reAL.ini outside its [default] (outside any section, or in a
+ * file, and what the page has no field for in the user's; the keys of the game's own reAL.ini outside its [default] (outside any section, or in a
  * [game.exe] section); and, when reAL is installed in the game's folder, the dsound.ini beside it (ALchemy's file,
  * which reAL reads beside its own DLL: keys outside sections, [default] and [game.exe]).  "" for nothing */
 static void game_elsewhere(int g)
@@ -640,7 +691,7 @@ static void game_elsewhere(int g)
     fmt(ds, MAX_PATH, L"%ls\\dsound.dll", dir);
     size_t at = 0;
     for (int k = 0; k < 4; k++) {
-        static const int which[4] = { KEYS_EXE, KEYS_EXE, KEYS_FLAT | KEYS_EXE, KEYS_FLAT | KEYS_DEFAULT | KEYS_EXE };
+        static const int which[4] = { KEYS_EXE, KEYS_EXE | KEYS_UNSHOWN, KEYS_FLAT | KEYS_EXE, KEYS_FLAT | KEYS_DEFAULT | KEYS_EXE };
         const WCHAR *file = k == 0 ? s_base : k == 1 ? s_ini : k == 2 ? gini : dsini;
         if (!exists(file) || (k == 3 && !is_real(ds))) continue;
         ini_keys(file, exe, which[k], keys, 600);
@@ -654,37 +705,111 @@ static void game_elsewhere(int g)
     if (out[0]) fmt(s_gelse, 1100, L"Also for this game: %ls", out);
     gnotes_show();
 }
+/* where a game's settings are: the [default] section of the reAL.ini in its folder, or the [game.exe] section of the
+ * user's.  reAL reads the first after the second, so what is there wins; saving keeps them in one place alone */
+enum { IN_FOLDER, IN_USER };
+static void game_place(int g, int where, WCHAR *ini, const WCHAR **section)
+{
+    if (where == IN_USER) lstrcpyW(ini, s_ini); else game_ini(g, ini);
+    *section = where == IN_USER ? name_of(s_games[g]) : L"default";
+}
+/* can the exe's name be a section reAL finds?  (It compares names in the system's code page, 127 characters at most) */
+static int can_be_section(const WCHAR *exe) { return plain(exe) && !wcschr(exe, L']') && lstrlenW(exe) < 100; }
+static int can_write_in(const WCHAR *dir)
+{
+    HANDLE h = CreateFileW(dir, FILE_ADD_FILE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    CloseHandle(h);
+    if (!s_wine) return 1;
+    /* (Wine opens a folder it cannot write in all the same: a file there, gone as it is closed) */
+    WCHAR file[MAX_PATH];
+    s_cut = 0;
+    fmt(file, MAX_PATH, L"%ls\\reALcfg.tmp", dir);
+    h = s_cut ? INVALID_HANDLE_VALUE : CreateFileW(file, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (h == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_EXISTS;
+    CloseHandle(h);
+    return 1;
+}
+/* do the page's settings, kept in the user's file, lose to what the game's folder has for the same keys?  (reAL reads
+ * dsound.ini beside its DLL, and the folder's reAL.ini outside [default], after the user's.)  "k=v (where)" or "" */
+static void folder_wins(int g, WCHAR *out, size_t n)
+{
+    WCHAR dir[MAX_PATH], file[MAX_PATH], ds[MAX_PATH];
+    const WCHAR *exe = name_of(s_games[g]);
+    folder_of(s_games[g], dir);
+    out[0] = 0;
+    s_cut = 0;
+    fmt(file, MAX_PATH, L"%ls\\reAL.ini", dir);
+    if (!s_cut) ini_keys(file, exe, KEYS_FLAT | KEYS_EXE | KEYS_FILLED, out, 160);
+    if (out[0]) lstrcatW(out, L" in its reAL.ini");
+    fmt(file, MAX_PATH, L"%ls\\dsound.ini", dir);
+    fmt(ds, MAX_PATH, L"%ls\\dsound.dll", dir);
+    WCHAR more[160] = L"";
+    if (!s_cut) ini_keys(file, exe, KEYS_FLAT | KEYS_DEFAULT | KEYS_EXE | KEYS_FILLED, more, 160);
+    const size_t at = (size_t)lstrlenW(out);
+    if (more[0]) fmt(out + at, n - at, L"%ls%ls in its dsound.ini%ls", at ? L" and " : L"", more, is_real(ds) ? L"" : L" (once reAL is installed there)");
+}
+/* what a known game needs put into the page's fields (saved and installed as anything else is) */
+static void known_fill(int g)
+{
+    const int k = known_as(g);
+    if (k < 0) return;
+    for (const WCHAR *s = s_known[k].set; *s; ) {
+        const WCHAR *v = s + lstrlenW(s) + 1;
+        const int i = gset_index(s);
+        if (i >= 0 && s_gset[i].options) combo_set(s_gset[i].ctl, v, 0);
+        else if (i >= 0) SetWindowTextW(s_gset[i].ctl, v);
+        s = v + lstrlenW(v) + 1;
+    }
+    if (s_known[k].winmm) CheckDlgButton(s_wnd, ID_WINMM, BST_CHECKED);
+    xpnote_update();
+    status(L"Filled in for %ls (%ls). Now%ls Install reAL%ls.", s_known[k].title, s_known[k].note, s_known[k].set[0] ? L" Save for this game, and" : L"",
+           s_known[k].winmm ? L", with winmm.dll" : L"");
+}
 static void game_load(int g)
 {
-    WCHAR ini[MAX_PATH], v[MAX_PATH], title[MAX_PATH + 60];
+    WCHAR fini[MAX_PATH], v[MAX_PATH], title[MAX_PATH + 60], dir[MAX_PATH];
+    const WCHAR *fs, *us = g < 0 ? NULL : name_of(s_games[g]);
     show_page(g);
     if (g < 0) { SetWindowTextW(s_gamebox, L"What a game needs otherwise than the rest"); return; }
-    game_ini(g, ini);
-    fmt(title, MAX_PATH + 60, L"What %ls needs otherwise than the rest (its reAL.ini)", name_of(s_games[g]));
+    game_place(g, IN_FOLDER, fini, &fs);
+    fmt(title, MAX_PATH + 60, L"What %ls needs otherwise than the rest", name_of(s_games[g]));
     SetWindowTextW(s_gamebox, title);
+    int in_folder = 0, in_user = 0;
     for (int i = 0; i < NGSET; i++) {
-        const int has = ini_get_old(ini, s_gset[i].key, v) && v[0];
+        int has = ini_get_old_in(fini, fs, s_gset[i].key, v) && v[0];
+        in_folder |= has;
+        if (!has) in_user |= has = ini_get_old_in(s_ini, us, s_gset[i].key, v) && v[0];
         if (!s_gset[i].options) { SetWindowTextW(s_gset[i].ctl, has ? v : L""); continue; }
         SendMessageW(s_gset[i].ctl, CB_RESETCONTENT, 0, 0);
         SendMessageW(s_gset[i].ctl, CB_ADDSTRING, 0, (LPARAM)AS_ALL);
         fill(s_gset[i].ctl, s_gset[i].options);
         if (has) combo_set(s_gset[i].ctl, v, 0); else SendMessageW(s_gset[i].ctl, CB_SETCURSEL, 0, 0);
     }
+    /* (where they are now; for a game with none, its folder if that can be written) */
+    const int user = !s_homeless && can_be_section(us);
+    folder_of(s_games[g], dir);
+    SendMessageW(s_where, CB_SETCURSEL, user && !in_folder && (in_user || !can_write_in(dir)) ? IN_USER : IN_FOLDER, 0);
+    EnableWindow(s_where, user);
     xpnote_update();
     game_elsewhere(g);
     refresh_winmm(g);
 }
 static void game_save(int g)
 {
-    WCHAR ini[MAX_PATH], v[MAX_PATH], had[MAX_PATH];
+    WCHAR ini[MAX_PATH], other[MAX_PATH], v[MAX_PATH], had[MAX_PATH];
+    const WCHAR *section, *osection;
     if (g < 0) return;
     if (!game_ini(g, ini)) { status(L"The game's folder has too long a name"); return; }
+    const int where = SendMessageW(s_where, CB_GETCURSEL, 0, 0) == IN_USER ? IN_USER : IN_FOLDER;
+    game_place(g, where, ini, &section);
+    game_place(g, !where, other, &osection);
     int any = 0;
     DWORD err = 0;
     for (int i = 0; i < NGSET; i++) {      /* (a number reAL would not take as typed: nothing saved) */
         if (s_gset[i].options) continue;
         field_value(s_gset[i].ctl, v);
-        if (!ini_get_old(ini, s_gset[i].key, had)) had[0] = 0;
+        if (!ini_get_old_in(ini, section, s_gset[i].key, had) && !ini_get_old_in(other, osection, s_gset[i].key, had)) had[0] = 0;
         const WCHAR *why_not = v[0] && lstrcmpiW(v, had) ? bad_value(s_gset[i].key, v) : NULL;
         if (why_not) {
             SetFocus(s_gset[i].ctl);
@@ -692,6 +817,7 @@ static void game_save(int g)
             return;
         }
     }
+    if (where == IN_USER) CreateDirectoryW(s_appdir, NULL);
     for (int i = 0; i < NGSET && !err; i++) {
         int all;
         if (s_gset[i].options) {
@@ -703,10 +829,25 @@ static void game_save(int g)
         }
         any |= !all;
         /* (nothing of its own to take out: the file is left as it is, or unmade) */
-        if (all && !ini_get_old(ini, s_gset[i].key, had)) continue;
-        if (!ini_put(ini, s_gset[i].key, all ? NULL : v)) err = GetLastError() ? GetLastError() : ERROR_WRITE_FAULT;
+        if (all && !ini_get_old_in(ini, section, s_gset[i].key, had)) continue;
+        if (!ini_put_in(ini, section, s_gset[i].key, all ? NULL : v)) err = GetLastError() ? GetLastError() : ERROR_WRITE_FAULT;
     }
-    if (err) status(L"Could not write %ls (%ls)", ini, why(err));
+    int same = 0;                       /* (a section goes by the exe's name alone: is it another game's of the list too?) */
+    for (int i = 0; i < s_ngames; i++) same |= i != g && !lstrcmpiW(name_of(s_games[i]), name_of(s_games[g]));
+    /* (and out of the other place, once they are all in this one; but not out of a section another game may need) */
+    DWORD left = 0;
+    int shared = 0;
+    for (int i = 0; i < NGSET && same && where == IN_FOLDER; i++) shared |= ini_get_old_in(other, osection, s_gset[i].key, had);
+    for (int i = 0; i < NGSET && !err && !left && !shared; i++)
+        if (ini_get_old_in(other, osection, s_gset[i].key, had) && !ini_put_in(other, osection, s_gset[i].key, NULL)) left = GetLastError() ? GetLastError() : ERROR_WRITE_FAULT;
+    WCHAR wins[420] = L"";
+    if (any && where == IN_USER) folder_wins(g, wins, 420);
+    if (err) status(L"Could not write %ls (%ls)%ls", ini, why(err), where == IN_FOLDER && IsWindowEnabled(s_where) ? L" Or keep them in your settings." : L"");
+    else if (left) status(L"Saved, but the old ones could not be taken out%ls (%ls): %ls", where == IN_USER ? L", and go before these" : L"", why(left), other);
+    else if (shared) status(L"Saved %ls. What [%ls] has in your settings is left, as another game of the list has that name: it holds where this game has \"" AS_ALL L"\".", ini, osection);
+    else if (wins[0]) status(L"Saved in your settings%ls, but %ls goes before them: take it out there, or keep these in its folder",
+                             same ? L" (for every game of the list with this exe name)" : L"", wins);
+    else if (where == IN_USER && same) status(L"Saved %ls, for every game of the list whose exe has this name", ini);
     else if (any) status(L"Saved %ls", ini);
     else status(L"%ls is as all games are", name_of(s_games[g]));
     game_elsewhere(g);
@@ -853,7 +994,7 @@ static void uninstall(int g)
         }
     }
     if (!removed && !back) status(L"reAL is not installed in %ls", dir);
-    else status(L"Removed from %ls (its reAL.ini is left)%ls", dir, back ? L"; the game's own DLL is back" : L"");
+    else status(L"Removed from %ls (its settings are left)%ls", dir, back ? L"; the game's own DLL is back" : L"");
 }
 
 /* reDM as DirectMusic's server, for a game that creates DirectMusic before it loads dsound.dll: a copy of
@@ -1037,6 +1178,7 @@ static void create(void)
             int f = text_width(AS_ALL) + (s_gset[i].options ? 34 : 14);       /* (a drop-down's arrow, an edit's margins) */
             for (const WCHAR *o = s_gset[i].options; o && *o; o += lstrlenW(o) + 1)
                 if (text_width(o) + 34 > f) f = text_width(o) + 34;
+            for (const WCHAR *o = WHERES; c == GCOLS - 1 && *o; o += lstrlenW(o) + 1) if (text_width(o) + 34 > f) f = text_width(o) + 34;
             if (l > lw[c]) lw[c] = l;
             if (f > fw[c]) fw[c] = f;
         }
@@ -1061,9 +1203,17 @@ static void create(void)
             SendMessageW(s_gset[i].ctl, CB_ADDSTRING, 0, (LPARAM)AS_ALL);
             fill(s_gset[i].ctl, s_gset[i].options);
         }
+        /* (above the save button, in the last column) */
+        const int wc = GCOLS - 1, wy = 286 + (GROWS - 2) * ROW;
+        make(L"STATIC", L"Kept in", SS_LEFT, gx[wc], wy + 4, lw[wc], 18, -1);
+        s_where = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, gx[wc] + lw[wc], wy, fw[wc], 200, ID_WHERE);
+        fill(s_where, WHERES);
         const int sw = text_width(L"Save for this game") + 24 > 130 ? text_width(L"Save for this game") + 24 : 130;
         make(L"BUTTON", L"Save for this game", WS_TABSTOP, 776 - sw, 286 + (GROWS - 1) * ROW - 2, sw, 28, ID_SAVEGAME);
-        s_gnotes = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 286 + GROWS * ROW + 4, 744, 36, -1);
+        /* (and under it, for a game known to need something) */
+        const int kw = text_width(KNOWN_LABEL) + 24;
+        s_gnotes = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 286 + GROWS * ROW + 4, 736 - kw, 36, -1);
+        s_knownb = make(L"BUTTON", KNOWN_LABEL, WS_TABSTOP, 776 - kw, 286 + GROWS * ROW + 6, kw, 28, ID_KNOWN);
     }
 
     /* Sound, reDM, reAL: the settings for every game, a row each in two columns (the checkboxes after the rest), as
@@ -1223,15 +1373,18 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
             install(g, IsDlgButtonChecked(w, ID_WINMM) == BST_CHECKED);
             ListView_SetItemText(s_list, g, 1, (WCHAR *)state_of(s_games[g]));
             refresh_winmm(g);
+            game_elsewhere(g);          /* (dsound.ini counts beside reAL's DLL alone) */
             break;
         case ID_UNINSTALL:
             if (g < 0) { status(L"Pick a game first"); break; }
             uninstall(g);
             ListView_SetItemText(s_list, g, 1, (WCHAR *)state_of(s_games[g]));
             refresh_winmm(g);
+            game_elsewhere(g);          /* (dsound.ini counts beside reAL's DLL alone) */
             break;
         case ID_SAVE: settings_save(); break;
         case ID_SAVEGAME: game_save(g); break;
+        case ID_KNOWN: known_fill(g); break;
         case ID_REG: redm_register(1); break;
         case ID_UNREG: redm_register(0); break;
         case ID_COM: com_redirect(1); break;
