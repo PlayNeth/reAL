@@ -595,6 +595,30 @@ static void test_eax_lowpass(void)
     }
 }
 
+/* a damped source of four channels played as two (positioned), then through its matrix, then as two again: each way has its
+ * own filters, and what they held when it last went that way is not heard again */
+static void test_eax_way(void)
+{
+    static float loud[4800 * 4], quiet[4800 * 4], out[2 * 960];
+    for (int i = 0; i < 4800 * 4; i++) loud[i] = 0.5f;
+    for (int way = 0; way < 2; way++) {
+        rl_voice v; memset(&v, 0, sizeof(v));
+        v.data = (const uint8_t *)loud; v.size = sizeof(loud); v.sfmt = RL_F32; v.channels = 4; v.block = 16; v.rate = 48000; v.looping = 1;
+        v.playing = 1; v.pitch = 1.0f; v.gain[0] = v.gain[1] = 1.0f; v.mc_lfe = -1; v.lp_a = 0.01f;
+        for (int c = 0; c < 4; c++) v.mc[c][c & 1] = 0.5f;
+        for (int k = 0; k < RL_SENDS; k++) v.send_lp_a[k] = 1.0f;
+        for (int part = 0; part < 3; part++) {
+            if (part) v.data = (const uint8_t *)quiet;
+            v.mc_on = (part == 1) != way;
+            memset(out, 0, sizeof(out));
+            rl_voice_mix_n(&v, out, 2, NULL, 960, 48000, NULL);
+            float most = 0.0f;
+            for (int i = 0; i < 1920; i++) most = fmaxf(most, fabsf(out[i]));
+            if (part) CHECK(most == 0.0f); else CHECK(most > 0.4f);
+        }
+    }
+}
+
 /* A3D's damping is one pole (lp_once); a source of more than two channels that isn't positioned has each of them damped;
  * and one played in mono plays the mean of them, or (mono3d 2: ALchemy) the first */
 static void test_damping_kinds(void)
@@ -930,6 +954,7 @@ int main(void)
     test_reverb_pan_turning();
     test_damping_kinds();
     test_eax_lowpass();
+    test_eax_way();
     test_doppler();
     test_resampler_quality();
     test_reverb_pan();

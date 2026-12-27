@@ -875,6 +875,166 @@ static int mix_end(rl_voice *v, uint64_t step, uint32_t frames, int stopped, uin
     return stopped;
 }
 
+/* ---- one mix's parts ---- */
+
+/* frames the gains and filters take to reach what is asked now: ~5 ms, or the block if that is shorter */
+static uint32_t ramp_of(uint32_t frames, uint32_t out_rate)
+{
+    uint32_t r = out_rate / 200;
+    if (r > frames) r = frames;
+    return r < 1 ? 1 : r;
+}
+
+/* an effect send that is heard, during one mix: its bus, its gain on the way from g to t by d a frame, its filter (lp_of's
+ * coefficient, the last mix's, the two passes' states) */
+typedef struct { int k; float *bus, g, d, t, a, was, z, w; } send_run;
+
+/* the sends that are heard: the bus there, and some gain.  Returns how many */
+static int sends_begin(rl_voice *v, float *const *sends, uint32_t ramp, int resume, send_run *s)
+{
+    int n = 0;
+    for (int k = 0; k < RL_SENDS; k++) {
+        if (!sends || !sends[k]) { v->send_was[k] = 0.0f; continue; }
+        if (v->cur_send[k] <= 0.0f && v->send_gain[k] <= 0.0f) continue;
+        const float g = v->cur_send[k], t = v->send_gain[k], a = lp_of(v->send_lp_a[k]);
+        /* (one that comes on fades in, with its filter as it is to be) */
+        const float was = !resume && g > 0.0f && v->send_was[k] != 0.0f ? v->send_was[k] : a;
+        s[n++] = (send_run){ k, sends[k], g, (t - g) / (float)ramp, t, a, was, v->send_z[k], v->send_z[RL_SENDS + k] };
+    }
+    return n;
+}
+static void sends_end(rl_voice *v, const send_run *s, int n)
+{
+    for (; n--; s++) {
+        v->cur_send[s->k] = s->g; v->send_was[s->k] = s->a;
+        v->send_z[s->k] = s->z; v->send_z[RL_SENDS + s->k] = s->w;
+    }
+}
+
+/* m = the mean of L and R */
+static void mean_of(float *m, const float *L, const float *R, uint32_t n)
+{
+    uint32_t i = 0;
+#ifdef __SSE2__
+    const __m128 half = _mm_set1_ps(0.5f);
+    for (; i + 4 <= n; i += 4) _mm_storeu_ps(m + i, _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i))));
+#endif
+    for (; i < n; i++) m[i] = 0.5f * (L[i] + R[i]);
+}
+
+/* the chunk's gain, moved on by it: a constant one in *c and NULL, or one for each frame in G */
+static const float *gain_of(float *G, float *g, float d, float t, uint32_t ramp, uint32_t i0, uint32_t n, float *c)
+{
+    if (*g == t || i0 >= ramp) { *c = *g = t; return NULL; }
+    gain_run(G, *g, d, t, ramp, i0, n, g);
+    return G;
+}
+
+/* dst += y by the send's gain */
+static void send_add(send_run *s, const float *y, uint32_t ramp, uint32_t i0, uint32_t n, float *G)
+{
+    float *dst = s->bus + i0, c;
+    const float *gv = gain_of(G, &s->g, s->d, s->t, ramp, i0, n, &c);
+    uint32_t i = 0;
+    if (!y) return;
+    if (gv) {
+#ifdef __SSE2__
+        for (; i + 4 <= n; i += 4)
+            _mm_storeu_ps(dst + i, _mm_add_ps(_mm_loadu_ps(dst + i), _mm_mul_ps(_mm_loadu_ps(y + i), _mm_loadu_ps(gv + i))));
+#endif
+        for (; i < n; i++) dst[i] += y[i] * gv[i];
+    } else {
+#ifdef __SSE2__
+        const __m128 vc = _mm_set1_ps(c);
+        for (; i + 4 <= n; i += 4)
+            _mm_storeu_ps(dst + i, _mm_add_ps(_mm_loadu_ps(dst + i), _mm_mul_ps(_mm_loadu_ps(y + i), vc)));
+#endif
+        for (; i < n; i++) dst[i] += y[i] * c;
+    }
+}
+
+/* m, the voice in mono, through a send's own filter (into x, where it has one) and onto its bus */
+static void send_mix(send_run *s, const float *m, uint32_t ramp, uint32_t i0, uint32_t n, float *x, float *G)
+{
+    const float *y = m;
+    if (i0 < ramp && s->was != s->a) {
+        memcpy(x, m, n * sizeof(float));
+        lp_glide(x, n, i0, ramp, s->was, s->a, &s->z, &s->w);
+        y = x;
+    } else if (s->a < 0.0f) {
+        s->z = s->w = 0.0f;
+        y = NULL;
+    } else if (s->a < 1.0f) {
+        const float a = s->a;
+        float z = s->z, w = s->w;
+        for (uint32_t i = 0; i < n; i++) { z += a * (m[i] - z); w += a * (z - w); x[i] = w; }
+        s->z = z; s->w = w;
+        y = x;
+    } else if (n) {
+        s->z = s->w = m[n - 1];
+    }
+    send_add(s, y, ramp, i0, n, G);
+}
+
+/* the direct path's filter over left and right; `gliding`: this chunk is in the ramp and the coefficient was `was` */
+static void direct_filter(float *L, float *R, uint32_t n, uint32_t i0, uint32_t ramp, int gliding, float was, float a, int once, float s[4])
+{
+    float z0 = s[0], z1 = s[1], w0 = s[2], w1 = s[3];
+    if (gliding) {
+        lp_glide(L, n, i0, ramp, was, a, &z0, &w0);
+        lp_glide(R, n, i0, ramp, was, a, &z1, &w1);
+    } else if (a < 0.0f) {
+        memset(L, 0, n * sizeof(float)); memset(R, 0, n * sizeof(float));
+        z0 = z1 = w0 = w1 = 0.0f;
+    } else if (a < 1.0f && once) {
+        for (uint32_t i = 0; i < n; i++) { z0 += a * (L[i] - z0); z1 += a * (R[i] - z1); L[i] = z0; R[i] = z1; }
+    } else if (a < 1.0f) {
+        for (uint32_t i = 0; i < n; i++) {
+            z0 += a * (L[i] - z0); z1 += a * (R[i] - z1);
+            w0 += a * (z0 - w0); w1 += a * (z1 - w1);
+            L[i] = w0; R[i] = w1;
+        }
+    } else if (n) {                     /* (off: a filter that comes on goes on from what is heard, without a click) */
+        z0 = w0 = L[n - 1]; z1 = w1 = R[n - 1];
+    }
+    s[0] = z0; s[1] = z1; s[2] = w0; s[3] = w1;
+}
+
+/* L and R added to a frame's first two channels, each by its gain: one a frame, or (gl, gr NULL) cl and cr */
+static void add_pair(float *dst, uint32_t stride, const float *L, const float *R, const float *gl, const float *gr, float cl, float cr, uint32_t n)
+{
+    uint32_t i = 0;
+#ifdef __SSE2__
+    const __m128 vcl = _mm_set1_ps(cl), vcr = _mm_set1_ps(cr);
+    for (; stride == 2 && i + 4 <= n; i += 4) {
+        const __m128 lv = _mm_mul_ps(_mm_loadu_ps(L + i), gl ? _mm_loadu_ps(gl + i) : vcl);
+        const __m128 rv = _mm_mul_ps(_mm_loadu_ps(R + i), gr ? _mm_loadu_ps(gr + i) : vcr);
+        _mm_storeu_ps(dst + 2 * i, _mm_add_ps(_mm_loadu_ps(dst + 2 * i), _mm_unpacklo_ps(lv, rv)));
+        _mm_storeu_ps(dst + 2 * i + 4, _mm_add_ps(_mm_loadu_ps(dst + 2 * i + 4), _mm_unpackhi_ps(lv, rv)));
+    }
+#endif
+    for (; i < n; i++) { dst[i * stride] += L[i] * (gl ? gl[i] : cl); dst[i * stride + 1] += R[i] * (gr ? gr[i] : cr); }
+}
+
+/* the old position's sound under the new one's after a jump, fading out over `total` frames */
+static void crossfade(rl_voice *v, const sinc_tab *kt, uint64_t step, uint64_t end, uint32_t nframes, uint32_t total, float *L, float *R, uint32_t n)
+{
+    for (uint32_t i = 0; i < n && v->xfade_left; i++) {
+        float t = (float)v->xfade_left / (float)total;      /* 1 -> 0 */
+        float ol = 0.0f, orr = 0.0f;
+        if (v->xfade_pos < end) {
+            if (kt) read_sinc(v, kt, v->xfade_pos, nframes, &ol, &orr);
+            else read_at(v, v->xfade_pos, nframes, &ol, &orr);
+        }
+        L[i] = L[i] * (1.0f - t) + ol * t;
+        R[i] = R[i] * (1.0f - t) + orr * t;
+        v->xfade_pos += step;
+        if (v->xfade_pos >= end && v->looping) v->xfade_pos %= end;
+        v->xfade_left--;
+    }
+}
+
+/* a voice of one or two channels: onto the first two channels of `out`, or (mono) as their mean by gain[0] */
 static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, float *const *sends, uint32_t frames, uint32_t out_rate, rl_signal_fn signal)
 {
     uint32_t nframes = rl_voice_frames(v);
@@ -894,248 +1054,75 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     uint32_t wraps = 0;
     int stopped = 0;
 
-    /* gain smoothing: ramp from the current to the target gains over ~5 ms */
-    uint32_t ramp = out_rate / 200;
-    if (ramp > frames) ramp = frames;
-    if (ramp < 1) ramp = 1;
+    const uint32_t ramp = ramp_of(frames, out_rate);
     float gl = v->cur_gain[0], gr = v->cur_gain[1];
-    const float dl = (v->gain[0] - gl) / (float)ramp;
-    const float dr = (v->gain[1] - gr) / (float)ramp;
-    /* active sends: bus present and some gain */
-    int ns = 0, sk[RL_SENDS];
-    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS], sa[RL_SENDS], sw[RL_SENDS], zs[RL_SENDS], ws[RL_SENDS];
-    for (int k = 0; k < RL_SENDS; k++) {
-        if (!sends || !sends[k]) { v->send_was[k] = 0.0f; continue; }
-        if (v->cur_send[k] <= 0.0f && v->send_gain[k] <= 0.0f) continue;
-        sk[ns] = k; sb[ns] = sends[k]; gs[ns] = v->cur_send[k];
-        ds[ns] = (v->send_gain[k] - gs[ns]) / (float)ramp;
-        sa[ns] = lp_of(v->send_lp_a[k]);
-        /* (a send that comes on fades in, with its filter as it is to be) */
-        sw[ns] = !resume && v->cur_send[k] > 0.0f && v->send_was[k] != 0.0f ? v->send_was[k] : sa[ns];
-        zs[ns] = v->send_z[k];
-        ws[ns] = v->send_z[RL_SENDS + k];
-        ns++;
-    }
+    const float tl = v->gain[0], tr = v->gain[1], dl = (tl - gl) / (float)ramp, dr = (tr - gr) / (float)ramp;
+    send_run s[RL_SENDS];
+    const int ns = sends_begin(v, sends, ramp, resume, s);
     const float la = lp_of(v->lp_a);
     /* (one that comes on takes its own at once) */
     const float lw = resume || v->lp_once || v->lp_was == 0.0f || (gl == 0.0f && (mono || gr == 0.0f)) ? la : v->lp_was;
+    if (v->was_mc) { memset(v->lp_z, 0, sizeof(v->lp_z)); v->was_mc = 0; }  /* (from before it went the other way) */
     if (resume) resume_filter(v, kt, step, end, nframes, la, v->lp_z);
-    float z0 = v->lp_z[0], z1 = v->lp_z[1], w0 = v->lp_z[2], w1 = v->lp_z[3];
 
     /* declick a position jump: crossfade from the old position over ~5 ms */
-    if (v->xfade_left == RL_XFADE_PENDING) v->xfade_left = out_rate / 200 ? out_rate / 200 : 1;
     const uint32_t xf_total = out_rate / 200 ? out_rate / 200 : 1;
+    if (v->xfade_left == RL_XFADE_PENDING) v->xfade_left = xf_total;
 
-    float L[MIXCHUNK], R[MIXCHUNK], G[MIXCHUNK], G2[MIXCHUNK], FL[MIXCHUNK], FR[MIXCHUNK];
+    float L[MIXCHUNK], R[MIXCHUNK], M[MIXCHUNK], X[MIXCHUNK], G[MIXCHUNK], G2[MIXCHUNK];
     for (uint32_t i0 = 0; i0 < frames && !stopped; ) {
-        uint32_t want = frames - i0 > MIXCHUNK ? MIXCHUNK : frames - i0;
+        const uint32_t want = frames - i0 > MIXCHUNK ? MIXCHUNK : frames - i0;
         uint64_t pos = v->pos;
-        uint32_t n = render_src(v, kt, &pos, step, end, nframes, want, L, R, &wraps, &stopped);
+        const uint32_t n = render_src(v, kt, &pos, step, end, nframes, want, L, R, &wraps, &stopped);
         if (stopped) {
             v->pos = 0;                /* DirectSound rewinds a finished buffer to 0 */
             v->playing = 0;
         } else {
             v->pos = pos;
         }
-
-        /* the old position fading out after a jump */
-        for (uint32_t i = 0; i < n && v->xfade_left; i++) {
-            float t = (float)v->xfade_left / (float)xf_total;   /* 1 -> 0 */
-            float ol = 0.0f, orr = 0.0f;
-            if (v->xfade_pos < end) {
-                if (kt) read_sinc(v, kt, v->xfade_pos, nframes, &ol, &orr);
-                else read_at(v, v->xfade_pos, nframes, &ol, &orr);
-            }
-            L[i] = L[i] * (1.0f - t) + ol * t;
-            R[i] = R[i] * (1.0f - t) + orr * t;
-            v->xfade_pos += step;
-            if (v->xfade_pos >= end && v->looping) v->xfade_pos %= end;
-            v->xfade_left--;
-        }
-
+        if (v->xfade_left) crossfade(v, kt, step, end, nframes, xf_total, L, R, n);
         if (may_be_bad(v)) { drop_bad(L, n); drop_bad(R, n); }
-        if (v->mono3d) {
-            uint32_t i = 0;
-#ifdef __SSE2__
-            const __m128 half = _mm_set1_ps(0.5f);
-            for (; i + 4 <= n; i += 4) {
-                __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
-                _mm_storeu_ps(L + i, m);
-                _mm_storeu_ps(R + i, m);
-            }
-#endif
-            for (; i < n; i++) L[i] = R[i] = 0.5f * (L[i] + R[i]);
-        }
-        if (v->tap) {
-            for (uint32_t i = 0; i < n; i++) v->tap[i] = 0.5f * (L[i] + R[i]);
-            v->tap += n;
-        }
-        const int gliding = i0 < ramp;  /* (the filters whose coefficient has changed) */
+        if (v->mono3d || v->tap || ns) mean_of(M, L, R, n);
+        if (v->mono3d) { memcpy(L, M, n * sizeof(float)); memcpy(R, M, n * sizeof(float)); }
+        if (v->tap) { memcpy(v->tap, M, n * sizeof(float)); v->tap += n; }
+
+        const int in_ramp = i0 < ramp, gliding = in_ramp && lw != la;
         int joint = 0;                  /* the sends filtered with the direct path */
 #ifdef MIX_SSE2
-#define STEADY(j) (sa[j] > 0.0f && sa[j] < 1.0f && !(gliding && sw[j] != sa[j]))
-        if (la > 0.0f && la < 1.0f && !(gliding && lw != la) && ns && STEADY(0) && !v->lp_once) {
-            float s[2][MIXCHUNK];
-            joint = ns > 1 && STEADY(1) ? 2 : 1;
-            float z[8] = { z0, z1, zs[0], joint > 1 ? zs[1] : 0.0f, w0, w1, ws[0], joint > 1 ? ws[1] : 0.0f };
-            const float a[4] = { la, la, sa[0], joint > 1 ? sa[1] : 0.0f };
-            memcpy(FL, L, n * sizeof(float)); memcpy(FR, R, n * sizeof(float));
-            lowpass4(FL, FR, s[0], s[1], n, z, a);
-            z0 = z[0]; z1 = z[1]; w0 = z[4]; w1 = z[5];
+#define STEADY(j) (s[j].a > 0.0f && s[j].a < 1.0f && !(in_ramp && s[j].was != s[j].a))
+        if (la > 0.0f && la < 1.0f && !gliding && ns && STEADY(0) && !v->lp_once) {
+            float f[2][MIXCHUNK], *z = v->lp_z;
+            const int two = ns > 1 && STEADY(1);
+            float st[8] = { z[0], z[1], s[0].z, two ? s[1].z : 0.0f, z[2], z[3], s[0].w, two ? s[1].w : 0.0f };
+            const float a[4] = { la, la, s[0].a, two ? s[1].a : 0.0f };
+            lowpass4(L, R, f[0], f[1], n, st, a);
+            z[0] = st[0]; z[1] = st[1]; z[2] = st[4]; z[3] = st[5];
+            joint = 1 + two;
             for (int j = 0; j < joint; j++) {
-                const float t = v->send_gain[sk[j]];
-                float *dst = sb[j] + i0;
-                zs[j] = z[2 + j]; ws[j] = z[6 + j];
-                gain_run(G, gs[j], ds[j], t, gs[j] == t ? 0 : ramp, i0, n, &gs[j]);
-                for (uint32_t i = 0; i < n; i++) dst[i] += s[j][i] * G[i];
+                s[j].z = st[2 + j]; s[j].w = st[6 + j];
+                send_add(&s[j], f[j], ramp, i0, n, G);
             }
         }
+#undef STEADY
 #endif
-        /* effect sends: the mono sum, through each send's HF filter */
-        for (int j = joint; j < ns; j++) {
-            const float stgt = v->send_gain[sk[j]];
-            float *dst = sb[j] + i0;
-            if (sa[j] < 0.0f || (gliding && sw[j] != sa[j])) {
-                gain_run(G, gs[j], ds[j], stgt, gs[j] == stgt ? 0 : ramp, i0, n, &gs[j]);
-                if (gliding && sw[j] != sa[j]) {
-                    for (uint32_t i = 0; i < n; i++) G2[i] = 0.5f * (L[i] + R[i]);
-                    lp_glide(G2, n, i0, ramp, sw[j], sa[j], &zs[j], &ws[j]);
-                    for (uint32_t i = 0; i < n; i++) dst[i] += G2[i] * G[i];
-                } else {
-                    zs[j] = ws[j] = 0.0f;
-                }
-                continue;
-            }
-            if (sa[j] == 1.0f && n) zs[j] = ws[j] = 0.5f * (L[n - 1] + R[n - 1]);
-            if (gs[j] == stgt || i0 >= ramp) {
-                gs[j] = stgt;
-                if (sa[j] < 1.0f) {
-                    float z = zs[j], w = ws[j];
-                    for (uint32_t i = 0; i < n; i++) { z += sa[j] * (0.5f * (L[i] + R[i]) - z); w += sa[j] * (z - w); dst[i] += w * stgt; }
-                    zs[j] = z; ws[j] = w;
-                } else {
-                    uint32_t i = 0;
-#ifdef __SSE2__
-                    const __m128 half = _mm_set1_ps(0.5f), vg = _mm_set1_ps(stgt);
-                    for (; i + 4 <= n; i += 4) {
-                        __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
-                        _mm_storeu_ps(dst + i, _mm_add_ps(_mm_loadu_ps(dst + i), _mm_mul_ps(m, vg)));
-                    }
-#endif
-                    for (; i < n; i++) dst[i] += 0.5f * (L[i] + R[i]) * stgt;
-                }
-                continue;
-            }
-            gain_run(G, gs[j], ds[j], stgt, ramp, i0, n, &gs[j]);
-            if (sa[j] < 1.0f) {
-                float z = zs[j], w = ws[j];
-                for (uint32_t i = 0; i < n; i++) { z += sa[j] * (0.5f * (L[i] + R[i]) - z); w += sa[j] * (z - w); dst[i] += w * G[i]; }
-                zs[j] = z; ws[j] = w;
-            } else {
-                uint32_t i = 0;
-#ifdef __SSE2__
-                const __m128 half = _mm_set1_ps(0.5f);
-                for (; i + 4 <= n; i += 4) {
-                    __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
-                    _mm_storeu_ps(dst + i, _mm_add_ps(_mm_loadu_ps(dst + i), _mm_mul_ps(m, _mm_loadu_ps(G + i))));
-                }
-#endif
-                for (; i < n; i++) dst[i] += 0.5f * (L[i] + R[i]) * G[i];
-            }
-        }
-        /* direct path */
-        if (joint) { memcpy(L, FL, n * sizeof(float)); memcpy(R, FR, n * sizeof(float)); }
-        else if (gliding && lw != la) {
-            lp_glide(L, n, i0, ramp, lw, la, &z0, &w0);
-            lp_glide(R, n, i0, ramp, lw, la, &z1, &w1);
-        } else if (la < 0.0f) {
-            memset(L, 0, n * sizeof(float)); memset(R, 0, n * sizeof(float));
-            z0 = z1 = w0 = w1 = 0.0f;
-        } else if (la < 1.0f && v->lp_once) {
-            for (uint32_t i = 0; i < n; i++) { z0 += la * (L[i] - z0); z1 += la * (R[i] - z1); L[i] = z0; R[i] = z1; }
-        } else if (la < 1.0f) {
-            for (uint32_t i = 0; i < n; i++) {
-                z0 += la * (L[i] - z0); z1 += la * (R[i] - z1);
-                w0 += la * (z0 - w0); w1 += la * (z1 - w1);
-                L[i] = w0; R[i] = w1;
-            }
-        } else if (n) {                 /* (off: a filter that comes on goes on from what is heard, without a click) */
-            z0 = w0 = L[n - 1]; z1 = w1 = R[n - 1];
-        }
+        for (int j = joint; j < ns; j++) send_mix(&s[j], M, ramp, i0, n, X, G);
+        if (!joint) direct_filter(L, R, n, i0, ramp, gliding, lw, la, v->lp_once, v->lp_z);
+
+        float cl, cr;
+        const float *vl = gain_of(G, &gl, dl, tl, ramp, i0, n, &cl), *vr = gain_of(G2, &gr, dr, tr, ramp, i0, n, &cr);
         if (mono) {
             float *dst = mono + i0;
-            if (gl == v->gain[0] || i0 >= ramp) {
-                gl = v->gain[0];
-                uint32_t i = 0;
-#ifdef __SSE2__
-                const __m128 half = _mm_set1_ps(0.5f), vgl = _mm_set1_ps(gl);
-                for (; i + 4 <= n; i += 4) {
-                    __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
-                    _mm_storeu_ps(dst + i, _mm_mul_ps(m, vgl));
-                }
-#endif
-                for (; i < n; i++) dst[i] = 0.5f * (L[i] + R[i]) * gl;
-            } else {
-                gain_run(G, gl, dl, v->gain[0], ramp, i0, n, &gl);
-                uint32_t i = 0;
-#ifdef __SSE2__
-                const __m128 half = _mm_set1_ps(0.5f);
-                for (; i + 4 <= n; i += 4) {
-                    __m128 m = _mm_mul_ps(half, _mm_add_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(R + i)));
-                    _mm_storeu_ps(dst + i, _mm_mul_ps(m, _mm_loadu_ps(G + i)));
-                }
-#endif
-                for (; i < n; i++) dst[i] = 0.5f * (L[i] + R[i]) * G[i];
-            }
-            if (gr == v->gain[1] || i0 >= ramp) gr = v->gain[1];
-            else gain_run(G2, gr, dr, v->gain[1], ramp, i0, n, &gr);
+            mean_of(M, L, R, n);
+            if (vl) for (uint32_t i = 0; i < n; i++) dst[i] = M[i] * vl[i];
+            else for (uint32_t i = 0; i < n; i++) dst[i] = M[i] * cl;
         } else {
-            float *dst = out + (size_t)i0 * ostride;
-            if ((gl == v->gain[0] && gr == v->gain[1]) || i0 >= ramp) {
-                gl = v->gain[0];
-                gr = v->gain[1];
-                if (ostride == 2) {
-                    uint32_t i = 0;
-#ifdef __SSE2__
-                    const __m128 vgl = _mm_set1_ps(gl), vgr = _mm_set1_ps(gr);
-                    for (; i + 4 <= n; i += 4) {
-                        __m128 lv = _mm_mul_ps(_mm_loadu_ps(L + i), vgl);
-                        __m128 rv = _mm_mul_ps(_mm_loadu_ps(R + i), vgr);
-                        __m128 lo = _mm_unpacklo_ps(lv, rv), hi = _mm_unpackhi_ps(lv, rv);
-                        _mm_storeu_ps(dst + 2 * i, _mm_add_ps(_mm_loadu_ps(dst + 2 * i), lo));
-                        _mm_storeu_ps(dst + 2 * i + 4, _mm_add_ps(_mm_loadu_ps(dst + 2 * i + 4), hi));
-                    }
-#endif
-                    for (; i < n; i++) { dst[2 * i] += L[i] * gl; dst[2 * i + 1] += R[i] * gr; }
-                } else {
-                    for (uint32_t i = 0; i < n; i++) { dst[i * ostride] += L[i] * gl; dst[i * ostride + 1] += R[i] * gr; }
-                }
-            } else {
-                gain_run(G, gl, dl, v->gain[0], ramp, i0, n, &gl);
-                gain_run(G2, gr, dr, v->gain[1], ramp, i0, n, &gr);
-                if (ostride == 2) {
-                    uint32_t i = 0;
-#ifdef __SSE2__
-                    for (; i + 4 <= n; i += 4) {
-                        __m128 lv = _mm_mul_ps(_mm_loadu_ps(L + i), _mm_loadu_ps(G + i));
-                        __m128 rv = _mm_mul_ps(_mm_loadu_ps(R + i), _mm_loadu_ps(G2 + i));
-                        __m128 lo = _mm_unpacklo_ps(lv, rv), hi = _mm_unpackhi_ps(lv, rv);
-                        _mm_storeu_ps(dst + 2 * i, _mm_add_ps(_mm_loadu_ps(dst + 2 * i), lo));
-                        _mm_storeu_ps(dst + 2 * i + 4, _mm_add_ps(_mm_loadu_ps(dst + 2 * i + 4), hi));
-                    }
-#endif
-                    for (; i < n; i++) { dst[2 * i] += L[i] * G[i]; dst[2 * i + 1] += R[i] * G2[i]; }
-                } else {
-                    for (uint32_t i = 0; i < n; i++) { dst[i * ostride] += L[i] * G[i]; dst[i * ostride + 1] += R[i] * G2[i]; }
-                }
-            }
+            add_pair(out + (size_t)i0 * ostride, ostride, L, R, vl, vr, cl, cr, n);
         }
         i0 += n;
     }
     v->cur_gain[0] = gl; v->cur_gain[1] = gr;
-    for (int j = 0; j < ns; j++) { v->cur_send[sk[j]] = gs[j]; v->send_z[sk[j]] = zs[j]; v->send_z[RL_SENDS + sk[j]] = ws[j]; v->send_was[sk[j]] = sa[j]; }
     v->lp_was = la;
-    v->lp_z[0] = z0; v->lp_z[1] = z1; v->lp_z[2] = w0; v->lp_z[3] = w1;
+    sends_end(v, s, ns);
     return mix_end(v, step, frames, stopped, p0, h0, wraps, signal);
 }
 
@@ -1294,7 +1281,8 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     }
     const int resume = v->idle;
     const float lw = resume || v->lp_was == 0.0f || v->cur_gain[0] == 0.0f ? la : v->lp_was;
-    if (resume) memset(v->mc_z, 0, sizeof(v->mc_z));   /* (what they held then is long past) */
+    if (resume || !v->was_mc) memset(v->mc_z, 0, sizeof(v->mc_z));     /* (what they held then is long past) */
+    v->was_mc = 1;
     v->idle = 0;
     const sinc_tab *kt = voice_table(v, step);
     uint32_t wraps = 0;
@@ -1302,36 +1290,25 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     const int nch = v->channels > RL_MAXOUT ? RL_MAXOUT : v->channels, check = may_be_bad(v);
     const uint32_t no = nout > RL_MAXOUT ? RL_MAXOUT : nout;
 
-    uint32_t ramp = out_rate / 200;
-    if (ramp > frames) ramp = frames;
-    if (ramp < 1) ramp = 1;
+    const uint32_t ramp = ramp_of(frames, out_rate);
     float g = v->cur_gain[0];
     const float dg = (v->gain[0] - g) / (float)ramp;
-    int ns = 0, sk[RL_SENDS];
-    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS], sa[RL_SENDS], sw[RL_SENDS];
-    for (int k = 0; k < RL_SENDS; k++) {
-        if (!sends || !sends[k]) { v->send_was[k] = 0.0f; continue; }
-        if (v->cur_send[k] <= 0.0f && v->send_gain[k] <= 0.0f) continue;
-        sk[ns] = k; sb[ns] = sends[k]; gs[ns] = v->cur_send[k];
-        ds[ns] = (v->send_gain[k] - gs[ns]) / (float)ramp;
-        sa[ns] = lp_of(v->send_lp_a[k]);
-        sw[ns] = !resume && v->cur_send[k] > 0.0f && v->send_was[k] != 0.0f ? v->send_was[k] : sa[ns];
-        ns++;
-    }
-    if (v->xfade_left == RL_XFADE_PENDING) v->xfade_left = out_rate / 200 ? out_rate / 200 : 1;
+    send_run s[RL_SENDS];
+    const int ns = sends_begin(v, sends, ramp, resume, s);
     const uint32_t xf_total = out_rate / 200 ? out_rate / 200 : 1;
+    if (v->xfade_left == RL_XFADE_PENDING) v->xfade_left = xf_total;
     const int lfe = v->mc_lfe, fl = no > 0 ? 0 : -1, fr = no > 1 ? 1 : -1;
     /* the matrix's non-zero entries (most are zero) */
     int ne = 0;
     uint8_t es[RL_MAXOUT * RL_MAXOUT], ec[RL_MAXOUT * RL_MAXOUT];
     float eg[RL_MAXOUT * RL_MAXOUT];
     for (uint32_t c = 0; c < no; c++)
-        for (int s = 0; s < nch; s++)
-            if (v->mc[s][c] != 0.0f) { es[ne] = (uint8_t)s; ec[ne] = (uint8_t)c; eg[ne] = v->mc[s][c]; ne++; }
+        for (int k = 0; k < nch; k++)
+            if (v->mc[k][c] != 0.0f) { es[ne] = (uint8_t)k; ec[ne] = (uint8_t)c; eg[ne] = v->mc[k][c]; ne++; }
 
     for (uint32_t i = 0; i < frames; i++) {
-        if (i < ramp) { g += dg; for (int j = 0; j < ns; j++) gs[j] += ds[j]; }
-        else { g = v->gain[0]; for (int j = 0; j < ns; j++) gs[j] = v->send_gain[sk[j]]; }
+        if (i < ramp) { g += dg; for (int j = 0; j < ns; j++) s[j].g += s[j].d; }
+        else { g = v->gain[0]; for (int j = 0; j < ns; j++) s[j].g = s[j].t; }
         float x[RL_MAXOUT] = { 0 }, ox[RL_MAXOUT] = { 0 };
         if (kt) read_sinc_n(v, kt, v->pos, nframes, x); else read_at_n(v, v->pos, nframes, x);
         if (v->xfade_left) {
@@ -1350,12 +1327,13 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
             for (int c = 0; c < nch; c++) m += x[c];
             m /= (float)nch;
             for (int j = 0; j < ns; j++) {
-                float y = m, *z = v->send_z + sk[j];
-                if (i < ramp && sw[j] != sa[j]) lp_glide(&y, 1, i, ramp, sw[j], sa[j], z, z + RL_SENDS);
-                else if (sa[j] < 0.0f) y = z[0] = z[RL_SENDS] = 0.0f;
-                else if (sa[j] < 1.0f) { z[0] += sa[j] * (m - z[0]); y = z[RL_SENDS] += sa[j] * (z[0] - z[RL_SENDS]); }
-                else if (i + 1 == frames) z[0] = z[RL_SENDS] = m;
-                sb[j][i] += y * gs[j];
+                send_run *q = &s[j];
+                float y = m;
+                if (i < ramp && q->was != q->a) lp_glide(&y, 1, i, ramp, q->was, q->a, &q->z, &q->w);
+                else if (q->a < 0.0f) y = q->z = q->w = 0.0f;
+                else if (q->a < 1.0f) { q->z += q->a * (m - q->z); y = q->w += q->a * (q->z - q->w); }
+                else if (i + 1 == frames) q->z = q->w = m;
+                q->bus[i] += y * q->g;
             }
         }
         if (i < ramp && lw != la) for (int c = 0; c < nch; c++) lp_glide(x + c, 1, i, ramp, lw, la, v->mc_z + 2 * c, v->mc_z + 2 * c + 1);
@@ -1391,7 +1369,7 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     }
     v->cur_gain[0] = v->cur_gain[1] = g;
     v->lp_was = la;
-    for (int j = 0; j < ns; j++) { v->cur_send[sk[j]] = gs[j]; v->send_was[sk[j]] = sa[j]; }
+    sends_end(v, s, ns);
     return mix_end(v, step, frames, stopped, p0, h0, wraps, signal);
 }
 

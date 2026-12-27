@@ -82,6 +82,7 @@ typedef struct rl_voice {
     float    rt[3][RL_MAXOUT];      /* target weights of left, right, mono */
     float    rc[3][RL_MAXOUT];      /* current (smoothed) */
     int      mc_on, mc_lfe;
+    int      was_mc;                /* the last mix went that way (owned by the mixer) */
     float    mc[RL_MAXOUT][RL_MAXOUT];
     rl_bass_limiter lfe_lim;
 
