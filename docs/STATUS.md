@@ -44,7 +44,8 @@ The version is 3.2.2. The other documents:
 **EAX and reverb** ([ground truth](HISTORY.md#ground-truth-rebuilt-toolsre))
 - EAX 1 to 4: properties, ALchemy's reverb and the 11 other EAX 4 effects. With `fixes=false` the captures of
   ALchemy's own code match: properties and conversions identical, the reverb bit-exact but for three modulated
-  environments (84-147 dB), the effects at 300+ dB.
+  environments (84-147 dB), the effects at 300+ dB (one of them 167).  How it all
+  [comes out](HISTORY.md#eax-as-it-is-heard-322) was measured under ALchemy too.
 - A panned reverb's gains [ramp](HISTORY.md#clicks-in-condemned-and-fear-panned-reverb) instead of stepping (Condemned,
   F.E.A.R.).
 

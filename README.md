@@ -115,7 +115,7 @@ ALchemy has two engines. On Creative X-Fi and Audigy cards it translates DirectS
 ### EAX
 
 - **EAX 1.0, 2.0 and 3.0:** ALchemy's own reverb, its property handling and its per-sound model (direct, room, obstruction, occlusion, exclusion, roll-off, air absorption), checked bit for bit against ALchemy.
-- **EAX 4.0:** the context, four effect slots with a reverb engine each, per-sound sends, and all 12 effects: reverb, AGC compressor, autowah, chorus, distortion, echo, equalizer, flanger, frequency shifter, pitch shifter, ring modulator and vocal morpher. The 11 non-reverb effects are ported from ALchemy's and match it to better than 310 dB.
+- **EAX 4.0:** the context, four effect slots with a reverb engine each, per-sound sends, and all 12 effects: reverb, AGC compressor, autowah, chorus, distortion, echo, equalizer, flanger, frequency shifter, pitch shifter, ring modulator and vocal morpher. The 11 non-reverb effects are ported from ALchemy's, and match it to better than 160 dB as a slot runs them.
 - **EAX 5.0** isn't supported, on purpose: games used it through OpenAL, which OpenAL Soft covers. reAL reports it unsupported, so games fall back to EAX 4.
 
 ### 3D audio and speakers
@@ -170,7 +170,8 @@ reAL fixes what ALchemy gets wrong:
   - a 3D sound with its 3D turned off plays as a plain stereo one, with all of its EAX (ALchemy plays it in mono on every speaker at once, the subwoofer too, and muffles an occluded one without making it quieter);
   - the flanger's default delay is the SDK's 0.002 s (ALchemy: 0.0002).
 - **EAX 4 effect bugs fixed:**
-  - the ring modulator processes both channels;
+  - what a game sets before the first sound is heard counts: ALchemy's distortion plays its defaults instead, and its echo can miss one of two delays set together;
+  - the frequency shifter's right side and the flanger's phase work (ALchemy gives both sides the left one);
   - the frequency shifter shifts by the frequency asked for, not twice it;
   - the pitch shifter plays forwards (ALchemy's comes out reversed in ~20 ms chunks);
   - the AGC compressor keeps its look-ahead after being switched off and on;

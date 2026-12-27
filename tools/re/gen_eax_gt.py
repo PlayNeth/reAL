@@ -6,6 +6,8 @@ Records: u32 type, n, 0, then
   2 / 3 (EAX 2 / 3 listener): n x {u32 id, u32 ok, payload[0x70]}, the listener block (0xc0), the properties (0x60)
   12 / 13 (EAX 2 / 3 source): listener block (0xc0), buffer block (0x50), {f x, cone factor, u32 inside,
         outside, i32 outside volume, f distance factor, rolloff}, f gains[4]
+  11 (EAX 1 source): {f reverb mix, distance, minimum distance, distance factor, rolloff, gain by distance, by cone},
+        f direct, send
   20: {f gain, f/fs, i32 Q15 coefficient}"""
 import os, sys, struct, random, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -107,6 +109,12 @@ def main():
             r = rnd.choice([0.0, 0.5, rnd.uniform(0, 0.5), rnd.uniform(0.4, 0.7)])
             g, r = (struct.unpack('<f', struct.pack('<f', v))[0] for v in (g, r))
             fo.write(struct.pack('<3I', 20, 0, 0) + struct.pack('<2fi', g, r, x.lp_coef(g, r)))
+        for i in range(ns):
+            if i % 200 == 0: x = Eax(Emu(dll))
+            c = (rnd.choice([-1.0, -1.0, rnd.uniform(0, 1), 0.0, 1.0]), rnd.uniform(0, 300), rnd.choice([1.0, rnd.uniform(0.1, 50)]),
+                 rnd.choice([1.0, rnd.uniform(0.01, 3)]), rnd.choice([1.0, rnd.uniform(0, 10)]), rnd.random(), rnd.random())
+            p = struct.pack('<7f', *c)
+            fo.write(struct.pack('<3I', 11, 0, 0) + p + x.source1(*struct.unpack('<7f', p)))
     print('written', out)
 
 main()

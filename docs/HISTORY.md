@@ -124,6 +124,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [A port's clock kept to the master clock (3.2.1)](#a-ports-clock-kept-to-the-master-clock-321)
   - [Scripts and the loader's lock, InitAudio, wave files described (3.2.2)](#scripts-and-the-loaders-lock-initaudio-wave-files-described-322)
   - [ALchemy on four speakers and more, and its treble filter (3.2.2)](#alchemy-on-four-speakers-and-more-and-its-treble-filter-322)
+  - [EAX as it is heard (3.2.2)](#eax-as-it-is-heard-322)
 - [What was agreed to remain](#what-was-agreed-to-remain)
 
 ## Output, mixer and resamplers
@@ -2062,7 +2063,7 @@ isn't the object's changes is changed unconditionally; what a game could see is 
 - **What `fixes=false` gives, made whole.** Fixes that were always on are now behind the switch, so that with it
   off reAL is ALchemy's or Microsoft's, bugs included:
   - ALchemy's EAX 4 effects (`eax4dsp_fixes`, the units' `alchemy_bug`): the ring modulator (left processed twice,
-    right dry), the frequency shifter (shifting twice as far), the AGC compressor's look-ahead after off and on,
+    right dry: [not in a slot](#eax-as-it-is-heard-322), since 3.2.2), the frequency shifter (shifting twice as far), the AGC compressor's look-ahead after off and on,
     the pitch shifter (grains backwards), the vocal morpher's reset (phoneme A's first formant zeroed) and its
     stability margin above;
   - ALchemy's reverb (`eax_fixes`, now defined in `alrv_params.c` so the reverb sees it): the late taps' pan slots
@@ -2427,6 +2428,46 @@ The same run had Microsoft's DirectMusic play on that Windows 11 (10.0.26100). I
 E_NOINTERFACE, and collections, scripts and containers can't be made (ERROR_MOD_NOT_FOUND), before any of reAL is in the
 folder. What needs no port answers as under Wine (the primary buffer, styles' and segments' objects), but for newer checks:
 a RIFF form with nothing in it, a segment with no header, and the primary buffer's volume, read back rounded (-590 for -600).
+
+### EAX as it is heard (3.2.2)
+
+`tests/eaxprobe.c` measures what a dsound.dll plays for EAX, about 900 cases: every source property with distance and cones, the
+direct path and the reverb apart, every environment, the EAX 4 effects and slots, Doppler, volumes. ALchemy ran it on Windows
+11 (the kit's run11.bat), reAL with `fixes=false` under Wine, and `tools/spkcmp.py` compared them. The parts had been checked
+against ALchemy's code one by one; what follows is where they were put together otherwise. All of EAX 2, 3 and 4's source
+properties, distances, cones and air absorption agreed, but for the constant tone colour of ALchemy's HRTF on the direct path.
+- **EAX 1's reverb mix.** What goes to the reverb is taken from the direct path (0x10049c30): direct 1 - mix, reverb mix. A
+  source with a mix of 1 is heard through the reverb alone, and distance doesn't lessen it. With the mix left to EAX (-1, the
+  default) it is gain (0.75 d + 0.8) / (d + 4), gain and d being DirectSound3D's attenuation and distance (times its factors):
+  0.31 at the minimum distance. reAL kept the direct path whole and sent all of it to the reverb: 10 dB too much reverb
+  near by, and a sound 3 dB too loud. `tests/test_eax.c` has 1500 cases of ALchemy's function, all identical.
+- **An HF gain of 0 let everything through.** A filter coefficient of 0 plays nothing in ALchemy (0x10074663, 0x1007325b);
+  reAL's mixer took it for none. So a sound at direct or room HF -10000, one obstructed to that, or the reverb of one with
+  much air absorption far away, came out with all of its treble instead of silent.
+- **A new HF gain is glided to**, over a block of 128 frames in ALchemy (0x10074120) and with the gains, 5 ms, in reAL; a
+  filter that shuts fades out as it is. reAL changed it in one step, which clicked when a filter that takes much away opened.
+- **The effects have one channel in** (a slot's submix, whatever the speakers: 0x1002e3c0), and all but the chorus and the echo
+  one out. The captures had been made with two, so the autowah's envelope followed twice the level (its peak an octave
+  off), and the ring modulator's loop, which with two channels does the left one twice and the right not at all, was kept as
+  a bug of ALchemy's; with one there is none. The captures are made with one channel now and all match.
+- **On more than two speakers** an effect with one side plays on every speaker, and one with two on its sides' front and rear
+  ones, with half of each on the centre and the LFE (0x1002c430; the chorus measured on 5.1, within 0.5 dB). reAL's played
+  on the front pair only. Not kept: ALchemy adds to an LFE it doesn't empty when no other slot has, so a chorus builds up
+  there.
+- **Effects start and stop with the sounds sent to them** in ALchemy, and starting resets them, with `fixes=false` in reAL
+  as well (`eax4fx_unit_feed`): a distortion set before its first sound plays its defaults until it is set while heard; the
+  echo's second tap keeps the delay that the first of two changes gave it; the vocal morpher loses a formant. Echo, chorus and
+  flanger go on for a tail of 43 dB. `tests/test_fx.c --slot` compares all of it with captures (`tools/re/gen_fxs_gt.py`):
+  300+ dB, the ring modulator 167. An effect taken out and loaded again within one block is a new one. With the fixes an effect always runs and plays what was set last, and the frequency shifter's right
+  direction and the flanger's phase, for which ALchemy has no second side, are heard.
+- **A slot's volume** is applied to what comes out of it for the reverb too, and glides over a block; it scaled the reverb's
+  input in one step, so a tail didn't follow it.
+- **A source faster than sound** is slowed to a tenth as in ALchemy (0x1003422d); reAL played it unshifted.
+
+Left as they are: ALchemy's gains glide for 2 ms and reAL's for 5; a slot's sends start from silence there, so a click on a
+sound's very first sample has no reverb; a reverb's tail ends at -43 dB or so, and one still ringing when the room changes goes
+on in the new room (reAL lets it ring out in the old one); with EAX 3, a change of velocities alone shifts nothing until a
+position changes too (0x1004c8b0's early return). The LFO phases of the chorus and flanger are not in step.
 
 ## What was agreed to remain
 

@@ -102,6 +102,12 @@ int main(int argc, char **argv)
             int b = cmp_words(type == 13 ? "eax3 source" : "eax2 source", rec, &o, want, 16, 0);
             if (b && verbose) printf("    geom x %g cf %g cone %u/%u ov %d df %g ro %g\n", g.x, g.cf, g.inner, g.outer, g.ov, g.df, g.ro);
             n[type]++; bad[type] += b;
+        } else if (type == 11) {
+            float c[7], want[2], got[2];
+            if (!read_exact(f, c, sizeof(c)) || !read_exact(f, want, 8)) return 3;
+            eax1_source_gains(c[0], c[1] > c[2] ? c[1] : c[2], c[3], c[4], (double)c[5] * c[6], &got[0], &got[1]);
+            int b = cmp_words("eax1 source", rec, got, want, 8, 0);
+            n[11]++; bad[11] += b;
         } else if (type == 20) {
             struct { float g, r; int32_t q; } c;
             if (!read_exact(f, &c, sizeof(c))) return 3;
@@ -116,9 +122,9 @@ int main(int argc, char **argv)
         }
     }
     fclose(f);
-    printf("EAX3 listener %d/%d, EAX2 listener %d/%d, EAX3 source %d/%d, EAX2 source %d/%d, lp coef %d/%d identical; "
+    printf("EAX3 listener %d/%d, EAX2 listener %d/%d, EAX3 source %d/%d, EAX2 source %d/%d, EAX1 source %d/%d, lp coef %d/%d identical; "
            "%d setter results differ\n",
-           n[3] - bad[3], n[3], n[2] - bad[2], n[2], n[13] - bad[13], n[13], n[12] - bad[12], n[12], n[20] - bad[20], n[20], badret);
+           n[3] - bad[3], n[3], n[2] - bad[2], n[2], n[13] - bad[13], n[13], n[12] - bad[12], n[12], n[11] - bad[11], n[11], n[20] - bad[20], n[20], badret);
 
     /* reAL fix: setting EAX 3 air absorption back to 0 lifts the DECAYHFLIMIT cap on the HF decay
      * (ALchemy ignores the change until another property is set) */

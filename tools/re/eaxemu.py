@@ -66,6 +66,17 @@ class Eax:
         e.call(S_GAINS[ver], lb, edi=blk)
         return e.rbytes(blk + out, 16)
 
+    def source1(self, mix, dist, mn, df, ro, dg, cg):
+        """EAX 1's direct path and reverb send (0x10049c30) of a source at dist (its minimum distance mn), with
+        DirectSound3D's factors and its gains for distance and cone"""
+        e = self.e
+        src = e.alloc(0x100); lis = e.alloc(0x80); b = e.alloc(0x40)
+        e.w32(src, lis); e.wf(src + 0x58, dist); e.wf(src + 0x34, mn); e.wf(src + 0x84, dg); e.wf(src + 0x80, cg)
+        e.wf(lis + 0x30, df); e.wf(lis + 0x34, ro)
+        e.w32(b, src); e.wf(b + 4, mix); e.w32(b + 8, 1)
+        e.call(0x10049c30, esi=b)
+        return e.rbytes(b + 0x10, 8)
+
     def lp_coef(self, g, r):
         """as the voice update calls it (0x100341eb): f/fs limited to 0.5 first"""
         e = self.e; f = e.alloc(16)

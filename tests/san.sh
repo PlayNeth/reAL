@@ -168,6 +168,7 @@ if [ -f "$GT/params.bin" ]; then
     [ -f "$GT/eax4.bin" ] && "$OUT/test_eax4" "$GT/eax4.bin" "$GT/eax4fx.bin"
     for fx in distortion ringmod fshift agc eq autowah echo chorus flanger pshift vmorph; do
         [ -f "$GT/fx_$fx.bin" ] && "$OUT/test_fx" "$fx" "$GT/fx_$fx.bin"
+        [ -f "$GT/fxs_$fx.bin" ] && "$OUT/test_fx" --slot "$fx" "$GT/fxs_$fx.bin"
     done
     "$OUT/test_alrv" -p "$GT" env00 env01 env02 env07 env12 env19 env22 env25 pan_mix pan_mix2 pan_r30 pan_l60 | tail -1
     GT_SAID=

@@ -127,6 +127,14 @@ void rl_buffer_update_gains(rl_buffer *b)
     rl_fpu_leave(cw);
 }
 
+/* a voice's filter for EAX's gain at the HF reference f (by the output's rate).  A coefficient of 0, from a gain of 0 or
+ * one that rounds to it, plays nothing (ALchemy's 0x10074663, 0x1007325b) */
+static float damping(float gain, float f)
+{
+    const float a = eax_lp_coef(gain, f);
+    return a == 0.0f ? RL_LP_SHUT : a;
+}
+
 static void route_speakers(rl_buffer *b, BOOL spatial, BOOL everywhere, BOOL use_hrtf, const float pan[2], float level);
 
 static void update_gains(rl_buffer *b)
@@ -191,8 +199,8 @@ static void update_gains(rl_buffer *b)
         float rate = dev->out_rate ? (float)dev->out_rate : 48000.0f;
         float f = ref / rate;
         if (f > 0.5f) f = 0.5f;
-        lp_a = eax_lp_coef(o.direct_hf, f);
-        send_lp_a = eax_lp_coef(o.room_hf, f);
+        lp_a = damping(o.direct_hf, f);
+        send_lp_a = damping(o.room_hf, f);
         send = geo.muted ? 0.0f : base * o.room;
     } else if (eax && dev->eax_version == 4) {
         /* ALchemy's EAX 4 source model (fn 0x1004e7e0, voice update 0x10040ee0 case 4): a direct path and
@@ -207,18 +215,22 @@ static void update_gains(rl_buffer *b)
         float rate = dev->out_rate ? (float)dev->out_rate : 48000.0f;
         float f = o.hf_reference / rate;
         if (f > 0.5f) f = 0.5f;
-        lp_a = eax_lp_coef(o.direct_hf, f);
+        lp_a = damping(o.direct_hf, f);
         for (int k = 0; k < RL_SENDS; k++) {
             b->voice.send_gain[k] = geo.muted ? 0.0f : base * o.send[k];
-            b->voice.send_lp_a[k] = eax_lp_coef(o.send_hf[k], f);
+            b->voice.send_lp_a[k] = damping(o.send_hf[k], f);
         }
         eax4 = TRUE;
         eax4_dop = o.doppler_factor;
         eax4_df = o.distance_factor;
     } else if (eax) {
-        /* EAX 1.0: EAX_REVERBMIX_USEDISTANCE (-1) currently means full send */
-        float mix = b->eax1_mix < 0.0f ? 1.0f : b->eax1_mix;
-        send = base * direct * mix;
+        /* EAX 1: what goes to the reverb is taken from the direct path, and distance doesn't lessen it but by the mix the
+         * game left to EAX (the voice update 0x10040ee0, case 1; measured: tests/eaxprobe.c, env1) */
+        float dry, wet;
+        eax1_source_gains(b->eax1_mix, geo.dist, lis->distance_factor, lis->rolloff_factor, (double)geo.dist_gain * geo.cone_gain,
+                          &dry, &wet);
+        direct *= dry;
+        send = geo.muted ? 0.0f : base * wet;
     }
     /* Doppler: EAX 3 adds the buffer's own factor to the listener's (ALchemy caps the sum at 10) */
     float dop = lis->doppler_factor;
@@ -234,8 +246,10 @@ static void update_gains(rl_buffer *b)
     } else {
         b->voice.pitch = spatial ? rl_spatial_doppler(lis, &b->src3d, dop) : 1.0f;
     }
-    /* (a fix: an overflowing Doppler shift, from speeds near the float range, never reaches the resampler) */
-    if (g_cfg.fixes && (!is_finite(b->voice.pitch) || b->voice.pitch <= 0.0f)) b->voice.pitch = 1.0f;
+    /* a sound that comes faster than sound does is not stopped (ALchemy: 0.1 at the least, 0x1003422d; measured).  With the
+     * fixes one with no shift that is a number has none */
+    if (b->voice.pitch < 0.1f) b->voice.pitch = 0.1f;
+    if (g_cfg.fixes && !is_finite(b->voice.pitch)) b->voice.pitch = 1.0f;
 
     if (b->sink) {
         /* a sink buffer keeps its rate: the shift goes to the synth as a per-bus pitch offset (DirectX 8 sink).  These

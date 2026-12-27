@@ -50,4 +50,7 @@ More passes, if asked for them:
   have the tests and no dsound.dll, and the files they play: what tools/sty/cases.py makes, two of them again as
   bells1.sgt and fe_hard_04.sgt, and tools/mkdls.py's collection as bells.dls and fe_hard.dls. About half an hour,
   results10.zip.
+- run11.bat runs eaxprobe.exe under ALchemy: how loud each sound and its reverb come out for every EAX property, with
+  distance and cones, every environment, EAX 4's effects and slots, Doppler, volumes, many sounds at once, and how
+  long changes take. Its output is one of its own, so nothing should be heard. About 20 minutes, results11.zip.
 Each pass writes its own folder and zip, so running one doesn't touch another's results.

@@ -36,6 +36,7 @@ typedef struct rl_geom {
     float pan[2];         /* stereo panning gains at unit level */
     float dist_gain;      /* DS3D distance attenuation (0 when muted at max distance) */
     float cone_gain;      /* sound cone attenuation */
+    float dist;           /* the distance, the minimum one or more */
     float x;              /* (min(dist, max) - min) / min: ALchemy's distance measure, 0 inside min */
     float cone_factor;    /* 0 inside the inner cone .. 1 outside the outer cone (1 in DISABLE mode) */
     int   muted;          /* beyond max distance with DSBCAPS_MUTE3DATMAXDISTANCE */

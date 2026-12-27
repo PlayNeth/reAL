@@ -10,6 +10,7 @@
 #define RL_NOTIFY_STOP 0xFFFFFFFFu
 #define RL_SENDS 4                  /* effect sends per voice (EAX 4 FX slots) */
 #define RL_XFADE_PENDING 0xFFFFFFFFu
+#define RL_LP_SHUT (-1.0f)          /* lp_a, send_lp_a: nothing gets through */
 
 typedef struct rl_notify {
     uint32_t offset;       /* byte offset in buffer, or RL_NOTIFY_STOP */
@@ -48,9 +49,12 @@ typedef struct rl_voice {
     float    send_gain[RL_SENDS];
     /* EAX high-frequency damping: one-pole low-passes y += a (x - y) on the direct path and on the reverb sends (a = 1:
      * off), each run twice, one after the other, as ALchemy applies the direct HF / room HF gains (0x10072eb0,
-     * 0x10074120; measured): eax_lp_coef's coefficient gives the root of the gain.  lp_once: A3D's damping, one pole */
+     * 0x10074120; measured): eax_lp_coef's coefficient gives the root of the gain.  RL_LP_SHUT: nothing gets through (its
+     * coefficient of 0; reAL took that for 1 up to 3.2.1).  A new coefficient is glided to.  lp_once: A3D's damping, one
+     * pole, without the glide */
     float    lp_a, send_lp_a[RL_SENDS];
     float    lp_z[4], send_z[2 * RL_SENDS];     /* (the first passes', then the second ones') */
+    float    lp_was, send_was[RL_SENDS];        /* the coefficients of the last mix (0: none yet) */
     int      lp_once;
     float    mc_z[2 * RL_MAXOUT];               /* (the same for each channel of a source of more than two: mc_on) */
     /* smoothing state (owned by the mixer) */

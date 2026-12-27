@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Two outputs of tests/spkprobe.c compared: ALchemy's (run10.bat's al-*.txt) with reAL's, speaker by speaker.
+"""Two outputs of tests/spkprobe.c or eaxprobe.c compared: ALchemy's (run10.bat's and run11.bat's al-*.txt) with reAL's,
+speaker by speaker.
 
   spkcmp.py <alchemy.txt> <real.txt> [dB]     lines further apart than that (0.3) are shown; ends with 1 if any are
 

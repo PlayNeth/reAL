@@ -942,6 +942,15 @@ void eax3_source_gains(const eax3_buffer *b, const eax3_listener *l, const eax_g
     out->room_hf = mb_gain(b->room_hf + trunc_mb(rh));
 }
 
+void eax1_source_gains(float mix, float dist, float df, float rolloff, double gain, float *direct, float *send)
+{
+    const double d = (float)((double)rolloff * df * dist);
+    float m = mix == -1.0f ? (float)(gain * (0.75 * d + 0.800000011920929) / (d + 4.0)) : mix;
+    if (!(m >= 0.0f)) m = 0.0f; else if (m > 1.0f) m = 1.0f;
+    *send = m;
+    *direct = (float)(1.0 - m);
+}
+
 float eax_lp_coef(float gain, float f_over_fs)
 {
     if (gain == 1.0f) return 1.0f;
@@ -1109,6 +1118,7 @@ static int load_effect(eax4_slot *s, int type, int reset)
     if (s->system_lock) return 0;
     if (s->type != type) {
         s->type = type;
+        s->loads++;
         s->effect = EAX4_EFFECT_GUID[type];
         /* ALchemy only resets a new effect's properties when it is loaded through LOADEFFECT; one
          * loaded through ALLPARAMETERS keeps uninitialised (zero) properties (F.E.A.R. reads them back,

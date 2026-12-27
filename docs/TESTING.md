@@ -155,6 +155,10 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
   - `run10.bat` needs no surround speakers: `spkprobe.exe <stereo|quad|51|71> [eax]` gives the dsound.dll next to it an
     output of its own and measures what each speaker is sent (`tools/spkcmp.py` compares two of its outputs). It also runs
     the comparison tests under the PC's own DirectMusic and DirectSound; `kitrun.exe` goes through `run10.txt`, the list.
+  - `run11.bat` is the same for EAX as it is heard: `eaxprobe.exe <part> [stereo|quad|51|71]` measures a sound's direct path
+    and its reverb for every source property of EAX 2, 3 and 4, with distance and cones, every environment, EAX 4's effects
+    and slots, Doppler, volumes, many sounds at once and how long a change takes (the parts are listed in the source).
+    reAL's half runs under Wine, with `fixes=false` and `resampler=linear`, and `tools/spkcmp.py` compares.
   - `tests/fuzzcmp.py --files ALchemy_ds.txt reAL_ds.txt` compares what comes back.
   - A crash or hang (`DSFUZZ_TIMEOUT`) is printed and ends the batch without a dialog.
 

@@ -542,6 +542,56 @@ static void test_eax_lowpass(void)
                on_send ? "send" : "direct", hf / ref, lf);
         CHECK(fabs(hf / ref - 0.01) < 0.001);
         CHECK(lf > 0.95);
+        CHECK(tone_power(RL_LP_SHUT, on_send, 100, rate) == 0.0);       /* (a coefficient of 0: nothing gets through) */
+    }
+    /* shut and opened as it plays: what was heard dies away, and is back, within the ramp (5 ms) without a jump; the send,
+     * open, plays on.  With two channels, and with four through their matrix */
+    for (int mc = 0; mc < 2; mc++) {
+        static float src[4800 * 4], out[2 * 960], send[960];
+        for (int i = 0; i < 4800 * 4; i++) src[i] = 0.5f;
+        rl_voice v; memset(&v, 0, sizeof(v));
+        v.data = (const uint8_t *)src; v.sfmt = RL_F32; v.channels = mc ? 4 : 2; v.block = mc ? 16 : 8;
+        v.size = 4800u * v.block; v.rate = 48000; v.looping = 1;
+        v.gain[0] = v.gain[1] = v.send_gain[0] = 1.0f;
+        v.lp_a = 0.4f; v.send_lp_a[0] = 0.4f;
+        v.mc_on = mc; v.mc_lfe = -1;
+        for (int c = 0; c < 2; c++) v.mc[c][c] = 1.0f;
+        rl_voice_start(&v);
+        float *sb[RL_SENDS] = { send };
+        float last = 0.0f, slast = 0.0f, step = 0.0f;
+        for (int part = 0; part < 7; part++) {
+            memset(out, 0, sizeof(out)); memset(send, 0, sizeof(send));
+            if (part) v.lp_a = part == 3 || part == 6 ? 1.0f : part == 5 ? 0.01f : RL_LP_SHUT;
+            if (part == 2) v.send_lp_a[0] = RL_LP_SHUT;
+            if (part == 3) v.send_lp_a[0] = 1.0f;
+            if (mc) rl_voice_mix_n(&v, out, 2, sb, 960, 48000, NULL); else rl_voice_mix(&v, out, sb, 960, 48000, NULL);
+            for (int i = 0; i < 960 && part; i++) {
+                step = fmaxf(step, fmaxf(fabsf(out[2 * i] - last), fabsf(send[i] - slast)));
+                last = out[2 * i]; slast = send[i];
+            }
+            last = out[2 * 959]; slast = send[959];
+            if (part >= 3) {
+                const float want = part == 4 ? 0.0f : 0.5f;
+                CHECK(fabsf(out[2 * 959] - want) < (part == 5 ? 5e-3f : 1e-6f) && fabsf(send[959] - 0.5f) < 1e-6f);
+                continue;
+            }
+            if (!part) { CHECK(fabsf(out[2 * 959] - 0.5f) < 1e-3f && fabsf(send[959] - 0.5f) < 1e-3f); continue; }
+            if (part == 1) { CHECK(out[0] > 0.49f && fabsf(out[2 * 480]) < 5e-3f && fabsf(send[959] - 0.5f) < 1e-3f); }
+            else { CHECK(fabsf(out[2 * 959]) < 1e-6f && send[0] > 0.49f && fabsf(send[480]) < 5e-3f); }
+        }
+        CHECK(step < 0.02f);
+        /* muted for a while with its filter running, then heard with it shut: nothing of what it held */
+        v.lp_a = v.send_lp_a[0] = 0.01f;
+        for (int part = 0; part < 4; part++) {
+            const float g = part == 1 || part == 2 ? 0.0f : 1.0f;
+            v.gain[0] = v.gain[1] = v.send_gain[0] = g;
+            if (part == 3) v.lp_a = v.send_lp_a[0] = RL_LP_SHUT;
+            memset(out, 0, sizeof(out)); memset(send, 0, sizeof(send));
+            if (mc) rl_voice_mix_n(&v, out, 2, sb, 960, 48000, NULL); else rl_voice_mix(&v, out, sb, 960, 48000, NULL);
+            float most = 0.0f;
+            for (int i = 0; i < 960; i++) most = fmaxf(most, fmaxf(fabsf(send[i]), mc ? 0.0f : fabsf(out[2 * i])));
+            if (part == 3) CHECK(most == 0.0f);
+        }
     }
 }
 
@@ -855,6 +905,12 @@ static void test_sse2(void)
             if (rnd(2)) for (int k = 0; k < 3; k++) for (uint32_t c = 0; c < nout; c++) a.rt[k][c] = b.rt[k][c] = rnd(100) * 0.01f;
             if (rnd(2)) for (int k = 0; k < RL_SENDS; k++) a.send_gain[k] = b.send_gain[k] = rnd(2) ? rnd(100) * 0.01f : 0.0f;
             if (rnd(2)) a.gain[0] = b.gain[0] = rnd(100) * 0.01f;
+            /* (one filter or all of them glide to another coefficient, shut or open) */
+            for (int k = -1; k < RL_SENDS; k++) {
+                if (rnd(3)) continue;
+                const float c = !rnd(4) ? RL_LP_SHUT : rnd(4) ? 0.05f + rnd(900) * 0.001f : 1.0f;
+                if (k < 0) a.lp_a = b.lp_a = c; else a.send_lp_a[k] = b.send_lp_a[k] = c;
+            }
             float *s1[RL_SENDS], *s2[RL_SENDS];
             const int buses = rnd(RL_SENDS + 1);
             for (int k = 0; k < RL_SENDS; k++) { s1[k] = k < buses ? b1[k] : NULL; s2[k] = k < buses ? b2[k] : NULL; }

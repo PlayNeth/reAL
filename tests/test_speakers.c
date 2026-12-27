@@ -6,6 +6,27 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* an EAX 4 effect's output on each layout (measured under ALchemy: the chorus on 5.1) */
+static int spread(void)
+{
+    static const uint32_t masks[] = { 0x3, 0x33, 0x3f, 0x63f };
+    /* FL FR FC LFE BL BR - - - SL SR, of a left side of 1 and a right one of 3 */
+    static const float pair[12] = { 1, 3, 2, 2, 1, 3, 0, 0, 0, 1, 3, 0 };
+    static const float l[4] = { 1, 1, 1, 1 }, r[4] = { 3, 3, 3, 3 };
+    int bad = 0;
+    for (int k = 0; k < 4; k++) for (int sides = 1; sides < 3; sides++) {
+        rl_layout lay;
+        rl_layout_init(&lay, masks[k]);
+        const float *side[2] = { l, sides == 2 ? r : l };
+        float out[4 * 8] = { 0 };
+        rl_spread_effect(&lay, side, sides, out, 0.0f, 1.0f, 4);
+        for (int bit = 0; bit < 12; bit++) for (int i = 0; i < 4 && lay.idx[bit] >= 0; i++)
+            if (out[i * lay.n + (uint32_t)lay.idx[bit]] != (sides == 2 ? pair[bit] : 1.0f) * 0.25f * (float)(i + 1)) bad++;
+    }
+    if (bad) printf("FAIL: an effect's sides on the speakers: %d samples\n", bad);
+    return bad;
+}
+
 int main(int argc, char **argv)
 {
     FILE *f = fopen(argc > 1 ? argv[1] : "tests/gt/speakers_gt.txt", "r");
@@ -49,6 +70,7 @@ int main(int argc, char **argv)
         }
     }
     fclose(f);
+    bad += spread();
     printf("speakers: %d converter cases, %d 3D cases, largest 3D difference %.3g, %d mismatches\n", nconv, ng, worst, bad);
     return bad != 0;
 }

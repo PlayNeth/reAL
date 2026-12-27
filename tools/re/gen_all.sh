@@ -9,6 +9,7 @@ mkdir -p "$out"
 py="python3 -I"
 for fx in distortion ringmod fshift agc eq autowah echo chorus flanger pshift vmorph; do
     $py "$here/gen_fx_gt.py" "$fx" "$out/fx_$fx.bin"
+    $py "$here/gen_fxs_gt.py" "$fx" "$out/fxs_$fx.bin"
 done
 $py "$here/gen_rv_gt.py" "$out"
 $py "$here/gen_params_gt.py" "$out/params.bin" 400

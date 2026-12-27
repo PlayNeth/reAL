@@ -175,6 +175,9 @@ void eax3_source_gains(const eax3_buffer *b, const eax3_listener *l, const eax_g
 /* ALchemy's one-pole low-pass, run twice, for a gain at f/fs (fn 0x10031000): returns the input weight a of
  * y += a (x - y), quantised to 1/32768 as ALchemy does; 1 = no filtering */
 float eax_lp_coef(float gain, float f_over_fs);
+/* EAX 1: a source's direct path and reverb by its reverb mix, -1 for one by distance (fn 0x10049c30).  dist: the distance, the
+ * minimum one or more; df, rolloff: DirectSound3D's factors; gain: DirectSound3D's for distance and cone */
+void eax1_source_gains(float mix, float dist, float df, float rolloff, double gain, float *direct, float *send);
 
 /* ------------------------------------------------------------------ EAX 4.0 (ALchemy fns in docs) */
 
@@ -216,6 +219,7 @@ typedef struct eax4_slot {
     int32_t  volume, lock;
     uint32_t flags;
     int      type;                     /* EAX4FX_* of the loaded effect */
+    uint32_t loads;                    /* counts the effects loaded: one taken out and loaded again is a new one */
     int      system_lock;              /* slots 0/1: loaded and locked by the system, games cannot change them */
     uint32_t dirty;
     eax3_listener reverb;              /* EAX4FX_REVERB properties (same layout and setters as EAX 3) */

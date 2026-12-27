@@ -245,3 +245,22 @@ void rl_speaker_gains3d(uint32_t layout, uint32_t n, float az, float el, double 
     }
     g[3] *= 0.5f;                     /* 0x10035780 halves the LFE once more */
 }
+
+void rl_spread_effect(const rl_layout *l, const float *const side[2], int sides, float *out, float g0, float g1,
+                      uint32_t frames)
+{
+    const float d = frames ? (g1 - g0) / (float)frames : 0.0f;
+    if (g0 == 0.0f && g1 == 0.0f) return;
+    for (int bit = 0; bit < 12; bit++) {
+        if (l->idx[bit] < 0) continue;
+        const int left = (1 << bit & (RL_SPK_FL | RL_SPK_BL | RL_SPK_SL)) != 0;
+        const int right = (1 << bit & (RL_SPK_FR | RL_SPK_BR | RL_SPK_SR)) != 0;
+        float *o = out + l->idx[bit], g = g0;
+        if (sides < 2 || left || right) {
+            const float *x = side[sides == 2 && right];
+            for (uint32_t i = 0; i < frames; i++, o += l->n) { g += d; *o += x[i] * g; }
+        } else {
+            for (uint32_t i = 0; i < frames; i++, o += l->n) { g += d; *o += 0.5f * (side[0][i] + side[1][i]) * g; }
+        }
+    }
+}

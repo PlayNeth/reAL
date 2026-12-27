@@ -41,6 +41,12 @@ uint32_t rl_layout_speaker_config(uint32_t layout, int headphones);
  * bass limiter (the output has no LFE: CBassBoostMixerSmallSpeakersAndLFE, fn 0x10034700). */
 void rl_convert_matrix(const rl_layout *in, const rl_layout *out, float m[RL_MAXOUT][RL_MAXOUT], int *lfe_redirect);
 
+/* an EAX 4 effect's output onto the speakers (fn 0x1002c430), added to out, its level going from g0 to g1 over the block:
+ * of one side, to every speaker; of two, each to its own side's, front and rear, and half of both to the centre and the LFE.
+ * (ALchemy adds a pair to an LFE it doesn't empty first, so it builds up there; that is left out) */
+void rl_spread_effect(const rl_layout *l, const float *const side[2], int sides, float *out, float g0, float g1,
+                      uint32_t frames);
+
 /* the LFE redirection's limiter (kernel 0x1006bc70, set up by 0x1006bc30 with 10 / 50 and a 0.1778 threshold) */
 typedef struct rl_bass_limiter { float att, rel, thr, env; } rl_bass_limiter;
 void  rl_bass_limiter_init(rl_bass_limiter *b, uint32_t rate);

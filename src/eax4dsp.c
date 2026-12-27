@@ -126,16 +126,12 @@ static inline float dist_sample(const fx_distortion *d, float *s, float x)   /* 
     return v;
 }
 
-void fxd_process(fx_distortion *d, float *const ch[2], uint32_t n)           /* fn 0x100543e0 */
+void fxd_process(fx_distortion *d, float *x, uint32_t n)        /* fn 0x100543e0 */
 {
     for (uint32_t i = 0; i < n; i++) {
-        for (int c = 0; c < 2; c++) {
-            if (!ch[c]) continue;
-            double mix = d->mix;
-            float x = ch[c][i];
-            float v = dist_sample(d, d->st[c], x);
-            ch[c][i] = (float)((1.0 - mix) * x + (double)v * mix);
-        }
+        const double mix = d->mix;
+        const float v = dist_sample(d, d->st, x[i]);
+        x[i] = (float)((1.0 - mix) * x[i] + (double)v * mix);
         ramp(&d->shape, d->shape_t, 0.01f, &d->flags, 4);
         ramp(&d->out, d->out_t, 0.001f, &d->flags, 8);
         ramp(&d->lpg, d->lpg_t, 0.01f, &d->flags, 0x10);
@@ -202,8 +198,6 @@ static float osc_value(uint32_t wf, float phase, float off)
  * high-pass (cutoff glides x1.01 / /1.01 per 8 samples), then multiplication by a sine / saw / square
  * oscillator (process 0x10054ea0, update 0x10051480) */
 
-static void rm_set_hp(fx_ringmod *r) { for (int c = 0; c < 2; c++) hsp_hpf_set(&r->hp[c], r->hp_cur); }
-
 static void rm_rate(fx_ringmod *r, uint32_t rate)            /* fn 0x10054d90 */
 {
     r->irate = rate;
@@ -211,14 +205,14 @@ static void rm_rate(fx_ringmod *r, uint32_t rate)            /* fn 0x10054d90 */
     r->two_over_fs = (float)(2.0 / fr);
     float t = (float)((double)r->hpf_hz / fr);
     r->hp_t = 0.5f > t ? t : 0.5f;
-    if (r->hp_cur != r->hp_t) { r->hp_cur = r->hp_t; rm_set_hp(r); }
+    if (r->hp_cur != r->hp_t) { r->hp_cur = r->hp_t; hsp_hpf_set(&r->hp, r->hp_cur); }
 }
 
 void fxr_init(fx_ringmod *r, uint32_t rate)                  /* fn 0x10054c20 */
 {
     memset(r, 0, sizeof(*r));
     r->inc = 0.018333333f; r->two_over_fs = 4.1667e-05f;
-    for (int c = 0; c < 2; c++) { r->hp[c].m = 1.0f; r->hp[c].k = 1.0f; }
+    r->hp.m = r->hp.k = 1.0f;
     rm_rate(r, rate);
 }
 
@@ -239,17 +233,11 @@ void fxr_highpass(fx_ringmod *r, float hz)                    /* fn 0x10054e20 *
 
 void fxr_waveform(fx_ringmod *r, uint32_t w) { r->waveform = w; }
 
-void fxr_process(fx_ringmod *r, float *const ch[2], uint32_t n)   /* fn 0x10054ea0 */
+/* fn 0x10054ea0.  (Its loops over the channels test the one just found again, so of two the left would be modulated twice
+ * and the right not at all; a slot has one) */
+void fxr_process(fx_ringmod *r, float *x, uint32_t n)
 {
-    /* ALchemy bug: every channel loop in 0x10054ea0 re-tests the channel it just found instead of moving
-     * on, so the left channel is filtered and modulated twice and the right one is left dry.
-     * With fixes reAL processes each channel once; r->alchemy_bug (fixes off, and the tests) is ALchemy's. */
-    static const int fixed[2] = { 0, 1 }, buggy[2] = { 0, 0 };
-    const int *cm = r->alchemy_bug ? buggy : fixed;
-    if (r->hp[0].k == 0.0f && r->hp_cur == r->hp_t) {
-        for (int c = 0; c < 2; c++) if (ch[cm[c]]) memset(ch[cm[c]], 0, n * sizeof(float));
-        return;
-    }
+    if (r->hp.k == 0.0f && r->hp_cur == r->hp_t) { memset(x, 0, n * sizeof(float)); return; }
     uint32_t pos = 0, left = n;
     while (left && r->hp_cur != r->hp_t) {
         float cur = r->hp_cur, tgt = r->hp_t;
@@ -263,16 +251,15 @@ void fxr_process(fx_ringmod *r, float *const ch[2], uint32_t n)   /* fn 0x10054e
             if (nc < tgt) r->hp_cur = tgt;
             else if (tgt == 0.0f && nc < 0.0001f) r->hp_cur = 0.0f;   /* below 0.0001f, not at it */
         }
-        rm_set_hp(r);
+        hsp_hpf_set(&r->hp, r->hp_cur);
         uint32_t k = left < 8 ? left : 8;      /* the mixer's blocks need not be multiples of 8 */
-        for (int c = 0; c < 2; c++) if (ch[cm[c]]) hsp_hpf_run(&r->hp[cm[c]], ch[cm[c]] + pos, k);
+        hsp_hpf_run(&r->hp, x + pos, k);
         pos += k; left -= k;
     }
-    if (r->hp[0].k != 1.0f && left)
-        for (int c = 0; c < 2; c++) if (ch[cm[c]]) hsp_hpf_run(&r->hp[cm[c]], ch[cm[c]] + pos, left);
+    if (r->hp.k != 1.0f && left) hsp_hpf_run(&r->hp, x + pos, left);
     if (r->freq == 0.0f) {
         float v = osc_value(r->waveform, r->phase, 0.0f);
-        for (int c = 0; c < 2; c++) if (ch[cm[c]]) for (uint32_t i = 0; i < n; i++) ch[cm[c]][i] = (float)((double)ch[cm[c]][i] * v);
+        for (uint32_t i = 0; i < n; i++) x[i] = (float)((double)x[i] * v);
         return;
     }
     for (uint32_t i = 0; i < n; i++) {
@@ -281,7 +268,7 @@ void fxr_process(fx_ringmod *r, float *const ch[2], uint32_t n)   /* fn 0x10054e
         r->phase = p;
         if (!(1.0f > p)) { p = (float)((double)p - 2.0); r->phase = p; }
         if (-1.0f > p) r->phase = (float)((double)p + 2.0);
-        for (int c = 0; c < 2; c++) if (ch[cm[c]]) ch[cm[c]][i] = (float)((double)ch[cm[c]][i] * v);
+        x[i] = (float)((double)x[i] * v);
     }
 }
 
@@ -314,13 +301,10 @@ static inline float ap_chain(const float *c, float *st, float x)   /* returns th
     return out;
 }
 
-void fxf_process(fx_fshift *f, float *const ch[2], uint32_t n)  /* fn 0x10059010 */
+void fxf_process(fx_fshift *f, float *L, float *R, uint32_t n)  /* fn 0x10059010 */
 {
     for (uint32_t i = 0; i < n; i++) {
-        float sum = 0.0f;
-        for (int c = 0; c < 2; c++) sum = (float)((double)(ch[c] ? ch[c][i] : 0.0f) + sum);
-        float inv = (float)(1.0 / 2.0);
-        float x = (float)((double)inv * 0.5 * sum);
+        const float dry = L[i], x = (float)(0.5 * dry);
         float a = ap_chain(f->c, f->st, x);
         float b = ap_chain(f->c + 3, f->st + 3, f->st[6]);
         f->st[6] = x;
@@ -333,16 +317,13 @@ void fxf_process(fx_fshift *f, float *const ch[2], uint32_t n)  /* fn 0x10059010
         }
         float re = (float)((double)(float)sin(w) * a);
         float im = (float)((double)(float)cos(w) * b);
-        float dn = (float)((double)re - im), up = (float)((double)im + re);
-        for (int c = 0; c < 2; c++) {
-            if (!ch[c]) continue;
-            if (f->dir[c] == 0) ch[c][i] = dn;
-            else if (f->dir[c] == 1) ch[c][i] = up;
-        }
+        const float side[3] = { (float)((double)re - im), (float)((double)im + re), dry };
+        L[i] = side[f->dir[0] < 2 ? f->dir[0] : 2];
+        if (R) R[i] = side[f->dir[1] < 2 ? f->dir[1] : 2];
     }
 }
 
-/* ---- AGC compressor (CPlugAGCCompressor): look-ahead compressor, detector on the loudest channel ---- */
+/* ---- AGC compressor (CPlugAGCCompressor): look-ahead compressor ---- */
 static double rnd_magic(double v) { return nearbyint(v); }  /* x87 "+ 1.5*2^52" rounding, nearest even */
 
 static void agc_reset(fx_agc *a)                              /* fn 0x10059a30 */
@@ -353,8 +334,8 @@ static void agc_reset(fx_agc *a)                              /* fn 0x10059a30 *
     uint32_t n = (uint32_t)(int64_t)rnd_magic((double)d + 1.4999999464748726e-08);
     if (n > FXA_DLEN) n = FXA_DLEN;             /* (as agc_lookahead: 20 ms passes the line above 480 kHz) */
     a->save_d = a->d1 = a->d2 = n;
-    memset(a->hp, 0, sizeof(a->hp)); memset(a->P, 0, sizeof(a->P));
-    memset(a->w, 0, sizeof(a->w)); memset(a->buf, 0, sizeof(a->buf));
+    a->hp[0] = a->hp[1] = a->P = 0.0f; a->w = 0;
+    memset(a->buf, 0, sizeof(a->buf));
     a->fade_dn = 0; a->cf = 1.0f; a->fade_up = 0;
     a->E = a->H = a->Gs = 1.0f;
 }
@@ -460,23 +441,19 @@ static void agc_fade(fx_agc *a)                               /* fn 0x10059fc0 *
     }
 }
 
-void fxa_process(fx_agc *a, float *const ch[2], uint32_t n)   /* fn 0x10059690 */
+void fxa_process(fx_agc *a, float *io, uint32_t n)            /* fn 0x10059690 */
 {
     for (uint32_t i = 0; i < n; i++) {
-        float m = 0.0f;
-        for (int c = 0; c < 2; c++) {
-            float x = ch[c] ? ch[c][i] : 0.0f;
-            a->buf[c][a->w[c]] = x;
-            if (++a->w[c] == FXA_DLEN) a->w[c] = 0;
-            float t = (float)(((double)x - a->hp[c][0]) * a->hb);
-            a->hp[c][0] = x;
-            float y = (float)((double)t - (double)a->hp[c][1] * a->ha);
-            a->hp[c][1] = y;
-            float q = (float)((double)y * y);
-            float p = (float)((double)q * a->c_pow + (1.0 - a->c_pow) * a->P[c]);
-            a->P[c] = p;
-            if (c == 0 || m < p) m = p;
-        }
+        const float x = io[i];
+        a->buf[a->w] = x;
+        if (++a->w == FXA_DLEN) a->w = 0;
+        float t = (float)(((double)x - a->hp[0]) * a->hb);
+        a->hp[0] = x;
+        float y = (float)((double)t - (double)a->hp[1] * a->ha);
+        a->hp[1] = y;
+        float q = (float)((double)y * y);
+        const float m = (float)((double)q * a->c_pow + (1.0 - a->c_pow) * a->P);
+        a->P = m;
         float L;
         if (m == 0.0f) L = a->thr;
         else { L = (float)log10(m); if (a->thr > L) L = a->thr; }
@@ -490,13 +467,10 @@ void fxa_process(fx_agc *a, float *const ch[2], uint32_t n)   /* fn 0x10059690 *
         a->H = (float)((double)a->H * (1.0 - a->c_att) + (double)a->c_att * Eo);
         float gs = a->Gs;
         a->Gs = (float)((double)a->Gs + ((double)K - a->Gs) * a->c_gs);
-        for (int c = 0; c < 2; c++) {
-            uint32_t w = a->w[c];
-            uint32_t i1 = w >= a->d1 ? w - a->d1 : w - a->d1 + FXA_DLEN;
-            uint32_t i2 = w >= a->d2 ? w - a->d2 : w - a->d2 + FXA_DLEN;
-            float A = a->buf[c][i1], B = a->buf[c][i2];
-            if (ch[c]) ch[c][i] = (float)(((1.0 - a->cf) * B + (double)a->cf * A) * gs);
-        }
+        const uint32_t w = a->w;
+        const float A = a->buf[w >= a->d1 ? w - a->d1 : w - a->d1 + FXA_DLEN];
+        const float B = a->buf[w >= a->d2 ? w - a->d2 : w - a->d2 + FXA_DLEN];
+        io[i] = (float)(((1.0 - a->cf) * B + (double)a->cf * A) * gs);
         if (a->fade_dn || a->fade_up) agc_fade(a);
     }
 }
@@ -679,50 +653,38 @@ void fxe_init(fx_eq *e, uint32_t rate)                        /* ctor 0x1005b4f0
     memset(e, 0, sizeof(*e));
     float fs = (float)rate;
     e->rate = fs;
-    for (int c = 0; c < 2; c++) {
-        eq_filter *f = e->f[c];
-        for (int b = 0; b < 4; b++) { f[b].g = f[b].gt = 1.0f; f[b].fs = 1.0f; f[b].q = f[b].qt = 1.0f; }
-        eq_init_filter(&f[0], 0, 200.0f, fs);
-        for (int b = 1; b <= 2; b++) {
-            f[b].type = 1;
-            f[b].q = (float)((double)mid_hz[b - 1] / mid_x[b - 1]);
-            f[b].g = f[b].gt = 1.0f;
-            f[b].hz = mid_hz[b - 1]; f[b].fs = fs;
-            f[b].F = f[b].Ft = (float)((double)mid_hz[b - 1] / fs);
-            peq_coefs(&f[b]);
-        }
-        eq_init_filter(&f[3], 2, 6000.0f, fs);
+    eq_filter *f = e->f;
+    for (int b = 0; b < 4; b++) { f[b].g = f[b].gt = 1.0f; f[b].fs = 1.0f; f[b].q = f[b].qt = 1.0f; }
+    eq_init_filter(&f[0], 0, 200.0f, fs);
+    for (int b = 1; b <= 2; b++) {
+        f[b].type = 1;
+        f[b].q = (float)((double)mid_hz[b - 1] / mid_x[b - 1]);
+        f[b].g = f[b].gt = 1.0f;
+        f[b].hz = mid_hz[b - 1]; f[b].fs = fs;
+        f[b].F = f[b].Ft = (float)((double)mid_hz[b - 1] / fs);
+        peq_coefs(&f[b]);
     }
+    eq_init_filter(&f[3], 2, 6000.0f, fs);
 }
 
-void fxe_gain(fx_eq *e, int band, int32_t mb)
-{
-    float g = mb_lin(mb);
-    for (int c = 0; c < 2; c++) e->f[c][band].gt = g;
-}
+void fxe_gain(fx_eq *e, int band, int32_t mb) { e->f[band].gt = mb_lin(mb); }
 
 void fxe_freq(fx_eq *e, int band, float hz)                   /* fn 0x1005ae60 */
 {
-    for (int c = 0; c < 2; c++) {
-        eq_filter *f = &e->f[c][band];
-        f->hz = hz; f->Ft = (float)((double)hz / f->fs);
-    }
+    eq_filter *f = &e->f[band];
+    f->hz = hz; f->Ft = (float)((double)hz / f->fs);
 }
 
 void fxe_width(fx_eq *e, int band, float w)                   /* fn 0x1005b9c0: Q from octaves */
 {
     float a = (float)pow(2.0, (float)(w * 0.5));
     float b = (float)pow(2.0, (float)(-w * 0.5));
-    float q = (float)(1.0 / ((double)a - b));
-    for (int c = 0; c < 2; c++) e->f[c][band].qt = q;
+    e->f[band].qt = (float)(1.0 / ((double)a - b));
 }
 
-void fxe_process(fx_eq *e, float *const ch[2], uint32_t n)    /* fn 0x1005b710 */
+void fxe_process(fx_eq *e, float *x, uint32_t n)              /* fn 0x1005b710 */
 {
-    for (int c = 0; c < 2; c++) {
-        if (!ch[c]) continue;
-        for (int b = 0; b < 4; b++) eq_run(&e->f[c][b], ch[c], n);
-    }
+    for (int b = 0; b < 4; b++) eq_run(&e->f[b], x, n);
 }
 
 /* ---- autowah (CPlugAutowah): envelope follower (log10 level) sweeping an all-pass based resonance ---- */
@@ -782,13 +744,12 @@ void fxw_peak(fx_autowah *w, int32_t mb)
     w->flags |= 0x80;
 }
 
-void fxw_process(fx_autowah *w, float *const ch[2], uint32_t n)   /* fn 0x1005a3b0 */
+void fxw_process(fx_autowah *w, float *io, uint32_t n)          /* fn 0x1005a3b0 */
 {
     static const int order[5] = { AW_ATT, AW_REL, AW_RES, AW_PEAK, AW_MIX };
     for (uint32_t i = 0; i < n; i++) {
-        float sum = 0.0f;
-        for (int c = 0; c < 2; c++) sum = (float)((double)(ch[c] ? ch[c][i] : 0.0f) + sum);
-        float s = (float)((double)sum * 0.7070000171661377);
+        const float x = io[i];
+        float s = (float)((double)x * 0.7070000171661377);
         s = fabsf(s);
         s = (float)((double)s + 9.999999974752427e-07);
         float L = (float)log10(s);
@@ -802,16 +763,13 @@ void fxw_process(fx_autowah *w, float *const ch[2], uint32_t n)   /* fn 0x1005a3
         else if (a < -1.0f) a = -1.0f;
         w->a = a;
         double b = w->b, r = w->cur[AW_RES], m = w->cur[AW_MIX];
-        for (int c = 0; c < 2; c++) {
-            if (!ch[c]) continue;
-            float x = ch[c][i], *P = w->P[c];
-            float h = (float)(((b - 1.0) * x + (1.0 - b) * P[0]) * r);
-            float y = (float)((double)h + x);
-            float u = (float)((double)x * (b + 1.0) - (double)P[0] * b);
-            P[0] = (float)((double)a * u + (1.0 - a) * P[1]);
-            P[1] = (float)((double)u * (a + 1.0) - (double)P[1] * a);
-            ch[c][i] = (float)(m * y + (1.0 - m) * x);
-        }
+        float *P = w->P;
+        float h = (float)(((b - 1.0) * x + (1.0 - b) * P[0]) * r);
+        float y = (float)((double)h + x);
+        float u = (float)((double)x * (b + 1.0) - (double)P[0] * b);
+        P[0] = (float)((double)a * u + (1.0 - a) * P[1]);
+        P[1] = (float)((double)u * (a + 1.0) - (double)P[1] * a);
+        io[i] = (float)(m * y + (1.0 - m) * x);
         for (int k = 0; k < 5; k++) {
             int j = order[k];
             if (!(w->flags & aw_bit[j])) continue;
@@ -827,6 +785,15 @@ void fxw_process(fx_autowah *w, float *const ch[2], uint32_t n)   /* fn 0x1005a3
     }
 }
 
+/* frames until a delay line of d frames, fed back by fb, is 43 dB down, e^-5 (fn 0x100552f0) */
+static int32_t line_tail(uint32_t d, float fb, float fb_t)
+{
+    if (fb == 0.0f || fb_t == 0.0f) return 0;
+    if (fb == 1.0f || fb_t == 1.0f) return -2 * (int32_t)d;
+    const double t = (float)(d * -5.0 / (float)log(fabsf(fb)));
+    return t > 2e9 ? 2000000000 : t > 0.0 ? (int32_t)nearbyint(t) : 0;    /* (as good as no end; a feedback of -1: none) */
+}
+
 /* ---- echo (CPlugEcho) ---- */
 static uint32_t rnd_samples(float v)                          /* x87 "-0.5 + 1.5e-8, + 1.5*2^52" rounding */
 {
@@ -834,6 +801,11 @@ static uint32_t rnd_samples(float v)                          /* x87 "-0.5 + 1.5
     /* cvtsd2si: round to nearest even under the default MXCSR, as nearbyint, without its library call per sample
      * (taps are far inside the int32 range) */
     return (uint32_t)_mm_cvtsd_si32(_mm_set_sd(t));
+}
+
+static void echo_tail(fx_echo *o, uint32_t d, float fb, float fb_t, float damp)
+{
+    o->tail = (int32_t)nearbyint((float)(6.0 * d * (1.0 - damp) + line_tail(d, fb, fb_t)));
 }
 
 /* (with fixes: a tap of 0 samples is 1.  The tap is read before the sample is written, so 0 reads the oldest sample
@@ -851,11 +823,20 @@ void fxo_delay(fx_echo *o, float d)                           /* fn 0x10055c20 *
     o->delay = d;
     if (o->c1 == o->n1) { o->n1 = echo_tap(rnd_samples((float)((double)o->rate * d))); o->xf1 = 1.0f; }
     if (o->c2 == o->n2) echo_tap2(o);
+    echo_tail(o, o->n1, o->fb, o->fb, o->damp);
 }
 
 void fxo_lrdelay(fx_echo *o, float s) { o->lrdelay = s; if (o->c2 == o->n2) echo_tap2(o); }   /* update bit 2 */
-void fxo_damping(fx_echo *o, float v) { o->damp_t = v; }      /* fn 0x10055e10 */
-void fxo_feedback(fx_echo *o, float v) { o->fb_t = v; }       /* fn 0x10055ed0 */
+void fxo_damping(fx_echo *o, float v)                         /* fn 0x10055e10 */
+{
+    o->damp_t = v;
+    echo_tail(o, o->n1, o->fb, o->fb_t, v);
+}
+void fxo_feedback(fx_echo *o, float v)                        /* fn 0x10055ed0 */
+{
+    o->fb_t = v;
+    echo_tail(o, o->c1, v, v, o->damp);
+}
 void fxo_spread(fx_echo *o, float v)
 {
     o->spread = v;
@@ -975,7 +956,7 @@ static float chorus_amount(const fx_chorus *c, float depth)    /* fn 0x10057890 
 
 static int right_side(int k) { return k == 1; }               /* ALchemy: speaker 1, 5, 7, 10 */
 
-void fxc_delay(fx_chorus *c, float d)                         /* fn 0x10057b30 */
+static void chorus_centre(fx_chorus *c, float d)
 {
     c->delay = d;
     float m = (float)((double)d * c->fs);
@@ -997,6 +978,12 @@ void fxc_delay(fx_chorus *c, float d)                         /* fn 0x10057b30 *
     for (int k = 0; k < 2; k++) { c->flags[k] |= 0x10; c->xf[k] = 1.0f; }
     c->flags[0] |= 0x20;
     c->fxf = 1.0f;
+}
+
+void fxc_delay(fx_chorus *c, float d)                         /* fn 0x10057b30 */
+{
+    chorus_centre(c, d);
+    c->tail = line_tail(rnd_samples(c->fd_new), c->fb, c->fb);
 }
 
 void fxc_depth(fx_chorus *c, float d)                         /* fn 0x100578f0 */
@@ -1043,6 +1030,7 @@ void fxc_feedback(fx_chorus *c, float fb)                     /* fn 0x10057a70 *
     c->fb_t = fb;
     if (!c->running) { c->flags[0] &= ~8u; c->fb = fb; }
     else c->flags[0] |= 8;
+    c->tail = line_tail(rnd_samples(c->fd_cur), fb, fb);
 }
 
 void fxc_init(fx_chorus *c, uint32_t rate)                    /* ctor 0x10056b90, defaults 0x100576e0 */
@@ -1162,7 +1150,7 @@ static float flanger_amount(const fx_flanger *f, float depth) /* fn 0x100588c0 *
     return (double)a < lim || (double)a == lim ? a : (float)lim;
 }
 
-void fxl_delay(fx_flanger *f, float d)                        /* fn 0x10058bd0 */
+static void flanger_centre(fx_flanger *f, float d)
 {
     f->delay = d;
     float m = (float)((double)d * f->fs);
@@ -1171,11 +1159,11 @@ void fxl_delay(fx_flanger *f, float d)                        /* fn 0x10058bd0 *
     if (!f->running) {
         f->d_cur = f->d_new = f->fd_cur = f->fd_new = D0;
         f->amt_cur = f->amt_new = flanger_amount(f, f->depth);
-        for (int k = 0; k < 2; k++) f->flags[k] &= ~0x30u;
+        for (int k = 0; k < f->sides; k++) f->flags[k] &= ~0x30u;
         return;
     }
     int idle = 1;
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < f->sides; k++) {
         if (f->flags[k] & 0x10) { f->flags[k] |= 0x40; idle = 0; }
         if (f->flags[k] & 0x20) { f->flags[k] |= 0x80; idle = 0; }
     }
@@ -1183,7 +1171,13 @@ void fxl_delay(fx_flanger *f, float d)                        /* fn 0x10058bd0 *
     f->d_new = f->fd_new = D0;
     f->amt_new = flanger_amount(f, f->depth);
     f->ph_new = (float)((double)f->phase / 180.0);
-    for (int k = 0; k < 2; k++) { f->flags[k] |= 0x30; f->xf[k] = 1.0f; f->fxf[k] = 1.0f; }
+    for (int k = 0; k < f->sides; k++) { f->flags[k] |= 0x30; f->xf[k] = 1.0f; f->fxf[k] = 1.0f; }
+}
+
+void fxl_delay(fx_flanger *f, float d)                        /* fn 0x10058bd0 */
+{
+    flanger_centre(f, d);
+    f->tail = line_tail(rnd_samples(f->fd_new), f->fb[0], f->fb[0]);
 }
 
 void fxl_depth(fx_flanger *f, float d)                        /* fn 0x10058930 */
@@ -1191,52 +1185,60 @@ void fxl_depth(fx_flanger *f, float d)                        /* fn 0x10058930 *
     f->depth = d;
     float a = flanger_amount(f, d);
     if (!f->running) {
-        for (int k = 0; k < 2; k++) f->flags[k] &= ~0x10u;
+        for (int k = 0; k < f->sides; k++) f->flags[k] &= ~0x10u;
         f->amt_cur = f->amt_new = a;
         return;
     }
     int idle = 1;
-    for (int k = 0; k < 2; k++) if (f->flags[k] & 0x10) { f->flags[k] |= 0x40; idle = 0; }
+    for (int k = 0; k < f->sides; k++) if (f->flags[k] & 0x10) { f->flags[k] |= 0x40; idle = 0; }
     if (!idle) return;
     f->amt_new = a;
-    for (int k = 0; k < 2; k++) { f->flags[k] |= 0x10; f->xf[k] = 1.0f; }
+    for (int k = 0; k < f->sides; k++) { f->flags[k] |= 0x10; f->xf[k] = 1.0f; }
 }
 
 void fxl_phase(fx_flanger *f, int32_t deg)                    /* update bit 2 / fn 0x100589f0 */
 {
     float p = (float)deg;
     f->phase = p;
+    if (f->stereo && deg && f->sides == 1) {        /* the right side goes its own way from here */
+        memcpy(f->buf[1], f->buf[0], f->len * sizeof(float));
+        f->osc[1] = f->osc[0]; f->wp[1] = f->wp[0]; f->flags[1] = f->flags[0]; f->fxf[1] = f->fxf[0]; f->xf[1] = f->xf[0];
+        f->fb[1] = f->fb[0]; f->fb_t[1] = f->fb_t[0]; f->mix[1] = f->mix[0]; f->mix_t[1] = f->mix_t[0];
+        f->sides = 2;
+    }
     if (!f->running) { f->ph_cur = f->ph_new = (float)((double)p / 180.0); return; }
     int idle = 1;
-    for (int k = 0; k < 2; k++)
+    for (int k = 0; k < f->sides; k++)
         if (f->flags[k] & 0x10) { idle = 0; if (right_side(k)) f->flags[k] |= 0x40; }
     if (!idle) return;
-    for (int k = 0; k < 2; k++) if (right_side(k)) { f->flags[k] |= 0x10; f->xf[k] = 1.0f; }
+    for (int k = 0; k < f->sides; k++) if (right_side(k)) { f->flags[k] |= 0x10; f->xf[k] = 1.0f; }
     f->ph_new = (float)((double)p / 180.0);
 }
 
 void fxl_rate(fx_flanger *f, float hz)                        /* fn 0x10058880 */
 {
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < f->sides; k++) {
         float v = (float)((double)f->osc[k].two_over_fs * hz);
         if (!(v > 1.0f)) f->osc[k].inc = v;
     }
 }
 
-void fxl_waveform(fx_flanger *f, uint32_t tri) { for (int k = 0; k < 2; k++) f->osc[k].tri = tri != 0; }
+void fxl_waveform(fx_flanger *f, uint32_t tri) { for (int k = 0; k < f->sides; k++) f->osc[k].tri = tri != 0; }
 
 void fxl_feedback(fx_flanger *f, float fb)                    /* fn 0x10058ab0 */
 {
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < f->sides; k++) {
         f->fb_t[k] = fb;
         if (!f->running) { f->flags[k] &= ~8u; f->fb[k] = fb; }
         else f->flags[k] |= 8;
     }
+    f->tail = line_tail(rnd_samples(f->fd_cur), fb, fb);
 }
 
 void fxl_init(fx_flanger *f, uint32_t rate)                   /* ctor 0x10057e20, defaults 0x10058710 */
 {
     memset(f, 0, sizeof(*f));
+    f->sides = 1; f->stereo = eax4dsp_fixes;
     f->fs = (float)rate;
     /* the taps reach twice the longest delay (0.004 s): the inline lines cover up to 192 kHz */
     uint32_t len = (uint32_t)(0.008 * rate) + 8;
@@ -1246,7 +1248,7 @@ void fxl_init(fx_flanger *f, uint32_t rate)                   /* ctor 0x10057e20
         if (b) { f->buf[0] = b; f->buf[1] = b + len; f->len = len; }
     }
     f->step = (float)(1.0 / ((double)f->fs * 0.019999999552965164));
-    for (int k = 0; k < 2; k++) {
+    for (int k = 0; k < f->sides; k++) {
         f->osc[k].two_over_fs = (float)(2.0 / f->fs);
         float v = (float)((double)f->osc[k].two_over_fs * 0.27000001072883606);
         if (!(v > 1.0f)) f->osc[k].inc = v;
@@ -1255,7 +1257,7 @@ void fxl_init(fx_flanger *f, uint32_t rate)                   /* ctor 0x10057e20
     fxl_feedback(f, -0.5f);
     fxl_delay(f, 0.002f);
     fxl_depth(f, 1.0f);
-    for (int k = 0; k < 2; k++) f->mix[k] = 1.0f;
+    for (int k = 0; k < f->sides; k++) f->mix[k] = 1.0f;
 }
 
 void fxl_free(fx_flanger *f)
@@ -1264,11 +1266,11 @@ void fxl_free(fx_flanger *f)
     f->buf[0] = f->inl[0]; f->buf[1] = f->inl[1]; f->len = FXL_DLEN;
 }
 
-void fxl_process(fx_flanger *f, float *const ch[2], uint32_t n)  /* fn 0x100581e0 */
+int fxl_process(fx_flanger *f, float *L, float *R, uint32_t n)  /* fn 0x100581e0 */
 {
     for (uint32_t i = 0; i < n; i++) {
-        for (int k = 0; k < 2; k++) {
-            float x = ch[k] ? ch[k][i] : 0.0f;
+        const float x = L[i];
+        for (int k = 0; k < f->sides; k++) {
             float w;
             if (!(f->flags[k] & 0x20)) w = (float)((double)flanger_read(f, k, f->fd_cur) * f->fb[k] + x);
             else {
@@ -1300,13 +1302,14 @@ void fxl_process(fx_flanger *f, float *const ch[2], uint32_t n)  /* fn 0x100581e
                     if (f->flags[k] & 0x40) { f->flags[k] &= ~0x40u; fxl_delay(f, f->delay); }
                 }
             }
-            if (ch[k]) ch[k][i] = (float)((1.0 - f->mix[k]) * x + (double)y * f->mix[k]);
+            (k ? R : L)[i] = (float)((1.0 - f->mix[k]) * x + (double)y * f->mix[k]);
             osc_step(o);
             if (f->flags[k] & 1) ramp_step(&f->mix[k], f->mix_t[k], f->step, &f->flags[k], 1);
             if (f->flags[k] & 8) ramp_step(&f->fb[k], f->fb_t[k], f->step, &f->flags[k], 8);
         }
     }
     f->running = 1;
+    return f->sides == 2;
 }
 
 /* ---- pitch shifter (CPlugPitchShifter): two taps sweeping through a 2048 sample window, cross-faded with
@@ -1356,10 +1359,10 @@ void fxp_init(fx_pshift *p, uint32_t rate, int bug)          /* ctor 0x1005a7e0,
     p->rate = p->rate_new; p->win_inc = p->win_new;
 }
 
-void fxp_process(fx_pshift *p, float *const ch[2], uint32_t n)  /* fn 0x1005a900 */
+void fxp_process(fx_pshift *p, float *x, uint32_t n)          /* fn 0x1005a900 */
 {
     for (uint32_t i = 0; i < n; i++) {
-        p->buf[p->wp] = ch[0] ? ch[0][i] : 0.0f;
+        p->buf[p->wp] = x[i];
         if (++p->wp == FXP_DLEN) p->wp = 0;
         float pf = (float)p->p;
         float q = (float)((double)pf - 1024.0);
@@ -1378,12 +1381,11 @@ void fxp_process(fx_pshift *p, float *const ch[2], uint32_t n)  /* fn 0x1005a900
         float v1 = (float)((double)(float)sin(a) * r1);
         float r2 = pshift_read(p, (float)(ofs + pf));
         float v2 = (float)((double)(float)cos(a) * r2);
-        float out = (float)(((double)v2 + v1) * 0.5);
-        for (int c = 0; c < 2; c++) if (ch[c]) ch[c][i] = out;
+        x[i] = (float)(((double)v2 + v1) * 0.5);
     }
 }
 
-/* ---- vocal morpher (CPlugVocalMorpher): 4 state-variable band-passes per channel whose formants move
+/* ---- vocal morpher (CPlugVocalMorpher): 4 state-variable band-passes whose formants move
  * between two phonemes with an LFO ---- */
 static const double vm_phonemes[30][8] = {   /* .rdata 0x100a70f0: 4 formant frequencies, 4 Qs */
     { 650.0, 1080.0, 2650.0, 2900.0, 8.13, 12.0, 22.08, 22.31 },
@@ -1456,12 +1458,12 @@ static void vm_coef(fx_vmorph *v)                              /* fns 0x10056410
 void fxv_waveform(fx_vmorph *v, uint32_t wf) { v->wf = wf; vm_coef(v); }
 void fxv_rate(fx_vmorph *v, float hz) { v->rate = hz; vm_coef(v); }
 
-/* ALchemy bug: its state reset (0x10056690, also run by the constructor) clears only four of the sixteen
- * filter states and overwrites the first formant coefficient of phoneme A with 0, which silences that formant
+/* ALchemy bug: its state reset (0x10056690, run by the constructor and whenever the effect starts) misses the filter
+ * states but one, and overwrites the first formant coefficient of phoneme A with 0, which silences that formant
  * until phoneme A is set again.  With fixes reAL clears the states only (alchemy_bug: fixes off, the tests). */
 void fxv_reset(fx_vmorph *v)
 {
-    if (v->alchemy_bug) { v->lp[1][0] = v->bp[1][0] = v->bp[0][0] = 0.0f; v->fa[0] = 0.0f; }
+    if (v->alchemy_bug) v->bp[0] = v->fa[0] = 0.0f;
     else { memset(v->lp, 0, sizeof(v->lp)); memset(v->bp, 0, sizeof(v->bp)); }
 }
 
@@ -1502,34 +1504,32 @@ static float vm_lfo(fx_vmorph *v)                              /* fn 0x100564d0 
     return v->x;
 }
 
-void fxv_process(fx_vmorph *v, float *const ch[2], uint32_t n)  /* fn 0x10056740 */
+void fxv_process(fx_vmorph *v, float *x, uint32_t n)          /* fn 0x10056740 */
 {
     for (uint32_t i = 0; i < n; i++) {
-        float in[2], acc[2] = { 0.0f, 0.0f };
-        for (int c = 0; c < 2; c++) in[c] = (float)((double)(ch[c] ? ch[c][i] : 0.0f) * 0.25);
+        const float in = (float)((double)x[i] * 0.25);
+        float acc = 0.0f;
         float m = (float)(0.5 + (double)vm_lfo(v) * 0.5);
         double om = 1.0 - m;
-        const int nch = ch[1] ? 2 : 1;
         for (int j = 0; j < 4; j++) {
             float F = (float)((double)v->fa[j] * om + (double)v->fb[j] * m);
             float Q = (float)((double)v->qa[j] * om + (double)v->qb[j] * m);
-            for (int c = 0; c < nch; c++) {
-                float lp = (float)((double)v->bp[c][j] * F + v->lp[c][j]);
-                v->lp[c][j] = lp;
-                float hp = (float)(((double)in[c] - (double)v->bp[c][j] * Q) - lp);
-                float bp = (float)((double)v->bp[c][j] + (double)hp * F);
-                v->bp[c][j] = bp;
-                acc[c] = (float)((double)acc[c] + bp);
-            }
+            float lp = (float)((double)v->bp[j] * F + v->lp[j]);
+            v->lp[j] = lp;
+            float hp = (float)(((double)in - (double)v->bp[j] * Q) - lp);
+            float bp = (float)((double)v->bp[j] + (double)hp * F);
+            v->bp[j] = bp;
+            acc = (float)((double)acc + bp);
         }
-        for (int c = 0; c < 2; c++)
-            if (ch[c]) ch[c][i] = (float)((double)acc[c] * v->mix + (1.0 - v->mix) * ch[c][i]);
+        x[i] = (float)((double)acc * v->mix + (1.0 - v->mix) * x[i]);
     }
 }
 
 /* ================================================================== slot effect units */
 struct eax4fx_unit {
     int type, fresh;
+    int stopped;                /* (fixes off) no sound is sent to the slot, or none has been */
+    int rings;                  /* it still plays then, for its `tail` (0 or less: on and on) */
     uint32_t rate;
     uint32_t applied[16];
     float *tmp[2]; uint32_t tmp_frames;
@@ -1545,6 +1545,7 @@ eax4fx_unit *eax4fx_unit_new(int type, uint32_t rate)
     eax4fx_unit *x = calloc(1, sizeof(*x));
     if (!x) return NULL;
     x->type = type; x->rate = rate; x->fresh = 1;
+    x->stopped = !eax4dsp_fixes;
     const int bug = !eax4dsp_fixes;     /* ALchemy's bugs (alchemy_bug) unless fixed */
     switch (type) {
     case EAX4FX_AGCCOMPRESSOR: fxa_init(&x->u.agc, rate); x->u.agc.alchemy_bug = bug; break;
@@ -1556,7 +1557,7 @@ eax4fx_unit *eax4fx_unit_new(int type, uint32_t rate)
     case EAX4FX_FLANGER: fxl_init(&x->u.fl, rate); break;
     case EAX4FX_FREQSHIFTER: fxf_init(&x->u.fs, rate); x->u.fs.alchemy_bug = bug; break;
     case EAX4FX_PITCHSHIFTER: fxp_init(&x->u.ps, rate, bug); break;
-    case EAX4FX_RINGMODULATOR: fxr_init(&x->u.rm, rate); x->u.rm.alchemy_bug = bug; break;
+    case EAX4FX_RINGMODULATOR: fxr_init(&x->u.rm, rate); break;
     case EAX4FX_VOCALMORPHER: fxv_init(&x->u.vm, rate, bug); break;
     }
     return x;
@@ -1572,7 +1573,6 @@ void eax4fx_unit_free(eax4fx_unit *x)
     free(x);
 }
 
-int eax4fx_unit_type(const eax4fx_unit *x) { return x->type; }
 uint32_t eax4fx_unit_rate(const eax4fx_unit *x) { return x->rate; }
 
 static float W2F(uint32_t w) { float f; memcpy(&f, &w, 4); return f; }
@@ -1612,7 +1612,7 @@ void eax4fx_unit_props(eax4fx_unit *x, const uint32_t fx[16])
         if (d & 4) fxo_damping(&x->u.echo, W2F(fx[2]));
         if (d & 8) fxo_feedback(&x->u.echo, W2F(fx[3]));
         if (d & 16) fxo_spread(&x->u.echo, W2F(fx[4]));
-        if (x->fresh) fxo_activate(&x->u.echo);     /* ALchemy's slot activation: start at the properties */
+        if (x->fresh && !x->stopped) fxo_activate(&x->u.echo);      /* (from the start as set) */
         break;
     case EAX4FX_EQUALIZER:
         if (d & 1) fxe_gain(&x->u.eq, 0, (int32_t)fx[0]);
@@ -1646,6 +1646,7 @@ void eax4fx_unit_props(eax4fx_unit *x, const uint32_t fx[16])
         if (d & 1) fxr_freq(&x->u.rm, W2F(fx[0]));
         if (d & 2) fxr_highpass(&x->u.rm, W2F(fx[1]));
         if (d & 4) fxr_waveform(&x->u.rm, fx[2]);
+        if (x->fresh && !x->stopped) { x->u.rm.hp_cur = x->u.rm.hp_t; hsp_hpf_set(&x->u.rm.hp, x->u.rm.hp_cur); }
         break;
     case EAX4FX_VOCALMORPHER:
         if (d & 1) fxv_phoneme_a(&x->u.vm, fx[0]);
@@ -1660,36 +1661,86 @@ void eax4fx_unit_props(eax4fx_unit *x, const uint32_t fx[16])
     x->fresh = 0;
 }
 
-void eax4fx_unit_process(eax4fx_unit *x, const float *bus, float *out, float gain, uint32_t n)
+/* ALchemy starts an effect when a sound is sent to its slot (SetState 3) and stops it with the last one: at once, or
+ * after a tail for those with a delay line, which is empty then.  Properties set in between only reach what it glides from,
+ * and starting it resets more than the signal: a distortion forgets its glides, and plays its defaults until it is set while
+ * it is heard (0x10054310); a vocal morpher loses a formant (fxv_reset); an echo's second tap keeps the delay that the
+ * first of two changes gave it.  With the fixes an effect always runs, and plays what is set. */
+void eax4fx_unit_feed(eax4fx_unit *x, int fed)
 {
+    if (eax4dsp_fixes || x->stopped == !fed) return;
+    x->stopped = !fed;
+    fx_chorus *ch = &x->u.ch; fx_flanger *fl = &x->u.fl; fx_echo *o = &x->u.echo;
+    if (!fed) {
+        x->rings = 1;
+        if (x->type == EAX4FX_ECHO) echo_tail(o, o->c1, o->fb, o->fb_t, o->damp);
+        else if (x->type == EAX4FX_CHORUS) ch->tail = line_tail(rnd_samples(ch->fd_cur), ch->fb, ch->fb_t);
+        else if (x->type == EAX4FX_FLANGER) fl->tail = line_tail(rnd_samples(fl->fd_cur), fl->fb[0], fl->fb_t[0]);
+        else x->rings = 0;
+        return;
+    }
+    switch (x->type) {
+    case EAX4FX_AGCCOMPRESSOR: agc_reset(&x->u.agc); break;
+    case EAX4FX_AUTOWAH: x->u.aw.P[0] = x->u.aw.P[1] = 0.0f; x->u.aw.a = 0.0f; break;
+    case EAX4FX_DISTORTION: memset(x->u.dist.st, 0, sizeof(x->u.dist.st)); x->u.dist.flags = 0; break;
+    case EAX4FX_ECHO: fxo_activate(o); break;
+    case EAX4FX_EQUALIZER: for (int b = 0; b < 4; b++) x->u.eq.f[b].s1 = x->u.eq.f[b].s2 = 0.0f; break;
+    case EAX4FX_FREQSHIFTER: memset(x->u.fs.st, 0, sizeof(x->u.fs.st)); break;
+    case EAX4FX_PITCHSHIFTER: memset(x->u.ps.buf, 0, sizeof(x->u.ps.buf)); x->u.ps.wp = 0; break;
+    case EAX4FX_RINGMODULATOR:
+        if (x->u.rm.hp_cur != x->u.rm.hp_t) { x->u.rm.hp_cur = x->u.rm.hp_t; hsp_hpf_set(&x->u.rm.hp, x->u.rm.hp_cur); }
+        break;
+    case EAX4FX_VOCALMORPHER: fxv_reset(&x->u.vm); break;
+    }
+}
+
+/* (a stopped effect's tail is over: its line is emptied, the changes under way are dropped) */
+static void tail_over(eax4fx_unit *x)
+{
+    if (x->type == EAX4FX_ECHO) {
+        memset(x->u.echo.buf, 0, x->u.echo.len * sizeof(float));
+        x->u.echo.wp = 0; x->u.echo.lp = 0.0f;
+    } else if (x->type == EAX4FX_CHORUS) {
+        memset(x->u.ch.buf, 0, x->u.ch.len * sizeof(float));
+        x->u.ch.wp = 0; x->u.ch.flags[0] = x->u.ch.flags[1] = 0;
+    } else if (x->type == EAX4FX_FLANGER) {
+        memset(x->u.fl.buf[0], 0, x->u.fl.len * sizeof(float));
+        x->u.fl.wp[0] = 0; x->u.fl.flags[0] = 0;
+    }
+}
+
+int eax4fx_unit_process(eax4fx_unit *x, const float *bus, const float *side[2], uint32_t n)
+{
+    if (x->stopped && !x->rings) return 0;
     if (x->tmp_frames < n) {
         free(x->tmp[0]);
         x->tmp[0] = malloc((size_t)n * 2 * sizeof(float));
-        if (!x->tmp[0]) { x->tmp_frames = 0; return; }
+        if (!x->tmp[0]) { x->tmp_frames = 0; return 0; }
         x->tmp[1] = x->tmp[0] + n;
         x->tmp_frames = n;
     }
-    /* one bus feeds both sides: an effect that treats them alike is worked out for one (but for ALchemy's ring modulator,
-     * which leaves the right side dry) */
-    const int one = x->type == EAX4FX_DISTORTION || x->type == EAX4FX_EQUALIZER || x->type == EAX4FX_VOCALMORPHER ||
-                    (x->type == EAX4FX_RINGMODULATOR && !x->u.rm.alchemy_bug);
-    float *L = x->tmp[0], *R = one ? L : x->tmp[1], *const ch[2] = { L, one ? NULL : R };
+    float *L = x->tmp[0], *R = x->tmp[1], *const ch[2] = { L, R };
+    int sides = 1;
     memcpy(L, bus, n * sizeof(float));
-    /* (the echo, chorus and pitch shifter read the left channel only and write both) */
-    if (!one && x->type != EAX4FX_ECHO && x->type != EAX4FX_CHORUS && x->type != EAX4FX_PITCHSHIFTER)
-        memcpy(R, bus, n * sizeof(float));
     switch (x->type) {
-    case EAX4FX_AGCCOMPRESSOR: fxa_process(&x->u.agc, ch, n); break;
-    case EAX4FX_AUTOWAH: fxw_process(&x->u.aw, ch, n); break;
-    case EAX4FX_CHORUS: fxc_process(&x->u.ch, ch, n); break;
-    case EAX4FX_DISTORTION: fxd_process(&x->u.dist, ch, n); break;
-    case EAX4FX_ECHO: fxo_process(&x->u.echo, ch, n); break;
-    case EAX4FX_EQUALIZER: fxe_process(&x->u.eq, ch, n); break;
-    case EAX4FX_FLANGER: fxl_process(&x->u.fl, ch, n); break;
-    case EAX4FX_FREQSHIFTER: fxf_process(&x->u.fs, ch, n); break;
-    case EAX4FX_PITCHSHIFTER: fxp_process(&x->u.ps, ch, n); break;
-    case EAX4FX_RINGMODULATOR: fxr_process(&x->u.rm, ch, n); break;
-    case EAX4FX_VOCALMORPHER: fxv_process(&x->u.vm, ch, n); break;
+    case EAX4FX_AGCCOMPRESSOR: fxa_process(&x->u.agc, L, n); break;
+    case EAX4FX_AUTOWAH: fxw_process(&x->u.aw, L, n); break;
+    case EAX4FX_CHORUS: fxc_process(&x->u.ch, ch, n); sides = 2; break;
+    case EAX4FX_DISTORTION: fxd_process(&x->u.dist, L, n); break;
+    case EAX4FX_ECHO: fxo_process(&x->u.echo, ch, n); sides = 2; break;
+    case EAX4FX_EQUALIZER: fxe_process(&x->u.eq, L, n); break;
+    case EAX4FX_FLANGER: if (fxl_process(&x->u.fl, L, R, n)) sides = 2; break;
+    case EAX4FX_FREQSHIFTER:            /* (ALchemy: the left direction for both sides) */
+        if (eax4dsp_fixes && x->u.fs.dir[0] != x->u.fs.dir[1]) sides = 2;
+        fxf_process(&x->u.fs, L, sides == 2 ? R : NULL, n);
+        break;
+    case EAX4FX_PITCHSHIFTER: fxp_process(&x->u.ps, L, n); break;
+    case EAX4FX_RINGMODULATOR: fxr_process(&x->u.rm, L, n); break;
+    case EAX4FX_VOCALMORPHER: fxv_process(&x->u.vm, L, n); break;
     }
-    for (uint32_t i = 0; i < n; i++) { out[2 * i] += L[i] * gain; out[2 * i + 1] += R[i] * gain; }
+    side[0] = L;
+    side[1] = sides == 2 ? R : L;
+    int32_t *tail = x->type == EAX4FX_ECHO ? &x->u.echo.tail : x->type == EAX4FX_CHORUS ? &x->u.ch.tail : &x->u.fl.tail;
+    if (x->stopped && *tail > 0 && (*tail -= (int32_t)n) <= 0) { tail_over(x); x->rings = 0; }
+    return sides;
 }

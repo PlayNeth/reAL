@@ -204,6 +204,11 @@ used EAX goes away. So **a game that never makes an EAX call gets no reverb** �
 (per-buffer defaults at `.rdata 0x100b4590`: room 0 mB, active FX slots {NULL, Primary}; slot
 reverb defaults = generic, room −1000 mB, fn 0x10043f40).
 
+## EAX 1.0 sources (fn 0x10049c30, from the voice update 0x10040ee0 case 1)
+
+mix = -1: d = max(distance, minimum) x distance factor x rolloff, mix = distance gain x cone gain x (0.75 d + 0.8) / (d + 4);
+clamped to 0..1.  Reverb send = mix (no distance, no cone); direct = distance gain x cone gain x (1 - mix), at most 1.
+
 ## EAX 2.0 / 3.0 (ported in src/eax.c, verified in the emulator)
 
 Property sets are dispatched by GUID in `0x1001eaa0`: EAX2 listener `0x10025b30`, EAX2 buffer
@@ -257,7 +262,7 @@ Only the radial components count: u = unit vector listener → source, vs = v_so
 (head-relative: listener at the origin, not moving; DISABLE: 1).  c = (float)(342.38 / distance factor),
 ratio = (float)((c + f·vl) / (f·vs + c)), clamped to 0..10; 1 when f = 0 or vs = vl.  f is the listener's
 Doppler factor; with EAX 3 the buffer's EAXBUFFER_DOPPLERFACTOR is added (sum capped at 10).  The ratio
-multiplies the voice's playback rate (sink method +4).  Verified against the emulator (3000/3000).
+multiplies the voice's playback rate (sink method +4; the product is kept in 0.1..10: 0x10034201).  Verified against the emulator (3000/3000).
 
 ## HRTF (measured with hrtfprobe on Windows, speaker config DSSPEAKER_HEADPHONE)
 
@@ -550,6 +555,16 @@ Every `CFx*` object holds its `CPlug*` at +0x10 (distortion / ring modulator: +8
 Plugs process a descriptor {+4 frames, +8.. channel buffers}; channels are picked with the mask at plug
 +0x14 / +0x30 and the bit table 0x100aeab4.  Ramps / glides are per sample (or per 8 samples for kernels).
 Effects that take one input (echo, chorus, pitch shifter) read channel 0 only.
+A slot's submix has one channel (0x1002e3c0 clamps any format asked of it to one, mask 0), so every plug runs on one; only the
+chorus and the echo (output interface 0x10056dd0) give two.  0x1002e090 runs a slot: the submix, the plug, 0x1002c430 up to the
+device's channels (mask 0: channel 0 to all; two: BL = FL, BR = FR, SL = (FL + BL) / 2, SR likewise, FC = (FL + FR) / 2,
+LFE += FL / 2 + FR / 2 into a buffer that nothing empties), then per channel a low-pass and the slot's gain, gliding over the
+block (0x10030940).
+States (plug vtable +4; 0x1002bed8 every period): 3 while a voice is sent to the slot, 2 when none is, 0 / 1 as the mixer stops.
+Entering 3 runs the plug's vtable +0xc: distortion clears its ramp flags with its states (so what was set since keeps its old
+value), vocal morpher zeroes formant 1 of phoneme A, ring modulator and echo jump to their targets, the others clear states.
+In 2 only echo, chorus and flanger go on, with silence in, for 0x100552f0's d * -5 / ln|fb| frames (echo: + 6 d (1 - damping);
+set again by their delay, damping and feedback setters), then empty their lines.
 Kernels step 8 frames at a time while a value glides (ALchemy's mixer blocks are whole steps), and each plug has a
 rate range (+0x34 / +0x38): chorus, flanger and pitch shifter 22.05 to 48 kHz, the equalizer 16 kHz up, the rest
 200 Hz up.
@@ -557,7 +572,7 @@ rate range (+0x34 / +0x38): chorus, flanger and pitch shifter 22.05 to 48 kHz, t
 | effect | update | process | notes |
 |---|---|---|---|
 | distortion | 0x10051100 | 0x100543e0 | LP, `sign*log10(1+shape|x|)`, lattice EQ, ramped |
-| ring modulator | 0x10051480 | 0x10054ea0 | HPF kernel #97 gliding ×1.01/8 samples (gliding down to 0 Hz: off once below 0.0001f; off, the SSE / SSE2 kernel 0x10067cf0 leaves its state alone; the plain C one 0x10071640 would keep the last input), sine/saw/square; **bug**: every channel loop re-tests the channel it just found → left processed twice, right dry |
+| ring modulator | 0x10051480 | 0x10054ea0 | HPF kernel #97 gliding ×1.01/8 samples (gliding down to 0 Hz: off once below 0.0001f; off, the SSE / SSE2 kernel 0x10067cf0 leaves its state alone; the plain C one 0x10071640 would keep the last input), sine/saw/square; (every channel loop re-tests the channel it just found, so of two the left would be processed twice and the right left dry; there is one) |
 | frequency shifter | 0x10052460 | 0x10059010 | mono sum ×0.25, two 3-stage all-pass chains (90° pair), sin/cos; **bug**: increment 4πf/fs (shift ×2) |
 | AGC compressor | 0x10052620 | 0x10059690 | DC-blocked detector power, log10, threshold −6.2, ratio 0.4, 20 ms look-ahead with two cross-faded taps; **bug**: off→on fades to the wrong tap (look-ahead stays 30 samples) |
 | equalizer | 0x10052d60 | 0x1005b710 | `CParamEqFilter` low shelf / 2 peaks / high shelf (0x1006fce0 / 0x1006f8a0 / 0x10070120), biquad kernel #88; gain ×1.02, f and Q ×1.001 glides per 8 samples |

@@ -19,7 +19,7 @@ static float frand(float lo, float hi) { return lo + (hi - lo) * (float)(rnd() >
 int main(int argc, char **argv)
 {
     static const uint32_t rates[] = { 8000, 11025, 16000, 22050, 44100, 48000, 96000, 192000, 384000, 705600, 768000 };
-    static float bus[MAXF], out[MAXF * 2];
+    static float bus[MAXF];
     rs = argc > 1 ? (uint32_t)strtoul(argv[1], NULL, 0) : 0x1234567u;
     if (!rs) rs = 1;
     int iters = argc > 2 ? atoi(argv[2]) : 120;
@@ -52,10 +52,11 @@ int main(int argc, char **argv)
                 int loud = rnd() % 8 == 0;
                 for (uint32_t i = 0; i < n; i++) bus[i] = loud ? frand(-64, 64) : frand(-1, 1);
                 if (rnd() % 16 == 0) memset(bus, 0, n * sizeof(float));    /* the silence path */
-                memset(out, 0, sizeof(out));
-                eax4fx_unit_process(u, bus, out, 1.0f, n);
-                for (uint32_t i = 0; i < n * 2; i++)
-                    if (!nofixes && !isfinite(out[i])) {
+                if (rnd() % 4 == 0) eax4fx_unit_feed(u, rnd() % 2);         /* its sounds come and go */
+                const float *side[2];
+                const int sides = eax4fx_unit_process(u, bus, side, n);
+                for (uint32_t i = 0; !nofixes && i < n * (uint32_t)sides; i++)
+                    if (!isfinite(side[i / n][i % n])) {
                         fprintf(stderr, "fuzz_eax4: effect %d at %u Hz: non-finite output (block %d)\n", t, rates[ri], it);
                         return 1;
                     }

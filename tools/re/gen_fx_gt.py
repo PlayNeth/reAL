@@ -3,7 +3,7 @@
 random valid properties changed between random-length blocks of noise and tones.
    gen_fx_gt.py <effect> <out.bin> [seed]
 Records (little-endian): 0 rate | 1 props[16] (the effect's values in EAX order, then for effects whose test
-applies them by mask, the mask) | 2 n L[n] R[n] outL[n] outR[n]."""
+applies them by mask, the mask) | 2 n in[n] outL[n] outR[n]."""
 import os, sys, struct, random, math
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from emu import Emu, dll_path
@@ -73,16 +73,14 @@ def main():
                             i = random.randrange(n); vals[i] = rand_value(spec[i]); mask |= 1 << i
                         apply(mask if masked else (1 << n) - 1)
                     m = random.choice([8, 64, 256, 440, 480, 1024, 2048, 4096])     # whole 8-frame steps: ALchemy ramps in 8s (its mixer never gives less)
-                    L, R = [], []
+                    L = []
                     amp = random.choice([0.0, 0.1, 0.5, 1.0])
                     for i in range(m):
                         ph += freq
                         L.append(amp * (0.7 * math.sin(ph) + 0.3 * (random.random() * 2 - 1)))
-                        R.append(amp * (0.7 * math.cos(ph * 1.01) + 0.3 * (random.random() * 2 - 1)))
                     L = list(struct.unpack('<%df' % m, struct.pack('<%df' % m, *L)))
-                    R = list(struct.unpack('<%df' % m, struct.pack('<%df' % m, *R)))
-                    ol, orr = fx.process(L, R)
-                    fo.write(struct.pack('<II', 2, m) + struct.pack('<%df' % m, *L) + struct.pack('<%df' % m, *R) +
+                    ol, orr = fx.process(L)
+                    fo.write(struct.pack('<II', 2, m) + struct.pack('<%df' % m, *L) +
                              struct.pack('<%df' % m, *ol) + struct.pack('<%df' % m, *orr))
     print('%s: written %s' % (name, out))
 

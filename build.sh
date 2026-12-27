@@ -45,7 +45,7 @@ SOFA_SRCS="src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhe
 # the test programs: tests/<name>.c
 PROGRAMS="dstest movetest surround hrtfprobe eaxtest streamtest wotest a3dtest voltest wocomp dmplay waveloop segtest playtest
     rmidtest edgetest clocktest notiftest aptest dopptest comtest tooltest fxtest cfgtest porttest acttest dx6test primtest dsfuzz
-    alprobe applyprobe levelprobe spkprobe kitrun vertest dx7test theorytest styletest stylecom cmapcom comptest trktest scrtest ldfuzz
+    alprobe applyprobe levelprobe spkprobe eaxprobe kitrun vertest dx7test theorytest styletest stylecom cmapcom comptest trktest scrtest ldfuzz
     lockstress lockorder multiperf miditest dsreload alblock unloadtest mc2sim"
 CFLAGS_BASE="-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -msse2 -mfpmath=sse"
 UBSAN_FLAGS=""
@@ -340,6 +340,7 @@ if [ -f "$GT/params.bin" ]; then
     [ -f "$GT/eax4.bin" ] && run "./build/test_eax4 '$GT/eax4.bin' '$GT/eax4fx.bin'"
     for fx in distortion ringmod fshift agc eq autowah echo chorus flanger pshift vmorph; do
         [ -f "$GT/fx_$fx.bin" ] && run "./build/test_fx $fx '$GT/fx_$fx.bin'"
+        [ -f "$GT/fxs_$fx.bin" ] && run "./build/test_fx --slot $fx '$GT/fxs_$fx.bin'"
     done
     run "./build/test_alrv -p '$GT' env00 env01 env02 env07 env12 env19 env22 env25 pan_mix pan_mix2 pan_r30 pan_l60 | tail -1"
 fi

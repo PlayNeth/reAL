@@ -120,7 +120,7 @@ typedef struct rl_device {
     BOOL        out_direct;       /* the device takes the layout as it is */
     BOOL        headphones;       /* stereo layout on headphones (GetSpeakerConfig: DSSPEAKER_HEADPHONE) */
     float       out_mtx[RL_MAXOUT][RL_MAXOUT];
-    float      *fxtmp;            /* stereo scratch for the EAX 4 effects on more than two channels */
+    float      *fxtmp;            /* scratch for a slot's reverb before its volume */
     UINT32      period_frames;    /* approx frames mixed per wakeup */
     rl_buffer  *playing;          /* intrusive list of playing buffers */
     rl_buffer  *all;              /* intrusive list of all buffers (for 3D commits) */
@@ -160,7 +160,8 @@ typedef struct rl_device {
     eax4_slot   eax4s[4];
     rl_reverb  *xreverb[3];
     alrv_props  xprops[3];
-    float       fx_gain[4];       /* slot volume, linear */
+    uint32_t    fx_loads[4];      /* the slots' effects these are for (eax4_slot.loads) */
+    float       fx_gain[4], fx_cur[4];    /* slot volume, linear, and as the last block left it */
     struct eax4fx_unit *fxunit[4];/* the other effects (eax4dsp.c), created by the mixer thread */
 
     /* HRTF (a reAL_hrtf.bin, a SOFA file or the built-in set, loaded once the output rate is known) */

@@ -557,6 +557,8 @@ void rl_voice_start(rl_voice *v)
         memset(v->lp_z, 0, sizeof(v->lp_z));
         memset(v->send_z, 0, sizeof(v->send_z));
         memset(v->mc_z, 0, sizeof(v->mc_z));
+        v->lp_was = 0.0f;
+        memset(v->send_was, 0, sizeof(v->send_was));
         memcpy(v->rc, v->rt, sizeof(v->rc));
         v->lfe_lim.env = 0.0f;
         if (v->cmss) rl_cmss3_reset(v->cmss);
@@ -800,6 +802,41 @@ static inline void gain_run(float *gv, float g, float d, float t, uint32_t ramp,
     *out_g = g;
 }
 
+/* a filter's coefficient as the mixes take it: below 1 it runs, below 0 it is shut */
+static inline float lp_of(float a) { return a < 0.0f ? RL_LP_SHUT : a > 0.0f && a < 1.0f ? a : 1.0f; }
+
+/* a filter whose coefficient changes from `was` to `a` (lp_of) glides to it over the voice's ramp, and one that shuts fades
+ * out as it is, as ALchemy's (0x10074120): its coefficient at t (0..1) of the ramp, its output's gain in *g */
+static inline float lp_at(float was, float a, float t, float *g)
+{
+    *g = a < 0.0f ? 1.0f - t : 1.0f;
+    if (a < 0.0f) return was;
+    if (was < 0.0f) was = 0.0f;
+    return was + (a - was) * t;
+}
+
+/* n frames through a filter that glides, from frame i0 of the ramp on */
+static void lp_glide(float *x, uint32_t n, uint32_t i0, uint32_t ramp, float was, float a, float *z, float *w)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        if (i0 + i + 1 < ramp) {
+            float g;
+            const float c = lp_at(was, a, (float)(i0 + i + 1) / (float)ramp, &g);
+            *z += c * (x[i] - *z);
+            *w += c * (*z - *w);
+            x[i] = *w * g;
+        } else if (a < 0.0f) {
+            x[i] = *z = *w = 0.0f;
+        } else if (a < 1.0f) {
+            *z += a * (x[i] - *z);
+            *w += a * (*z - *w);
+            x[i] = *w;
+        } else {
+            *z = *w = x[i];
+        }
+    }
+}
+
 #ifdef MIX_SSE2
 /* the HF filters of left, right and one or two sends (of the mono sum) at once: each frame waits for the one before, so
  * four take as long as one.  z and a: the filters' states (the first passes', then the second ones') and coefficients,
@@ -866,17 +903,22 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     const float dr = (v->gain[1] - gr) / (float)ramp;
     /* active sends: bus present and some gain */
     int ns = 0, sk[RL_SENDS];
-    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS], sa[RL_SENDS], zs[RL_SENDS], ws[RL_SENDS];
+    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS], sa[RL_SENDS], sw[RL_SENDS], zs[RL_SENDS], ws[RL_SENDS];
     for (int k = 0; k < RL_SENDS; k++) {
-        if (!sends || !sends[k] || (v->cur_send[k] <= 0.0f && v->send_gain[k] <= 0.0f)) continue;
+        if (!sends || !sends[k]) { v->send_was[k] = 0.0f; continue; }
+        if (v->cur_send[k] <= 0.0f && v->send_gain[k] <= 0.0f) continue;
         sk[ns] = k; sb[ns] = sends[k]; gs[ns] = v->cur_send[k];
         ds[ns] = (v->send_gain[k] - gs[ns]) / (float)ramp;
-        sa[ns] = v->send_lp_a[k] > 0.0f && v->send_lp_a[k] < 1.0f ? v->send_lp_a[k] : 1.0f;
+        sa[ns] = lp_of(v->send_lp_a[k]);
+        /* (a send that comes on fades in, with its filter as it is to be) */
+        sw[ns] = !resume && v->cur_send[k] > 0.0f && v->send_was[k] != 0.0f ? v->send_was[k] : sa[ns];
         zs[ns] = v->send_z[k];
         ws[ns] = v->send_z[RL_SENDS + k];
         ns++;
     }
-    const float la = v->lp_a > 0.0f && v->lp_a < 1.0f ? v->lp_a : 1.0f;
+    const float la = lp_of(v->lp_a);
+    /* (one that comes on takes its own at once) */
+    const float lw = resume || v->lp_once || v->lp_was == 0.0f || (gl == 0.0f && (mono || gr == 0.0f)) ? la : v->lp_was;
     if (resume) resume_filter(v, kt, step, end, nframes, la, v->lp_z);
     float z0 = v->lp_z[0], z1 = v->lp_z[1], w0 = v->lp_z[2], w1 = v->lp_z[3];
 
@@ -928,11 +970,13 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
             for (uint32_t i = 0; i < n; i++) v->tap[i] = 0.5f * (L[i] + R[i]);
             v->tap += n;
         }
+        const int gliding = i0 < ramp;  /* (the filters whose coefficient has changed) */
         int joint = 0;                  /* the sends filtered with the direct path */
 #ifdef MIX_SSE2
-        if (la < 1.0f && ns && sa[0] < 1.0f && !v->lp_once) {
+#define STEADY(j) (sa[j] > 0.0f && sa[j] < 1.0f && !(gliding && sw[j] != sa[j]))
+        if (la > 0.0f && la < 1.0f && !(gliding && lw != la) && ns && STEADY(0) && !v->lp_once) {
             float s[2][MIXCHUNK];
-            joint = ns > 1 && sa[1] < 1.0f ? 2 : 1;
+            joint = ns > 1 && STEADY(1) ? 2 : 1;
             float z[8] = { z0, z1, zs[0], joint > 1 ? zs[1] : 0.0f, w0, w1, ws[0], joint > 1 ? ws[1] : 0.0f };
             const float a[4] = { la, la, sa[0], joint > 1 ? sa[1] : 0.0f };
             memcpy(FL, L, n * sizeof(float)); memcpy(FR, R, n * sizeof(float));
@@ -949,9 +993,20 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
 #endif
         /* effect sends: the mono sum, through each send's HF filter */
         for (int j = joint; j < ns; j++) {
-            if (sa[j] == 1.0f && n) zs[j] = ws[j] = 0.5f * (L[n - 1] + R[n - 1]);
             const float stgt = v->send_gain[sk[j]];
             float *dst = sb[j] + i0;
+            if (sa[j] < 0.0f || (gliding && sw[j] != sa[j])) {
+                gain_run(G, gs[j], ds[j], stgt, gs[j] == stgt ? 0 : ramp, i0, n, &gs[j]);
+                if (gliding && sw[j] != sa[j]) {
+                    for (uint32_t i = 0; i < n; i++) G2[i] = 0.5f * (L[i] + R[i]);
+                    lp_glide(G2, n, i0, ramp, sw[j], sa[j], &zs[j], &ws[j]);
+                    for (uint32_t i = 0; i < n; i++) dst[i] += G2[i] * G[i];
+                } else {
+                    zs[j] = ws[j] = 0.0f;
+                }
+                continue;
+            }
+            if (sa[j] == 1.0f && n) zs[j] = ws[j] = 0.5f * (L[n - 1] + R[n - 1]);
             if (gs[j] == stgt || i0 >= ramp) {
                 gs[j] = stgt;
                 if (sa[j] < 1.0f) {
@@ -990,7 +1045,13 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
         }
         /* direct path */
         if (joint) { memcpy(L, FL, n * sizeof(float)); memcpy(R, FR, n * sizeof(float)); }
-        else if (la < 1.0f && v->lp_once) {
+        else if (gliding && lw != la) {
+            lp_glide(L, n, i0, ramp, lw, la, &z0, &w0);
+            lp_glide(R, n, i0, ramp, lw, la, &z1, &w1);
+        } else if (la < 0.0f) {
+            memset(L, 0, n * sizeof(float)); memset(R, 0, n * sizeof(float));
+            z0 = z1 = w0 = w1 = 0.0f;
+        } else if (la < 1.0f && v->lp_once) {
             for (uint32_t i = 0; i < n; i++) { z0 += la * (L[i] - z0); z1 += la * (R[i] - z1); L[i] = z0; R[i] = z1; }
         } else if (la < 1.0f) {
             for (uint32_t i = 0; i < n; i++) {
@@ -1072,7 +1133,8 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
         i0 += n;
     }
     v->cur_gain[0] = gl; v->cur_gain[1] = gr;
-    for (int j = 0; j < ns; j++) { v->cur_send[sk[j]] = gs[j]; v->send_z[sk[j]] = zs[j]; v->send_z[RL_SENDS + sk[j]] = ws[j]; }
+    for (int j = 0; j < ns; j++) { v->cur_send[sk[j]] = gs[j]; v->send_z[sk[j]] = zs[j]; v->send_z[RL_SENDS + sk[j]] = ws[j]; v->send_was[sk[j]] = sa[j]; }
+    v->lp_was = la;
     v->lp_z[0] = z0; v->lp_z[1] = z1; v->lp_z[2] = w0; v->lp_z[3] = w1;
     return mix_end(v, step, frames, stopped, p0, h0, wraps, signal);
 }
@@ -1222,7 +1284,7 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     const uint64_t end  = (uint64_t)nframes << 32;
     const uint64_t step = voice_step(v, out_rate);
     const uint32_t p0 = rl_voice_play_bytes(v), h0 = v->hist;
-    const float la = v->lp_a > 0.0f && v->lp_a < 1.0f ? v->lp_a : 1.0f;     /* (a 3D buffer with 3D off, with EAX) */
+    const float la = lp_of(v->lp_a);     /* (a 3D buffer with 3D off, with EAX) */
     /* (gain[0] is the level of every channel here.  A source whose LFE goes through the bass limiter, or that is
      * damped, is never idle: the limiter and the filters follow the source whatever its level, and what they hold while
      * idle would be wrong once it is heard again) */
@@ -1230,6 +1292,9 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
         v->cur_gain[1] = v->cur_gain[0];
         return mix_idle(v, step, end, frames, p0, signal);
     }
+    const int resume = v->idle;
+    const float lw = resume || v->lp_was == 0.0f || v->cur_gain[0] == 0.0f ? la : v->lp_was;
+    if (resume) memset(v->mc_z, 0, sizeof(v->mc_z));   /* (what they held then is long past) */
     v->idle = 0;
     const sinc_tab *kt = voice_table(v, step);
     uint32_t wraps = 0;
@@ -1243,12 +1308,14 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     float g = v->cur_gain[0];
     const float dg = (v->gain[0] - g) / (float)ramp;
     int ns = 0, sk[RL_SENDS];
-    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS], sa[RL_SENDS];
+    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS], sa[RL_SENDS], sw[RL_SENDS];
     for (int k = 0; k < RL_SENDS; k++) {
-        if (!sends || !sends[k] || (v->cur_send[k] <= 0.0f && v->send_gain[k] <= 0.0f)) continue;
+        if (!sends || !sends[k]) { v->send_was[k] = 0.0f; continue; }
+        if (v->cur_send[k] <= 0.0f && v->send_gain[k] <= 0.0f) continue;
         sk[ns] = k; sb[ns] = sends[k]; gs[ns] = v->cur_send[k];
         ds[ns] = (v->send_gain[k] - gs[ns]) / (float)ramp;
-        sa[ns] = v->send_lp_a[k] > 0.0f && v->send_lp_a[k] < 1.0f ? v->send_lp_a[k] : 1.0f;
+        sa[ns] = lp_of(v->send_lp_a[k]);
+        sw[ns] = !resume && v->cur_send[k] > 0.0f && v->send_was[k] != 0.0f ? v->send_was[k] : sa[ns];
         ns++;
     }
     if (v->xfade_left == RL_XFADE_PENDING) v->xfade_left = out_rate / 200 ? out_rate / 200 : 1;
@@ -1284,12 +1351,16 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
             m /= (float)nch;
             for (int j = 0; j < ns; j++) {
                 float y = m, *z = v->send_z + sk[j];
-                if (sa[j] < 1.0f) { z[0] += sa[j] * (m - z[0]); y = z[RL_SENDS] += sa[j] * (z[0] - z[RL_SENDS]); }
+                if (i < ramp && sw[j] != sa[j]) lp_glide(&y, 1, i, ramp, sw[j], sa[j], z, z + RL_SENDS);
+                else if (sa[j] < 0.0f) y = z[0] = z[RL_SENDS] = 0.0f;
+                else if (sa[j] < 1.0f) { z[0] += sa[j] * (m - z[0]); y = z[RL_SENDS] += sa[j] * (z[0] - z[RL_SENDS]); }
                 else if (i + 1 == frames) z[0] = z[RL_SENDS] = m;
                 sb[j][i] += y * gs[j];
             }
         }
-        if (la < 1.0f)
+        if (i < ramp && lw != la) for (int c = 0; c < nch; c++) lp_glide(x + c, 1, i, ramp, lw, la, v->mc_z + 2 * c, v->mc_z + 2 * c + 1);
+        else if (la < 0.0f) for (int c = 0; c < nch; c++) x[c] = v->mc_z[2 * c] = v->mc_z[2 * c + 1] = 0.0f;
+        else if (la < 1.0f)
             for (int c = 0; c < nch; c++) {
                 float *z = v->mc_z + 2 * c;
                 z[0] += la * (x[c] - z[0]);
@@ -1319,7 +1390,8 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
         }
     }
     v->cur_gain[0] = v->cur_gain[1] = g;
-    for (int j = 0; j < ns; j++) v->cur_send[sk[j]] = gs[j];
+    v->lp_was = la;
+    for (int j = 0; j < ns; j++) { v->cur_send[sk[j]] = gs[j]; v->send_was[sk[j]] = sa[j]; }
     return mix_end(v, step, frames, stopped, p0, h0, wraps, signal);
 }
 

@@ -37,6 +37,7 @@ void rl_spatial_geometry(const rl_listener3d *l, const rl_source3d *s, rl_geom *
     g->pan[0] = g->pan[1] = 1.0f;
     g->dist_gain = g->cone_gain = 1.0f;
     g->x = 0.0f;
+    g->dist = s->min_dist;
     g->muted = 0;
     if (s->mode == RL_DS3DMODE_DISABLE) { g->cone_factor = 1.0f; return; }   /* as ALchemy */
     g->cone_factor = 0.0f;
@@ -54,6 +55,8 @@ void rl_spatial_geometry(const rl_listener3d *l, const rl_source3d *s, rl_geom *
         rel = v3(dot(d, right), dot(d, top), dot(d, front));
     }
     float dist = len(rel);
+
+    if (dist > s->min_dist) g->dist = dist;
 
     /* distance attenuation, DS3D inverse model with rolloff */
     if (s->mute_at_max && dist > s->max_dist) {

@@ -148,28 +148,34 @@ static void apply_eax4(rl_device *dev)
     for (int k = 0; k < 4; k++) {
         eax4_slot *s = &dev->eax4s[k];
         dev->fx_gain[k] = slot_gain(s->volume);
-        if (s->type != EAX4FX_REVERB) {
-            /* (the slot's reverb goes too: left as it was, it would go on with its old tail when one is loaded again) */
+        /* another effect than the last time, or the same one loaded anew: what the slot had goes, with its tail
+         * (slot 0's reverb is the device's, and stays) */
+        if (dev->fx_loads[k] != s->loads) {
+            dev->fx_loads[k] = s->loads;
             if (k && dev->xreverb[k - 1]) {
                 rl_reverb_free(dev->xreverb[k - 1]);
                 HeapFree(GetProcessHeap(), 0, dev->xreverb[k - 1]);
                 dev->xreverb[k - 1] = NULL;
             }
-            /* any other effect: (re)create its unit when the type or the output rate changed */
+            eax4fx_unit_free(dev->fxunit[k]);
+            dev->fxunit[k] = NULL;
+        }
+        if (s->type != EAX4FX_REVERB) {
+            /* any other effect: its unit, made again when the output rate changed */
             eax4fx_unit *u = dev->fxunit[k];
             uint32_t rate = dev->out_rate ? dev->out_rate : 48000;
-            if (u && (eax4fx_unit_type(u) != s->type || eax4fx_unit_rate(u) != rate)) {
+            if (u && eax4fx_unit_rate(u) != rate) {
                 eax4fx_unit_free(u);
                 dev->fxunit[k] = u = NULL;
             }
             if (!u && s->type != EAX4FX_NONE) {
                 dev->fxunit[k] = u = eax4fx_unit_new(s->type, rate);
                 if (u) LOG_EAX("fx: EAX4 slot %d loads effect type %d", k, s->type);
+                dev->fx_cur[k] = dev->fx_gain[k];
             }
             if (u) eax4fx_unit_props(u, s->fx);
             continue;
         }
-        if (dev->fxunit[k]) { eax4fx_unit_free(dev->fxunit[k]); dev->fxunit[k] = NULL; }
         rl_reverb *rv = &dev->reverb;
         alrv_props *props = &dev->eax_props;
         int fresh = 0;
@@ -178,6 +184,7 @@ static void apply_eax4(rl_device *dev)
                 rl_reverb *n = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*n));
                 if (!n || !rl_reverb_init(n, dev->out_rate ? dev->out_rate : 48000)) { HeapFree(GetProcessHeap(), 0, n); continue; }
                 dev->xreverb[k - 1] = n;
+                dev->fx_cur[k] = dev->fx_gain[k];
                 fresh = 1;              /* (its properties: those of the one before, or the defaults a load starts from) */
             }
             rv = dev->xreverb[k - 1];
@@ -339,7 +346,7 @@ static void mix(rl_device *dev, UINT32 frames)
         dev->mixbuf = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * RL_MAXOUT * sizeof(float));
         dev->postbuf = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * RL_MAXOUT * sizeof(float));
         dev->sendbuf = HeapAlloc(GetProcessHeap(), 0, (RL_SENDS + 1) * dev->mixbuf_frames * sizeof(float));
-        dev->fxtmp = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * 2 * sizeof(float));
+        dev->fxtmp = HeapAlloc(GetProcessHeap(), 0, dev->mixbuf_frames * RL_MAXOUT * sizeof(float));
         if (!dev->mixbuf || !dev->postbuf || !dev->sendbuf || !dev->fxtmp) {
             HeapFree(GetProcessHeap(), 0, dev->mixbuf);
             HeapFree(GetProcessHeap(), 0, dev->postbuf);
@@ -400,6 +407,7 @@ static void mix(rl_device *dev, UINT32 frames)
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     BOOL post = FALSE;                  /* something went into postbuf */
+    unsigned fed = 0;                   /* the slots a sound is sent to */
     const BOOL echo = (dev->echoes || dev->echo_out.tail) && echo_begin(dev, frames);
     rl_buffer *b = dev->playing;
     while (b) {
@@ -416,6 +424,8 @@ static void mix(rl_device *dev, UINT32 frames)
             memset(dev->echo_in, 0, frames * sizeof(float));
             b->voice.tap = dev->echo_in;
         }
+        if (nbus && b->voice.playing)
+            for (int k = 0; k < RL_SENDS; k++) if (b->voice.send_gain[k] > 0.0f || b->voice.cur_send[k] > 0.0f) fed |= 1u << k;
         const BOOL over = rl_voice_mix_n(&b->voice, to, nch, nbus ? bus : NULL, frames, dev->out_rate, rl_signal_event);
         if (b->voice.tap) { b->voice.tap = NULL; rl_echo_feed(b->echo, &dev->echo_out, dev->echo_in); }
         if (over)
@@ -435,26 +445,25 @@ static void mix(rl_device *dev, UINT32 frames)
 
     for (int k = 0; k < RL_SENDS; k++) {
         if (!bus[k]) continue;
-        if (fxu[k]) {                 /* volume on the output; the effects are stereo (front pair) */
-            if (nch == 2) { eax4fx_unit_process(fxu[k], bus[k], dev->mixbuf, fxg[k], frames); continue; }
-            memset(dev->fxtmp, 0, frames * 2 * sizeof(float));
-            eax4fx_unit_process(fxu[k], bus[k], dev->fxtmp, fxg[k], frames);
+        /* the slot's volume, on what comes out of it, gliding over the block */
+        const float g0 = dev->fx_cur[k], g1 = dev->fx_cur[k] = fxg[k];
+        if (fxu[k]) {
+            const float *side[2];
+            eax4fx_unit_feed(fxu[k], fed >> k & 1);
+            const int sides = eax4fx_unit_process(fxu[k], bus[k], side, frames);
+            if (sides) rl_spread_effect(&dev->layout, side, sides, dev->mixbuf, g0, g1, frames);
+        } else if (g0 == 1.0f && g1 == 1.0f) {
+            rl_reverb_process_n(fxr[k], bus[k], dev->mixbuf, &dev->layout, frames);
+        } else {
+            memset(dev->fxtmp, 0, frames * nch * sizeof(float));
+            rl_reverb_process_n(fxr[k], bus[k], dev->fxtmp, &dev->layout, frames);
+            float g = g0;
+            const float d = (g1 - g0) / (float)frames;
             for (UINT32 i = 0; i < frames; i++) {
-                dev->mixbuf[i * nch] += dev->fxtmp[2 * i];
-                dev->mixbuf[i * nch + 1] += dev->fxtmp[2 * i + 1];
+                g += d;
+                for (UINT32 c = 0; c < nch; c++) dev->mixbuf[i * nch + c] += dev->fxtmp[i * nch + c] * g;
             }
-            continue;
         }
-        if (fxg[k] != 1.0f) {
-            UINT32 i = 0;
-#ifdef __SSE2__
-            const __m128 fg = _mm_set1_ps(fxg[k]);
-            for (; i + 4 <= frames; i += 4)
-                _mm_storeu_ps(bus[k] + i, _mm_mul_ps(_mm_loadu_ps(bus[k] + i), fg));
-#endif
-            for (; i < frames; i++) bus[k][i] *= fxg[k];   /* slot volume */
-        }
-        rl_reverb_process_n(fxr[k], bus[k], dev->mixbuf, &dev->layout, frames);
     }
 
     finish_mix(dev, frames, nch, master, post);
@@ -1099,7 +1108,8 @@ static rl_device *device_new(void)
         return dev;
     }
     dev = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*dev));
-    if (dev) InitializeCriticalSection(&dev->lock);
+    if (!dev) return NULL;
+    InitializeCriticalSection(&dev->lock);
     return dev;
 }
 
@@ -1107,6 +1117,7 @@ static rl_device *device_new(void)
 static void device_defaults(rl_device *dev)
 {
     dev->ref = 1;
+    for (int k = 0; k < 4; k++) dev->fx_cur[k] = 1.0f;
     rl_listener_defaults(&dev->listener);
     dev->listener_pending = dev->listener;
     dev->primary_fmt.wFormatTag = WAVE_FORMAT_PCM;

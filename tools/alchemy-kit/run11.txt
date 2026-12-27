@@ -1,0 +1,15 @@
+# kitrun's list for run11.bat: name | folder | seconds | needs | command (tests/kitrun.c)
+@
+@ ALchemy's EAX, measured (about 20 minutes)
+al-steps | ALchemy | 620 | dsound.dll | eaxprobe.exe steps stereo
+al-mix | ALchemy | 620 | dsound.dll | eaxprobe.exe mix stereo
+al-doppler | ALchemy | 620 | dsound.dll | eaxprobe.exe doppler stereo
+al-slots | ALchemy | 620 | dsound.dll | eaxprobe.exe slots stereo
+al-slots-51 | ALchemy | 620 | dsound.dll | eaxprobe.exe slots 51
+al-eax2 | ALchemy | 620 | dsound.dll | eaxprobe.exe eax2 stereo
+al-eax3 | ALchemy | 620 | dsound.dll | eaxprobe.exe eax3 stereo
+al-eax4 | ALchemy | 620 | dsound.dll | eaxprobe.exe eax4 stereo
+al-env1 | ALchemy | 620 | dsound.dll | eaxprobe.exe env1 stereo
+al-env2 | ALchemy | 620 | dsound.dll | eaxprobe.exe env2 stereo
+al-env3 | ALchemy | 620 | dsound.dll | eaxprobe.exe env3 stereo
+al-fx | ALchemy | 620 | dsound.dll | eaxprobe.exe fx stereo
