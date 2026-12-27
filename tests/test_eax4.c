@@ -111,11 +111,36 @@ static int test_slots(void)
     return bad;
 }
 
+/* an EAX 4 slot's reverb, without the fixes: slot 0's follows what is set on it; one loaded by ALLPARAMETERS, its
+ * properties zeros, sounds as a new one until some are changed, and then those are */
+static int slot_reverbs(void)
+{
+    eax4_context c; eax4_slot s[4]; alrv_props e, def;
+    const int32_t room = -10000, r2 = -600;
+    const struct { eax_guid g; int32_t volume, lock; uint32_t flags; } all = { EAX4_EFFECT_GUID[EAX4FX_REVERB], 0, 1, 1 };
+    const int keep = eax_fixes;
+    int bad = 0;
+    alrv_props_default(&def);
+    memset(s, 0, sizeof(s));
+    eax_fixes = 0;
+    eax4_context_reset(&c); eax4_slots_init(s);
+    eax3l_apply(&s[0].reverb, &e);
+    bad += eax4fx_set(&s[0], &c, EAX3L_ROOM, &room, 4) != EAX_OK || !eax3l_apply(&s[0].reverb, &e) || e.room != 0.0f;
+    bad += eax4fx_set(&s[3], &c, EAX4FXS_ALL, &all, sizeof(all)) != EAX_OK || s[3].reverb.p.decay_time != 0.0f;
+    memset(&e, 0x55, sizeof(e));
+    bad += !eax3l_apply(&s[3].reverb, &e) || memcmp(&e, &def, sizeof(e));
+    bad += eax4fx_set(&s[3], &c, EAX3L_ROOM, &r2, 4) != EAX_OK || !eax3l_apply(&s[3].reverb, &e) || !(e.room > 0.5f && e.room < 0.51f) ||
+           e.decay != def.decay;
+    eax_fixes = keep;
+    printf("slot reverbs without the fixes: %s\n", bad ? "FAILED" : "ok");
+    return bad;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: test_eax4 eax4.bin [eax4fx.bin] [-v]\n"); return 2; }
     verbose = !strcmp(argv[argc - 1], "-v");
-    int fxbad = test_slots();
+    int fxbad = test_slots() + slot_reverbs();
     eax_fixes = 0;      /* ALchemy's behaviour from here on */
     if (argc > 2 && strcmp(argv[2], "-v")) fxbad += test_fx(argv[2]);
     FILE *f = fopen(argv[1], "rb");

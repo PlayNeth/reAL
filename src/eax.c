@@ -1117,8 +1117,7 @@ static int load_effect(eax4_slot *s, int type, int reset)
         else {
             memset(s->fx, 0, sizeof(s->fx));
             memset(&s->reverb, 0, sizeof(s->reverb));
-            s->reverb.dirty = 0x80ffffff;           /* (a new effect: converted whole, as after a reset; that
-                                                     * ALchemy converts its zeroed one so isn't established) */
+            s->reverb.dirty = EAX3L_NEW;            /* (measured: what it had isn't heard, until it is changed) */
         }
     } else if (reset) {
         effect_defaults(s);

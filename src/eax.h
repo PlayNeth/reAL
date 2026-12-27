@@ -143,6 +143,7 @@ int  eax3l_set(eax3_listener *l, uint32_t id, const void *data, uint32_t len);
 int  eax3l_get(const eax3_listener *l, uint32_t id, void *data, uint32_t len, uint32_t *ret);
 /* fold the changed properties into the reverb property set; returns nonzero if anything changed */
 int  eax2l_apply(eax2_listener *l, alrv_props *e);       /* fn 0x1004bba0 */
+#define EAX3L_NEW 0x80000000u                   /* dirty: the engine's defaults, none of the properties yet */
 int  eax3l_apply(eax3_listener *l, alrv_props *e);       /* fn 0x10045740 */
 
 /* ------------------------------------------------------------------ source */
@@ -164,14 +165,14 @@ typedef struct eax_geom {             /* what the conversions need from the Dire
 
 typedef struct eax_gains {
     float direct;                     /* EAX 2: multiplies the DS3D distance gain; EAX 3: includes distance */
-    float direct_hf;                  /* gain at the HF reference (fed to the one-pole low-pass as is) */
+    float direct_hf;                  /* gain at the HF reference (fed to the low-pass, run twice, as is) */
     float room, room_hf;
 } eax_gains;
 
 void eax2_source_gains(const eax2_buffer *b, const eax2_listener *l, const eax_geom *g, eax_gains *out);
 void eax3_source_gains(const eax3_buffer *b, const eax3_listener *l, const eax_geom *g, eax_gains *out);
 
-/* ALchemy's one-pole low-pass for a gain at f/fs (fn 0x10031000): returns the input weight a of
+/* ALchemy's one-pole low-pass, run twice, for a gain at f/fs (fn 0x10031000): returns the input weight a of
  * y += a (x - y), quantised to 1/32768 as ALchemy does; 1 = no filtering */
 float eax_lp_coef(float gain, float f_over_fs);
 

@@ -46,10 +46,13 @@ typedef struct rl_voice {
     /* final per-output-channel gains (stereo out) and the mono effect sends (one per FX slot) */
     float    gain[2];
     float    send_gain[RL_SENDS];
-    /* EAX high-frequency damping: one-pole low-passes y += a (x - y) on the direct path and on the
-     * reverb send (a = 1: off), as ALchemy applies the direct HF / room HF gains */
+    /* EAX high-frequency damping: one-pole low-passes y += a (x - y) on the direct path and on the reverb sends (a = 1:
+     * off), each run twice, one after the other, as ALchemy applies the direct HF / room HF gains (0x10072eb0,
+     * 0x10074120; measured): eax_lp_coef's coefficient gives the root of the gain.  lp_once: A3D's damping, one pole */
     float    lp_a, send_lp_a[RL_SENDS];
-    float    lp_z[2], send_z[RL_SENDS];
+    float    lp_z[4], send_z[2 * RL_SENDS];     /* (the first passes', then the second ones') */
+    int      lp_once;
+    float    mc_z[2 * RL_MAXOUT];               /* (the same for each channel of a source of more than two: mc_on) */
     /* smoothing state (owned by the mixer) */
     float    cur_gain[2];
     float    cur_send[RL_SENDS];
@@ -69,7 +72,8 @@ typedef struct rl_voice {
      * channels goes through mc[source channel][output channel] (ALchemy's channel converter) instead, its
      * level in gain[0]; mc_lfe is its LFE channel when that goes to the front pair through the bass limiter. */
     int      route_on;
-    /* a stereo 3D buffer (allowed on a DirectSound before 8) plays as its mono sum while it is positioned */
+    /* a stereo 3D buffer (allowed on a DirectSound before 8) plays as its mono sum while it is positioned, one of more
+     * channels as the mean of them all (2: as its first one) */
     int      mono3d;
     float    rt[3][RL_MAXOUT];      /* target weights of left, right, mono */
     float    rc[3][RL_MAXOUT];      /* current (smoothed) */

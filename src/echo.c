@@ -124,17 +124,14 @@ static void ray_make(rl_echo_ray *r, const rl_echo_to *t, const rl_echo_out *o, 
     if (t->alpha > 0.0f) r->a = 1.0f - powf(t->alpha < 0.99f ? t->alpha : 0.99f, 48000.0f / (float)o->rate);
     if (o->set) { r->n = 1; r->to[0] = (uint8_t)rl_echo_dir(t->az, t->el); r->w[0] = t->gain; return; }
     float pan[2];
+    rl_spatial_stereo_pan(t->az, t->el, 0, pan);
     if (o->lay.n <= 2) {
-        rl_spatial_stereo_pan(t->az, t->el, 0, pan);
         for (uint32_t c = 0; c < o->lay.n; c++) { r->to[r->n] = (uint8_t)c; r->w[r->n++] = t->gain * pan[c]; }
         return;
     }
     /* as a 3D buffer (route_speakers in buffer.c): the pair, panned, ahead and behind, the rest as it is */
     float g[12];
-    const float az = t->az > 180.0f ? t->az - 360.0f : t->az, d2r = 0.017453293f;
-    const float p = (sinf(t->az * d2r) * cosf(t->el * d2r) + 1.0f) * 0.78539816f;
-    pan[0] = cosf(p) * 1.41421356f; pan[1] = sinf(p) * 1.41421356f;
-    for (int k = 0; k < 2; k++) if (pan[k] > 1.0f) pan[k] = 1.0f;
+    const float az = t->az > 180.0f ? t->az - 360.0f : t->az;
     rl_speaker_gains3d(o->lay.mask, o->lay.n, az, t->el, t->dist, g);
     for (int bit = 0; bit < 12; bit++) {
         const int c = o->lay.idx[bit];

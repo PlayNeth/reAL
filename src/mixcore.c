@@ -44,6 +44,7 @@ static inline float fetch1(const rl_voice *v, uint32_t frame, int ch)
  * so the common reads stay small enough to inline */
 static __attribute__((noinline)) float fetch_mean(const rl_voice *v, uint32_t frame)
 {
+    if (v->mono3d == 2) return fetch1(v, frame, 0);
     float s = 0.0f;
     for (int c = 0; c < v->channels; c++) s += fetch1(v, frame, c);
     return s / (float)v->channels;
@@ -553,8 +554,9 @@ void rl_voice_start(rl_voice *v)
         v->cur_gain[1] = v->gain[1];
         for (int k = 0; k < RL_SENDS; k++) v->cur_send[k] = v->send_gain[k];
         v->xfade_left = 0;
-        v->lp_z[0] = v->lp_z[1] = 0.0f;
-        for (int k = 0; k < RL_SENDS; k++) v->send_z[k] = 0.0f;
+        memset(v->lp_z, 0, sizeof(v->lp_z));
+        memset(v->send_z, 0, sizeof(v->send_z));
+        memset(v->mc_z, 0, sizeof(v->mc_z));
         memcpy(v->rc, v->rt, sizeof(v->rc));
         v->lfe_lim.env = 0.0f;
         if (v->cmss) rl_cmss3_reset(v->cmss);
@@ -749,10 +751,11 @@ static uint32_t resume_len(float a)
 {
     if (!(a < 1.0f) || !(a > 0.0f)) return 0;
     double w = log(1e-7) / log(1.0 - (double)a);
+    w *= 1.25;                          /* (the second pass forgets later: k a (1 - a)^k beside (1 - a)^k) */
     return w >= RESUME_MAX ? RESUME_MAX : (uint32_t)w + 1;
 }
 static void resume_filter(const rl_voice *v, const sinc_tab *kt, uint64_t step, uint64_t end, uint32_t nframes, float la,
-                          float *z0, float *z1)
+                          float z[4])
 {
     uint32_t k = resume_len(la);
     if (k > v->idle_frames) k = v->idle_frames;
@@ -770,8 +773,10 @@ static void resume_filter(const rl_voice *v, const sinc_tab *kt, uint64_t step, 
         else read_at(v, p, nframes, &l, &r);
         if (may_be_bad(v)) { if (bad_sample(l)) l = 0.0f; if (bad_sample(r)) r = 0.0f; }
         if (v->mono3d) l = r = 0.5f * (l + r);      /* (as the mix: a positioned stereo voice plays its mean) */
-        *z0 += la * (l - *z0);
-        *z1 += la * (r - *z1);
+        z[0] += la * (l - z[0]);
+        z[1] += la * (r - z[1]);
+        z[2] += la * (z[0] - z[2]);
+        z[3] += la * (z[1] - z[3]);
         p += step;
         if (p >= end && v->looping) p %= end;
     }
@@ -797,22 +802,25 @@ static inline void gain_run(float *gv, float g, float d, float t, uint32_t ramp,
 
 #ifdef MIX_SSE2
 /* the HF filters of left, right and one or two sends (of the mono sum) at once: each frame waits for the one before, so
- * four take as long as one.  z and a: the filters' states and coefficients, in that order (a: 0 for no second send) */
-static void lowpass4(float *L, float *R, float *s0, float *s1, uint32_t n, float z[4], const float a[4])
+ * four take as long as one.  z and a: the filters' states (the first passes', then the second ones') and coefficients,
+ * in that order (a: 0 for no second send) */
+static void lowpass4(float *L, float *R, float *s0, float *s1, uint32_t n, float z[8], const float a[4])
 {
     const __m128 av = _mm_loadu_ps(a), half = _mm_set_ss(0.5f);
-    __m128 zv = _mm_loadu_ps(z);
+    __m128 zv = _mm_loadu_ps(z), wv = _mm_loadu_ps(z + 4);
     for (uint32_t i = 0; i < n; i++) {
         const __m128 l = _mm_load_ss(L + i), r = _mm_load_ss(R + i), m = _mm_mul_ss(half, _mm_add_ss(l, r));
         const __m128 x = _mm_movelh_ps(_mm_unpacklo_ps(l, r), _mm_unpacklo_ps(m, m));
         zv = _mm_add_ps(zv, _mm_mul_ps(av, _mm_sub_ps(x, zv)));
-        const __m128 s = _mm_movehl_ps(zv, zv);
-        _mm_store_ss(L + i, zv);
-        _mm_store_ss(R + i, _mm_shuffle_ps(zv, zv, 1));
+        wv = _mm_add_ps(wv, _mm_mul_ps(av, _mm_sub_ps(zv, wv)));
+        const __m128 s = _mm_movehl_ps(wv, wv);
+        _mm_store_ss(L + i, wv);
+        _mm_store_ss(R + i, _mm_shuffle_ps(wv, wv, 1));
         _mm_store_ss(s0 + i, s);
         _mm_store_ss(s1 + i, _mm_shuffle_ps(s, s, 1));
     }
     _mm_storeu_ps(z, zv);
+    _mm_storeu_ps(z + 4, wv);
 }
 #endif
 
@@ -858,18 +866,19 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     const float dr = (v->gain[1] - gr) / (float)ramp;
     /* active sends: bus present and some gain */
     int ns = 0, sk[RL_SENDS];
-    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS], sa[RL_SENDS], zs[RL_SENDS];
+    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS], sa[RL_SENDS], zs[RL_SENDS], ws[RL_SENDS];
     for (int k = 0; k < RL_SENDS; k++) {
         if (!sends || !sends[k] || (v->cur_send[k] <= 0.0f && v->send_gain[k] <= 0.0f)) continue;
         sk[ns] = k; sb[ns] = sends[k]; gs[ns] = v->cur_send[k];
         ds[ns] = (v->send_gain[k] - gs[ns]) / (float)ramp;
         sa[ns] = v->send_lp_a[k] > 0.0f && v->send_lp_a[k] < 1.0f ? v->send_lp_a[k] : 1.0f;
         zs[ns] = v->send_z[k];
+        ws[ns] = v->send_z[RL_SENDS + k];
         ns++;
     }
     const float la = v->lp_a > 0.0f && v->lp_a < 1.0f ? v->lp_a : 1.0f;
-    float z0 = v->lp_z[0], z1 = v->lp_z[1];
-    if (resume) resume_filter(v, kt, step, end, nframes, la, &z0, &z1);
+    if (resume) resume_filter(v, kt, step, end, nframes, la, v->lp_z);
+    float z0 = v->lp_z[0], z1 = v->lp_z[1], w0 = v->lp_z[2], w1 = v->lp_z[3];
 
     /* declick a position jump: crossfade from the old position over ~5 ms */
     if (v->xfade_left == RL_XFADE_PENDING) v->xfade_left = out_rate / 200 ? out_rate / 200 : 1;
@@ -921,18 +930,18 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
         }
         int joint = 0;                  /* the sends filtered with the direct path */
 #ifdef MIX_SSE2
-        if (la < 1.0f && ns && sa[0] < 1.0f) {
+        if (la < 1.0f && ns && sa[0] < 1.0f && !v->lp_once) {
             float s[2][MIXCHUNK];
             joint = ns > 1 && sa[1] < 1.0f ? 2 : 1;
-            float z[4] = { z0, z1, zs[0], joint > 1 ? zs[1] : 0.0f };
+            float z[8] = { z0, z1, zs[0], joint > 1 ? zs[1] : 0.0f, w0, w1, ws[0], joint > 1 ? ws[1] : 0.0f };
             const float a[4] = { la, la, sa[0], joint > 1 ? sa[1] : 0.0f };
             memcpy(FL, L, n * sizeof(float)); memcpy(FR, R, n * sizeof(float));
             lowpass4(FL, FR, s[0], s[1], n, z, a);
-            z0 = z[0]; z1 = z[1];
+            z0 = z[0]; z1 = z[1]; w0 = z[4]; w1 = z[5];
             for (int j = 0; j < joint; j++) {
                 const float t = v->send_gain[sk[j]];
                 float *dst = sb[j] + i0;
-                zs[j] = z[2 + j];
+                zs[j] = z[2 + j]; ws[j] = z[6 + j];
                 gain_run(G, gs[j], ds[j], t, gs[j] == t ? 0 : ramp, i0, n, &gs[j]);
                 for (uint32_t i = 0; i < n; i++) dst[i] += s[j][i] * G[i];
             }
@@ -940,14 +949,15 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
 #endif
         /* effect sends: the mono sum, through each send's HF filter */
         for (int j = joint; j < ns; j++) {
+            if (sa[j] == 1.0f && n) zs[j] = ws[j] = 0.5f * (L[n - 1] + R[n - 1]);
             const float stgt = v->send_gain[sk[j]];
             float *dst = sb[j] + i0;
             if (gs[j] == stgt || i0 >= ramp) {
                 gs[j] = stgt;
                 if (sa[j] < 1.0f) {
-                    float z = zs[j];
-                    for (uint32_t i = 0; i < n; i++) { z += sa[j] * (0.5f * (L[i] + R[i]) - z); dst[i] += z * stgt; }
-                    zs[j] = z;
+                    float z = zs[j], w = ws[j];
+                    for (uint32_t i = 0; i < n; i++) { z += sa[j] * (0.5f * (L[i] + R[i]) - z); w += sa[j] * (z - w); dst[i] += w * stgt; }
+                    zs[j] = z; ws[j] = w;
                 } else {
                     uint32_t i = 0;
 #ifdef __SSE2__
@@ -963,9 +973,9 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
             }
             gain_run(G, gs[j], ds[j], stgt, ramp, i0, n, &gs[j]);
             if (sa[j] < 1.0f) {
-                float z = zs[j];
-                for (uint32_t i = 0; i < n; i++) { z += sa[j] * (0.5f * (L[i] + R[i]) - z); dst[i] += z * G[i]; }
-                zs[j] = z;
+                float z = zs[j], w = ws[j];
+                for (uint32_t i = 0; i < n; i++) { z += sa[j] * (0.5f * (L[i] + R[i]) - z); w += sa[j] * (z - w); dst[i] += w * G[i]; }
+                zs[j] = z; ws[j] = w;
             } else {
                 uint32_t i = 0;
 #ifdef __SSE2__
@@ -980,8 +990,16 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
         }
         /* direct path */
         if (joint) { memcpy(L, FL, n * sizeof(float)); memcpy(R, FR, n * sizeof(float)); }
-        else if (la < 1.0f) {
+        else if (la < 1.0f && v->lp_once) {
             for (uint32_t i = 0; i < n; i++) { z0 += la * (L[i] - z0); z1 += la * (R[i] - z1); L[i] = z0; R[i] = z1; }
+        } else if (la < 1.0f) {
+            for (uint32_t i = 0; i < n; i++) {
+                z0 += la * (L[i] - z0); z1 += la * (R[i] - z1);
+                w0 += la * (z0 - w0); w1 += la * (z1 - w1);
+                L[i] = w0; R[i] = w1;
+            }
+        } else if (n) {                 /* (off: a filter that comes on goes on from what is heard, without a click) */
+            z0 = w0 = L[n - 1]; z1 = w1 = R[n - 1];
         }
         if (mono) {
             float *dst = mono + i0;
@@ -1054,8 +1072,8 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
         i0 += n;
     }
     v->cur_gain[0] = gl; v->cur_gain[1] = gr;
-    for (int j = 0; j < ns; j++) { v->cur_send[sk[j]] = gs[j]; v->send_z[sk[j]] = zs[j]; }
-    v->lp_z[0] = z0; v->lp_z[1] = z1;
+    for (int j = 0; j < ns; j++) { v->cur_send[sk[j]] = gs[j]; v->send_z[sk[j]] = zs[j]; v->send_z[RL_SENDS + sk[j]] = ws[j]; }
+    v->lp_z[0] = z0; v->lp_z[1] = z1; v->lp_z[2] = w0; v->lp_z[3] = w1;
     return mix_end(v, step, frames, stopped, p0, h0, wraps, signal);
 }
 
@@ -1204,10 +1222,11 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     const uint64_t end  = (uint64_t)nframes << 32;
     const uint64_t step = voice_step(v, out_rate);
     const uint32_t p0 = rl_voice_play_bytes(v), h0 = v->hist;
-    /* (gain[0] is the level of every channel here.  A source whose LFE goes through the bass limiter is never idle:
-     * the limiter follows the source whatever its level, and an envelope held while idle would limit the bass wrongly
-     * once it is heard again) */
-    if (!(v->mc_lfe >= 0 && v->mc_lfe < v->channels && v->mc_lfe < RL_MAXOUT) && voice_inaudible(v, sends, 1)) {
+    const float la = v->lp_a > 0.0f && v->lp_a < 1.0f ? v->lp_a : 1.0f;     /* (a 3D buffer with 3D off, with EAX) */
+    /* (gain[0] is the level of every channel here.  A source whose LFE goes through the bass limiter, or that is
+     * damped, is never idle: the limiter and the filters follow the source whatever its level, and what they hold while
+     * idle would be wrong once it is heard again) */
+    if (la == 1.0f && !(v->mc_lfe >= 0 && v->mc_lfe < v->channels && v->mc_lfe < RL_MAXOUT) && voice_inaudible(v, sends, 1)) {
         v->cur_gain[1] = v->cur_gain[0];
         return mix_idle(v, step, end, frames, p0, signal);
     }
@@ -1224,11 +1243,12 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
     float g = v->cur_gain[0];
     const float dg = (v->gain[0] - g) / (float)ramp;
     int ns = 0, sk[RL_SENDS];
-    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS];
+    float *sb[RL_SENDS], gs[RL_SENDS], ds[RL_SENDS], sa[RL_SENDS];
     for (int k = 0; k < RL_SENDS; k++) {
         if (!sends || !sends[k] || (v->cur_send[k] <= 0.0f && v->send_gain[k] <= 0.0f)) continue;
         sk[ns] = k; sb[ns] = sends[k]; gs[ns] = v->cur_send[k];
         ds[ns] = (v->send_gain[k] - gs[ns]) / (float)ramp;
+        sa[ns] = v->send_lp_a[k] > 0.0f && v->send_lp_a[k] < 1.0f ? v->send_lp_a[k] : 1.0f;
         ns++;
     }
     if (v->xfade_left == RL_XFADE_PENDING) v->xfade_left = out_rate / 200 ? out_rate / 200 : 1;
@@ -1262,8 +1282,20 @@ static int mix_inner_mc(rl_voice *v, float *out, uint32_t nout, float *const *se
             float m = 0.0f;
             for (int c = 0; c < nch; c++) m += x[c];
             m /= (float)nch;
-            for (int j = 0; j < ns; j++) sb[j][i] += m * gs[j];
+            for (int j = 0; j < ns; j++) {
+                float y = m, *z = v->send_z + sk[j];
+                if (sa[j] < 1.0f) { z[0] += sa[j] * (m - z[0]); y = z[RL_SENDS] += sa[j] * (z[0] - z[RL_SENDS]); }
+                else if (i + 1 == frames) z[0] = z[RL_SENDS] = m;
+                sb[j][i] += y * gs[j];
+            }
         }
+        if (la < 1.0f)
+            for (int c = 0; c < nch; c++) {
+                float *z = v->mc_z + 2 * c;
+                z[0] += la * (x[c] - z[0]);
+                x[c] = z[1] += la * (z[0] - z[1]);
+            }
+        else if (i + 1 == frames) for (int c = 0; c < nch; c++) v->mc_z[2 * c] = v->mc_z[2 * c + 1] = x[c];
         float bass = 0.0f;
         if (lfe >= 0 && lfe < nch)
             bass = rl_bass_limit(&v->lfe_lim, x[lfe] * RL_LFE_IN_GAIN) * RL_LFE_OUT_GAIN;

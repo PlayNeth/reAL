@@ -508,8 +508,8 @@ static void test_doppler(void)
     CHECK((v.pos >> 32) == 100);
 }
 
-/* EAX HF damping: the one-pole low-pass on the direct path and on the send.  ALchemy fits the
- * filter so the *power* response at the reference frequency equals the HF gain. */
+/* EAX HF damping: the low-pass on the direct path and on the send, run twice.  ALchemy fits one pass so that its *power*
+ * response at the reference frequency equals the HF gain: the two together have that gain. */
 static double tone_power(float lp_a, int on_send, double f, uint32_t rate)
 {
     static int16_t sine[48000];
@@ -532,16 +532,71 @@ static double tone_power(float lp_a, int on_send, double f, uint32_t rate)
 static void test_eax_lowpass(void)
 {
     const uint32_t rate = 48000;
-    float a = eax_lp_coef(0.1f, 5000.0f / rate);     /* -1000 mB at 5 kHz */
+    float a = eax_lp_coef(0.1f, 5000.0f / rate);     /* -2000 mB at 5 kHz */
     CHECK(a > 0.0f && a < 1.0f);
     CHECK(eax_lp_coef(1.0f, 5000.0f / rate) == 1.0f);
     for (int on_send = 0; on_send < 2; on_send++) {
         double ref = tone_power(1.0f, on_send, 5000, rate), hf = tone_power(a, on_send, 5000, rate);
         double lf = tone_power(a, on_send, 100, rate) / tone_power(1.0f, on_send, 100, rate);
-        printf("     EAX low-pass (%s): power at 5 kHz %.3f (want 0.100), at 100 Hz %.3f\n",
+        printf("     EAX low-pass (%s): power at 5 kHz %.3f (want 0.010), at 100 Hz %.3f\n",
                on_send ? "send" : "direct", hf / ref, lf);
-        CHECK(fabs(hf / ref - 0.1) < 0.01);
+        CHECK(fabs(hf / ref - 0.01) < 0.001);
         CHECK(lf > 0.95);
+    }
+}
+
+/* A3D's damping is one pole (lp_once); a source of more than two channels that isn't positioned has each of them damped;
+ * and one played in mono plays the mean of them, or (mono3d 2: ALchemy) the first */
+static void test_damping_kinds(void)
+{
+    enum { N = 4800 };
+    static float src[N * 4], out[N * 4], got[2][N * 2];
+    for (int i = 0; i < N * 4; i++) src[i] = (float)sin(i * (0.01 + 0.3 * (i % 4))) * 0.5f;
+    rl_voice v; memset(&v, 0, sizeof(v));
+    v.data = (const uint8_t *)src; v.size = sizeof(src); v.channels = 4; v.block = 16; v.sfmt = RL_F32;
+    v.rate = 48000; v.looping = 1; v.gain[0] = v.gain[1] = 1.0f; v.lp_a = 0.2f;
+    v.mc_on = 1; v.mc_lfe = -1;
+    for (int c = 0; c < 4; c++) v.mc[c][c] = 1.0f;
+    rl_voice_start(&v);
+    memset(out, 0, sizeof(out));
+    rl_voice_mix_n(&v, out, 4, NULL, N, 48000, NULL);
+    double worst = 0;
+    for (int c = 0; c < 4; c++) {
+        float z = 0, w = 0;
+        for (int i = 0; i < N; i++) { z += 0.2f * (src[4 * i + c] - z); w += 0.2f * (z - w); worst = fmax(worst, fabs(out[4 * i + c] - w)); }
+    }
+    CHECK(worst < 1e-6);
+    v.mc_on = 0; v.lp_once = 1;
+    for (int k = 0; k < 2; k++) {
+        v.mono3d = 1 + k; v.pos = 0; v.playing = 0;
+        rl_voice_start(&v);
+        memset(got[k], 0, sizeof(got[k]));
+        rl_voice_mix(&v, got[k], NULL, N, 48000, NULL);
+        float z = 0;
+        worst = 0;
+        for (int i = 0; i < N; i++) {
+            const float *x = src + 4 * i;
+            z += 0.2f * ((k ? x[0] : (x[0] + x[1] + x[2] + x[3]) / 4) - z);
+            worst = fmax(worst, fmax(fabs(got[k][2 * i] - z), fabs(got[k][2 * i + 1] - z)));
+        }
+        CHECK(worst < 1e-6);
+    }
+    /* a filter that comes on while the voice plays goes on from what is heard */
+    static float send[N];
+    float *sb[RL_SENDS] = { send };
+    for (int i = 0; i < N * 4; i++) src[i] = 0.5f;
+    v.lp_once = 0; v.mono3d = 1; v.send_gain[0] = 1.0f;
+    for (int mc = 0; mc < 2; mc++) {
+        v.mc_on = mc; v.playing = 0; v.lp_a = v.send_lp_a[0] = 1.0f;
+        rl_voice_start(&v);
+        for (int k = 0; k < 2; k++) {
+            memset(out, 0, sizeof(out)); memset(send, 0, sizeof(send));
+            rl_voice_mix_n(&v, out, mc ? 4 : 2, sb, 480, 48000, NULL);
+            v.lp_a = v.send_lp_a[0] = 0.05f;
+        }
+        worst = 0;
+        for (int i = 0; i < 480; i++) worst = fmax(worst, fmax(fabs(out[(mc ? 4 : 2) * i] - 0.5), fabs(send[i] - 0.5)));
+        CHECK(worst < 1e-5);
     }
 }
 
@@ -817,6 +872,7 @@ int main(void)
 {
     test_send();
     test_reverb_pan_turning();
+    test_damping_kinds();
     test_eax_lowpass();
     test_doppler();
     test_resampler_quality();

@@ -103,7 +103,8 @@ Known differences from ALchemy ([in full](HISTORY.md#what-of-alchemys-is-not-cop
   on a secondary buffer, SetNotificationPositions(0), WAVE_FORMAT_EXTENSIBLE of 9 or more channels.
 - Its read-back quirks. EAX listener properties through a 2D buffer are taken, where ALchemy refuses them.
 - ALchemy's 2D is about 1 dB below Windows' and reAL's.
-- With the fixes on, its bugs: [what `fixes=false` gives](HISTORY.md#240-what-fixesfalse-gives) lists them.
+- With the fixes on, its bugs: [what `fixes=false` gives](HISTORY.md#240-what-fixesfalse-gives) lists them, and since 3.2.2
+  [3D buffers with 3D disabled](HISTORY.md#alchemy-on-four-speakers-and-more-and-its-treble-filter-322).
 
 From Microsoft's DirectMusic:
 - `DM_FIX_*` and `MS_FIX_*` fix its bugs; loops with no end
@@ -115,10 +116,6 @@ From Microsoft's DirectMusic:
 Nothing is left of [what was agreed to remain](HISTORY.md#what-was-agreed-to-remain). Smaller things the history leaves
 open:
 - EAX 5 is reported unsupported on purpose: games used it through OpenAL, which OpenAL Soft covers.
-- 3D panning on four or more speakers was not measured against ALchemy.
-- Not known of ALchemy: whether it filters a multichannel 3D buffer's treble in DS3DMODE_DISABLE with EAX
-  ([2.2.1](HISTORY.md#221-tidy-ups-and-what-was-left-as-it-is)), and whether an ALLPARAMETERS on a new EAX 4 effect is
-  converted whole ([2.4.0](HISTORY.md#240-what-fixesfalse-gives)).
 - A3D: how a card plays a reflection is not known, so that part is reAL's own; the rules for sources, occlusion and
   reflections come from a reconstruction, not from measuring.
 - waveOut: of the compressed formats only mu-law and IMA ADPCM were run.

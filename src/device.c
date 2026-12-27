@@ -172,18 +172,18 @@ static void apply_eax4(rl_device *dev)
         if (dev->fxunit[k]) { eax4fx_unit_free(dev->fxunit[k]); dev->fxunit[k] = NULL; }
         rl_reverb *rv = &dev->reverb;
         alrv_props *props = &dev->eax_props;
+        int fresh = 0;
         if (k) {
             if (!dev->xreverb[k - 1]) {
                 rl_reverb *n = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*n));
                 if (!n || !rl_reverb_init(n, dev->out_rate ? dev->out_rate : 48000)) { HeapFree(GetProcessHeap(), 0, n); continue; }
                 dev->xreverb[k - 1] = n;
-                alrv_props_default(&dev->xprops[k - 1]);
-                s->reverb.dirty = 0xffffffff;        /* full conversion into the new engine */
+                fresh = 1;              /* (its properties: those of the one before, or the defaults a load starts from) */
             }
             rv = dev->xreverb[k - 1];
             props = &dev->xprops[k - 1];
         }
-        if (!eax3l_apply(&s->reverb, props)) continue;
+        if (!eax3l_apply(&s->reverb, props) && !fresh) continue;
         rl_reverb_set_props(rv, props);
         LOG_EAX("reverb: EAX4 slot %d env %lu room %ld decay %.2f hf ratio %.2f volume %ld%s", k,
                 (unsigned long)s->reverb.p.environment, (long)s->reverb.p.room, s->reverb.p.decay_time,

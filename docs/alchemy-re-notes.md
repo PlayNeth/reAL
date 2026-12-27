@@ -240,9 +240,11 @@ modulation and HF/LF reference come from the preset table for EAX2).  No +300 mB
   (`0x100434c0`) with ROOMAUTO, − 2000·log10(1 + (listener + buffer room rolloff)·X), with ROOMAUTO
   − 6000·distanceFactor·rolloff·X / (342.38·decay).  Not distance attenuated otherwise.
 * room HF the same way with the HF terms, decay HF and air absorption.
-The voice gets a one-pole low-pass for direct HF and room HF at the HF reference (EAX2: 5 kHz):
-`0x10031000`, |H(f_ref)|² = gain, coefficient quantised to Q15.  DS3DMODE_DISABLE voices have X = 0,
-cone factor 1 and still feed the reverb.
+The voice gets a low-pass for direct HF and room HF at the HF reference (EAX2: 5 kHz): one pole, run twice
+(3D direct: kernel #100, 16 bit; 2D direct and the bus: #99; the sends, out of place: #98), with
+`0x10031000`'s coefficient, |H(f_ref)|² = gain, quantised to Q15 (the sends' `0x1002d860`, not quantised): together
+they have the gain.  DS3DMODE_DISABLE voices have X = 0, cone factor 1 and still feed the reverb; their direct gain
+isn't applied (measured), their filter is, and they go to every speaker at 1.
 
 Verification: `tools/re/gen_eax_gt.py` runs ALchemy's setters, listener conversions, source conversions and the
 coefficient function on random inputs in the emulator; `tests/test_eax.c` matches all of it bit for bit
@@ -520,8 +522,8 @@ The **bug**s in the effects table below are fixed in reAL with the fixes on (`ea
 
 Slot loading: `0x1004ffc0` keeps an already loaded effect of the same type (with its properties); LOADEFFECT
 (`0x1004d470`) then resets the effect's properties for EAX 4 (vtable +4, arg 4), ALLPARAMETERS (`0x1004d3a0`)
-does not, so a reverb created through ALLPARAMETERS keeps zeroed properties (F.E.A.R. reads slot 3 back, gets
-zeros, and its write is rejected for HF reference 0).  The slot lock only matters for the system key (-1,-1)
+does not, so a reverb created through ALLPARAMETERS keeps what was in its memory (F.E.A.R. reads slot 3 back, gets
+zeros, and its write is rejected for HF reference 0; after another reverb: that one's properties, measured).  The slot lock only matters for the system key (-1,-1)
 of slots 0/1; any value is stored for the others.  Slot volume (mB) scales the effect output (`0x1004d540` ->
 slot + 0x50, then the 12 output gains of the slot's bus).
 

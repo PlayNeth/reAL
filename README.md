@@ -166,7 +166,8 @@ reAL fixes what ALchemy gets wrong:
 - **EAX fixes:**
   - EAX 3 reverb panned hard right goes to the right speakers (ALchemy swaps two of its slots, so it lands in the front speaker);
   - setting EAX 3 air absorption back to 0 takes effect;
-  - an EAX 4 reverb loaded through ALLPARAMETERS starts from the default room (ALchemy leaves it all zeros, which breaks F.E.A.R.'s extra reverb slot);
+  - an EAX 4 reverb loaded through ALLPARAMETERS starts from the default room (ALchemy leaves whatever was in its memory, mostly zeros, which breaks F.E.A.R.'s extra reverb slot);
+  - a 3D sound with its 3D turned off plays as a plain stereo one, with all of its EAX (ALchemy plays it in mono on every speaker at once, the subwoofer too, and muffles an occluded one without making it quieter);
   - the flanger's default delay is the SDK's 0.002 s (ALchemy: 0.0002).
 - **EAX 4 effect bugs fixed:**
   - the ring modulator processes both channels;

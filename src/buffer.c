@@ -127,7 +127,7 @@ void rl_buffer_update_gains(rl_buffer *b)
     rl_fpu_leave(cw);
 }
 
-static void route_speakers(rl_buffer *b, BOOL spatial, BOOL use_hrtf, const float pan[2], float level);
+static void route_speakers(rl_buffer *b, BOOL spatial, BOOL everywhere, BOOL use_hrtf, const float pan[2], float level);
 
 static void update_gains(rl_buffer *b)
 {
@@ -137,6 +137,11 @@ static void update_gains(rl_buffer *b)
     BOOL is3d = !b->is_primary && (b->desc.dwFlags & DSBCAPS_CTRL3D) != 0;   /* (the primary's: plain 2D, unpanned) */
     BOOL spatial = is3d && b->src3d.mode != RL_DS3DMODE_DISABLE;
     BOOL use_hrtf = spatial && b->hrtf && dev->hrtf.dirs;
+    /* a 3D buffer with 3D disabled, without the fixes: ALchemy plays it in mono on every speaker there is, the centre and
+     * the subwoofer too, and with EAX takes the treble its occlusion, obstruction or direct path loses but not the level
+     * (measured: tests/spkprobe.c).  With them it plays as a 2D buffer, with all of its EAX; so do a
+     * sink buffer and an A3D source */
+    const BOOL everywhere = is3d && !spatial && !g_cfg.fixes && !b->sink && !b->is_a3d;
     rl_geom geo;
     float pan[2];
     /* an A3D source (a3d.c) has its distance, damping and Doppler worked out already: the listener's factors, which are
@@ -152,8 +157,9 @@ static void update_gains(rl_buffer *b)
     /* two channels, no HRTF data: ALchemy's levels for the direction (its HRTF renderer's, measured: spatial.c).
      * Headphones too: ALchemy renders them with the same filters as stereo speakers (its responses to a click under
      * each speaker configuration have the same levels, delays and offset: tests/levelprobe.c clicks, hrtfprobe).
-     * The equal-power pan above stays for four or more speakers, not measured */
-    if (spatial && !use_hrtf && dev->layout.n <= 2) {
+     * And on four or more speakers for the front pair and the rear one, between which the source is then shared out
+     * (route_speakers; measured: tests/spkprobe.c) */
+    if (spatial && !use_hrtf) {
         float az, el;
         rl_spatial_direction(&dev->listener, &b->src3d, &az, &el);
         rl_spatial_stereo_pan(az, el, b->sink, pan);  /* (a DirectMusic sink buffer: Microsoft's, Windows' levels) */
@@ -244,7 +250,9 @@ static void update_gains(rl_buffer *b)
         const float rate = dev->out_rate ? (float)dev->out_rate : 48000.0f;
         lp_a = b->a3d_alpha > 0.0f ? 1.0f - powf(b->a3d_alpha, 48000.0f / rate) : 1.0f;
     }
+    if (everywhere) direct = 1.0f;
     b->voice.lp_a = lp_a;
+    b->voice.lp_once = b->is_a3d;
     if (!eax4) {
         b->voice.send_lp_a[0] = send_lp_a;
         b->voice.send_gain[0] = send;
@@ -264,16 +272,16 @@ static void update_gains(rl_buffer *b)
     } else {
         b->voice.hrtf = NULL;
     }
-    /* positioned: the mono sum of every channel.  ALchemy plays a stereo 3D buffer that way with 3D disabled too
-     * (tests/levelprobe.c near: both speakers the same, 3.5 dB below the 2D buffer); with the fixes it stays stereo,
-     * as a DirectMusic sink buffer, Microsoft's, does */
-    b->voice.mono3d = spatial ? b->voice.channels >= 2 : is3d && !g_cfg.fixes && !b->sink && b->voice.channels == 2;
+    /* positioned: the mono sum of every channel (ALchemy, of more than two: the first one).  ALchemy plays a stereo 3D
+     * buffer that way with 3D disabled too (tests/levelprobe.c near: both speakers the same, 3.5 dB below the 2D buffer);
+     * with the fixes it stays stereo, as a DirectMusic sink buffer, Microsoft's, does */
+    b->voice.mono3d = !(spatial || everywhere) || b->voice.channels < 2 ? 0 : b->voice.channels > 2 && !g_cfg.fixes ? 2 : 1;
     b->voice.gain[0] = pan[0] * direct * base;
     b->voice.gain[1] = pan[1] * direct * base;
     /* (a fix: a NaN gain would carry into the mix, the reverb and every later block) */
     if (g_cfg.fixes)
         for (int k = 0; k < 2; k++) if (!is_finite(b->voice.gain[k])) b->voice.gain[k] = 0.0f;
-    route_speakers(b, spatial, use_hrtf, pan, direct * base);
+    route_speakers(b, spatial, everywhere, use_hrtf, pan, direct * base);
 }
 
 static void cmss_free(rl_voice *v)
@@ -320,7 +328,7 @@ static void route_cmss(rl_buffer *b)
 }
 
 /* more than two channels on either side: the voice's way onto the speakers (speakers.c) */
-static void route_speakers(rl_buffer *b, BOOL spatial, BOOL use_hrtf, const float pan[2], float level)
+static void route_speakers(rl_buffer *b, BOOL spatial, BOOL everywhere, BOOL use_hrtf, const float pan[2], float level)
 {
     rl_device *dev = b->dev;
     rl_voice *v = &b->voice;
@@ -329,7 +337,7 @@ static void route_speakers(rl_buffer *b, BOOL spatial, BOOL use_hrtf, const floa
     v->route_on = v->mc_on = 0;
     route_cmss(b);
     if (!lay->n) return;
-    if (v->channels > 2 && !spatial) {
+    if (v->channels > 2 && !spatial && !everywhere) {
         /* ALchemy's 2D stream: every channel through the converter, the level applied after it */
         DWORD mask = 0;
         if (b->fmt.Format.wFormatTag == WAVE_FORMAT_EXTENSIBLE) mask = b->fmt.dwChannelMask & 0xfff;
@@ -344,6 +352,13 @@ static void route_speakers(rl_buffer *b, BOOL spatial, BOOL use_hrtf, const floa
         rl_bass_limiter_init(&v->lfe_lim, dev->out_rate ? dev->out_rate : 48000);
         if (was_mc) v->lfe_lim.env = env;
         v->mc_on = 1;
+        v->gain[0] = v->gain[1] = level;
+        return;
+    }
+    if (everywhere && lay->n > 2) {
+        memset(v->rt, 0, sizeof(v->rt));
+        for (uint32_t c = 0; c < lay->n && c < RL_MAXOUT; c++) v->rt[2][c] = 1.0f;
+        v->route_on = 1;
         v->gain[0] = v->gain[1] = level;
         return;
     }

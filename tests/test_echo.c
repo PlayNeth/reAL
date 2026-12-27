@@ -158,8 +158,10 @@ int main(int argc, char **argv)
     play(e, &o, in, out, 8820, 480);
     float g[12];
     rl_speaker_gains3d(RL_LAYOUT_71, 8, 90, 0, 5, g);
+    float pan[2];
+    rl_spatial_stereo_pan(90, 0, 0, pan);
     for (int c = 0; c < 8; c++) {
-        const float want = c == st.idx[0] ? g[0] * 0.0f : c == 1 ? g[1] : 0;
+        const float want = c < 2 ? g[c] * pan[c] : 0;
         if (c < 2) CHECK(fabsf(out[8 * 4420 + c] - want) < 1e-4f, "7.1 channel %d: %g, not %g", c, out[8 * 4420 + c], want);
     }
     CHECK(fabsf(out[8 * 4420 + l71.idx[10]] - g[10]) < 1e-4f && out[8 * 4420 + l71.idx[9]] == 0, "7.1 sides");
@@ -176,10 +178,10 @@ int main(int argc, char **argv)
         rl_echo_set(e, t);
         play(e, &o, in, out, 480, 480);
         rl_speaker_gains3d(RL_LAYOUT_51, 6, 150, 0, t[0].dist, g);
-        const float a = (0.5f + 1) * 0.78539816f, pl = cosf(a) * 1.41421356f;
+        rl_spatial_stereo_pan(150, 0, 0, pan);
         const float *q51 = out + 6 * 58;
-        CHECK(fabsf(q51[l51.idx[4]] - g[4] * pl) < 1e-4f && fabsf(q51[l51.idx[5]] - g[5]) < 1e-4f && fabsf(q51[0] - g[0] * pl) < 1e-4f, "5.1: %g %g, not %g %g",
-              q51[l51.idx[4]], q51[l51.idx[5]], g[4] * pl, g[5]);
+        CHECK(fabsf(q51[l51.idx[4]] - g[4] * pan[0]) < 1e-4f && fabsf(q51[l51.idx[5]] - g[5] * pan[1]) < 1e-4f && fabsf(q51[0] - g[0] * pan[0]) < 1e-4f, "5.1: %g %g, not %g %g",
+              q51[l51.idx[4]], q51[l51.idx[5]], g[4] * pan[0], g[5] * pan[1]);
         rl_echo_free(e);
     }
     /* the damping is for 48 kHz: at 96 the same cut-off */

@@ -123,6 +123,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [A DirectMusic port deactivated (3.2.1)](#a-directmusic-port-deactivated-321)
   - [A port's clock kept to the master clock (3.2.1)](#a-ports-clock-kept-to-the-master-clock-321)
   - [Scripts and the loader's lock, InitAudio, wave files described (3.2.2)](#scripts-and-the-loaders-lock-initaudio-wave-files-described-322)
+  - [ALchemy on four speakers and more, and its treble filter (3.2.2)](#alchemy-on-four-speakers-and-more-and-its-treble-filter-322)
 - [What was agreed to remain](#what-was-agreed-to-remain)
 
 ## Output, mixer and resamplers
@@ -325,8 +326,9 @@ ALchemy's levels for its direction.
   responses to a click have the same levels, 11-sample ear delay and constant offset under either speaker
   configuration; SetSpeakerConfig(DSSPEAKER_HEADPHONE) on the object changes nothing either). Before 1.6.2 reAL
   kept the equal-power pan there, 6 dB louder.
-- Not changed: four or more speakers (the equal-power pair, not measured), HRTF files and `hrtf=builtin`, and 2D
-  buffers. ALchemy's 2D is about 1 dB below Windows' and reAL's; that is not copied.
+- On four or more speakers the front pair and the rear one have these levels too
+  [since 3.2.2](#alchemy-on-four-speakers-and-more-and-its-treble-filter-322).
+- Not changed: HRTF files and `hrtf=builtin`, and 2D buffers. ALchemy's 2D is about 1 dB below Windows' and reAL's; that is not copied.
 - At the listener's own position (head-relative at 0,0,0, how games play a sound "nowhere" through a 3D buffer)
   and inside the minimum distance ALchemy plays as reAL does: a source at the listener as one straight ahead, a
   thousandth of the minimum distance to the right as one to the right (`levelprobe near`, the kit's run7.bat; all
@@ -1991,7 +1993,7 @@ of memory that isn't the object's changes is changed unconditionally; anything e
 - Left as they are, with reasons: CMSS-3D's two biquad chains in SSE lanes (no measurable gain, and -ffast-math lets
   the scalar code round differently); `-ffp-contract=off` for every exact source (the generated code changes,
   though i686 has no FMA); a multichannel 3D buffer in DS3DMODE_DISABLE with EAX gets no HF damping in
-  `mix_inner_mc` (whether ALchemy filters it is unknown); a script's engine freed while another script is calling
+  `mix_inner_mc` (whether ALchemy filters it is unknown; it does, and so does reAL since 3.2.2); a script's engine freed while another script is calling
   into it (garbage collection or a reload during a cross-script call); MCI_WAIT on Wine's mciseq opening the MIDI
   mapper at the hook's depth.
 
@@ -2073,8 +2075,8 @@ isn't the object's changes is changed unconditionally; what a game could see is 
     (7718b784, checking the chunk's end against the RIFF range: DMUS_E_INVALIDOFFSET), and with it every instrument
     using it. SoundFonts converted by `sf2dls.c` end with an INFO list so that theirs don't.
   - With the fixes off, the vocal morpher and the equalizer can give NaN below 44.1 kHz: ALchemy's arithmetic at
-    rates ALchemy never ran at. ALLPARAMETERS' zeroed effect is converted whole (its dirty mask set) with the fixes
-    off: that ALchemy flags it so, rather than keeping the room it had, isn't established (F.E.A.R. would tell).
+    rates ALchemy never ran at. ALLPARAMETERS' zeroed effect was converted whole (its dirty mask set) with the fixes
+    off; ALchemy's sounds as a new reverb ([3.2.2](#alchemy-on-four-speakers-and-more-and-its-treble-filter-322)).
 
 #### 2.4.0: memory and crashes
 
@@ -2390,6 +2392,41 @@ after a stall the music goes on from where it was, in step with everything on th
   describes every segment, style, band, chord map, collection, script, container and audiopath of `tools/sty/cases.py`.
   With `cut` it does the same with the front of each file: a segment, collection, script or audiopath cut short gets
   another answer than Microsoft's in places (mostly S_OK for E_FAIL), which was left so.
+
+### ALchemy on four speakers and more, and its treble filter (3.2.2)
+
+`tests/spkprobe.c` gives a dsound.dll an output of its own, so ALchemy could be measured on quad, 5.1 and 7.1 on a PC with
+two speakers (the kit's run10.bat, ALchemy 2.4.2.1 on Windows 11).
+- **EAX's treble loss was half of ALchemy's, in dB.** ALchemy runs its one-pole low-pass twice, one after the other, on the
+  direct path (0x10072eb0) and on the sends (0x10074120), and works its coefficient out for that: each pass leaves the root
+  of the gain. reAL ran it once, since EAX 2 was added: at the HF reference a sound occluded to -40 dB lost 20. Occlusion,
+  obstruction, exclusion, direct and room HF and air absorption are all heard through it. With two passes a source of pink
+  noise at direct HF -4000 has ALchemy's level within 0.1 dB, in all, below 500 Hz and above 4 kHz. The coefficients had
+  been checked against ALchemy's code, not what they were used in. A3D's damping stays one pole. In the mixer the
+  second pass takes the lanes the first left waiting: no cost to be measured with a send (32 voices, 280 us per 10 ms).
+- **3D on four or more speakers** was as ported from ALchemy's code in how it is shared out: the centre, the LFE, the sides and
+  front against rear agree to 0.1 dB, and so does every 2D buffer of 1 to 8 channels on all three layouts. Within the front
+  pair and the rear one reAL panned with equal power, 5 dB louder ahead, 7 behind, and silent on the far side at 90
+  degrees; ALchemy has its HRTF there as on two speakers. They take the levels measured for stereo now: within 1.9 dB
+  of ALchemy's all around at ear height, and 3.5 above and below. A3D's reflections go the same way.
+- **3D buffers with 3D disabled**, `fixes=false` only: ALchemy plays them in mono at full level on every speaker there is, the
+  centre and the LFE too, and of EAX applies the treble loss but not the level. reAL does the same without the fixes,
+  every measured case within 0.1 dB; with them such a buffer plays as a 2D one, as on Windows, with all of its EAX. One
+  of more than two channels had no treble loss in reAL, and has now.
+- A 3D buffer of more than two channels plays its first channel only in ALchemy; the mean of them all with the fixes.
+- **An EAX 4 reverb loaded by a slot's ALLPARAMETERS** has properties nobody set: they read back as what the effect loaded before
+  had left in that memory, and it sounds as a new reverb. One loaded by LOADEFFECT follows what is set on it as reAL's does,
+  each step within 0.1 dB. With `fixes=false` reAL's unset properties are zeros, as in F.E.A.R.; they were heard from the
+  start, and are now only once one is changed, as ALchemy converts what has changed (by its code: in the run the memory
+  held what was then set, so nothing did). A decay set over zeros gives a reverb that is no number, in ALchemy's own
+  engine too (run in the emulator). With the fixes they are the effect's defaults, as before.
+- An HF filter that comes on while a voice plays goes on from what is heard; it used to start from where it last was, or from
+  silence, a click of its own.
+
+The same run had Microsoft's DirectMusic play on that Windows 11 (10.0.26100). It can't there: CreatePort answers
+E_NOINTERFACE, and collections, scripts and containers can't be made (ERROR_MOD_NOT_FOUND), before any of reAL is in the
+folder. What needs no port answers as under Wine (the primary buffer, styles' and segments' objects), but for newer checks:
+a RIFF form with nothing in it, a segment with no header, and the primary buffer's volume, read back rounded (-590 for -600).
 
 ## What was agreed to remain
 
