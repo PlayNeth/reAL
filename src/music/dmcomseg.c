@@ -429,7 +429,7 @@ static HRESULT WINAPI sgo_getdesc(IDirectMusicObject *i, LPDMUS_OBJECTDESC d) { 
 static HRESULT WINAPI sgo_setdesc(IDirectMusicObject *i, LPDMUS_OBJECTDESC d) { if (sgo(i)->zombie) return S_ZOMBIE_SEG; return rm_desc_set(&sgo(i)->desc, d, TRUE); }
 /* 773136a4: a segment form's descriptor ('DMSG' or 'AASE' chunks), a wave's (what the wave class says of it), a MIDI
  * file's (the class only); the flags start from none */
-static void wave_desc_of(const BYTE *b, DWORD n, DMUS_OBJECTDESC *d);
+static HRESULT wave_parse(IStream *st, DMUS_OBJECTDESC *d);
 static HRESULT WINAPI sgo_parse(IDirectMusicObject *i, LPSTREAM s, LPDMUS_OBJECTDESC d)
 {
     if (sgo(i)->zombie) return S_ZOMBIE_SEG;
@@ -437,12 +437,18 @@ static HRESULT WINAPI sgo_parse(IDirectMusicObject *i, LPSTREAM s, LPDMUS_OBJECT
     if (!d->dwSize) d->dwSize = sizeof(DMUS_OBJECTDESC);                    /* 77313700 */
     else if (d->dwSize < sizeof(DMUS_OBJECTDESC)) return E_INVALIDARG;
     BYTE *b; DWORD n;
+    LARGE_INTEGER at = { .QuadPart = 0 };
+    ULARGE_INTEGER pos = { .QuadPart = 0 };
     d->dwValidData = 0;
+    IStream_Seek(s, at, STREAM_SEEK_CUR, &pos);
     if (!read_stream(s, &b, &n)) return E_FAIL;
     HRESULT hr = S_OK;
     if (n >= 12 && !memcmp(b, "RIFF", 4) && (!memcmp(b + 8, "DMSG", 4) || !memcmp(b + 8, "AASE", 4)))
         rm_desc_from_form(b + 12, n - 12, d);
-    else if (n >= 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WAVE", 4)) wave_desc_of(b, n, d);
+    else if (n >= 12 && !memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WAVE", 4)) {
+        at.QuadPart = (LONGLONG)pos.QuadPart;
+        if (SUCCEEDED(hr = IStream_Seek(s, at, STREAM_SEEK_SET, NULL))) hr = wave_parse(s, d);      /* 7731389f */
+    }
     else if (!dm_is_midi(b, n)) hr = E_FAIL;                                /* 7731375a */
     free(b);
     if (FAILED(hr)) return hr;
@@ -762,6 +768,7 @@ static rm_segment *new_segment(dm_segment *g)
 static rm_wave *wvo(IDirectMusicObject *i) { return impl_from(i, rm_wave, IDirectMusicObject_iface); }
 static rm_wave *wvp(IPersistStream *i) { return impl_from(i, rm_wave, IPersistStream_iface); }
 static IDirectMusicObjectVtbl wvo_vtbl;
+#define WAVE_DESC (DMUS_OBJ_OBJECT | DMUS_OBJ_NAME | DMUS_OBJ_VERSION)      /* what a wave has of a descriptor */
 static HRESULT WINAPI wvo_qi(IDirectMusicObject *i, REFIID riid, void **out)
 {
     rm_wave *w = wvo(i);
@@ -779,52 +786,116 @@ static ULONG WINAPI wvo_release(IDirectMusicObject *i)
     if (!r) { dm_wave_release(w->w); free(w); }
     return r;
 }
-/* 6c782466 */
+/* 6c782466 / 6c782523 */
 static HRESULT WINAPI wvo_getdesc(IDirectMusicObject *i, LPDMUS_OBJECTDESC d)
 {
-    if (!d) return E_POINTER;
-    DWORD sz = d->dwSize;
-    memcpy(d, &wvo(i)->desc, sz < sizeof(*d) ? sz : sizeof(*d));
-    d->dwSize = sz;
+    const DMUS_OBJECTDESC *w = &wvo(i)->desc;
+    if (!d || IsBadReadPtr(d, sizeof(DWORD)) || d->dwSize < sizeof(*d) || IsBadWritePtr(d, d->dwSize)) return E_INVALIDARG;
+    memset(d, 0, sizeof(*d));
+    d->dwSize = sizeof(*d);
+    d->dwValidData = DMUS_OBJ_CLASS | (w->dwValidData & (DMUS_OBJ_LOADED | WAVE_DESC));
+    d->guidClass = RM_CLSID_DirectSoundWave;
+    if (w->dwValidData & DMUS_OBJ_OBJECT) d->guidObject = w->guidObject;
+    if (w->dwValidData & DMUS_OBJ_NAME) memcpy(d->wszName, w->wszName, sizeof(d->wszName));
+    if (w->dwValidData & DMUS_OBJ_VERSION) d->vVersion = w->vVersion;
     return S_OK;
 }
 static HRESULT WINAPI wvo_setdesc(IDirectMusicObject *i, LPDMUS_OBJECTDESC d)
 {
     rm_wave *w = wvo(i);
-    if (!d) return E_POINTER;
-    if (d->dwValidData & DMUS_OBJ_OBJECT) w->desc.guidObject = d->guidObject;
-    if (d->dwValidData & DMUS_OBJ_NAME) memcpy(w->desc.wszName, d->wszName, sizeof(d->wszName));
-    if (d->dwValidData & DMUS_OBJ_VERSION) w->desc.vVersion = d->vVersion;
-    w->desc.dwValidData |= d->dwValidData & (DMUS_OBJ_OBJECT | DMUS_OBJ_NAME | DMUS_OBJ_VERSION);
-    return (d->dwValidData & ~(DMUS_OBJ_OBJECT | DMUS_OBJ_NAME | DMUS_OBJ_VERSION | DMUS_OBJ_CLASS)) ? S_FALSE : S_OK;
+    if (!d || IsBadWritePtr(d, sizeof(*d))) return E_POINTER;
+    if (d->dwSize < sizeof(*d)) return E_INVALIDARG;
+    const DWORD v = d->dwValidData, took = v & (DMUS_OBJ_CLASS | DMUS_OBJ_LOADED | WAVE_DESC);
+    if (v & DMUS_OBJ_OBJECT) w->desc.guidObject = d->guidObject;
+    if (v & DMUS_OBJ_NAME) memcpy(w->desc.wszName, d->wszName, sizeof(d->wszName));
+    if (v & DMUS_OBJ_VERSION) w->desc.vVersion = d->vVersion;
+    w->desc.dwValidData |= v & WAVE_DESC;
+    if (took == v) return S_OK;
+    d->dwValidData = took;
+    return S_FALSE;
 }
-/* what dswave says of a wave file: its guid, name and version */
-static void wave_desc_of(const BYTE *b, DWORD n, DMUS_OBJECTDESC *d)
+
+/* dswave's RIFF reader (6c783c59 / 6c783e53): a stream's chunks one after the other, a level of them inside another.
+ * Only the headers are read and the data stepped over, so a wave whose data is not all there still has its say */
+typedef struct wchunk { DWORD id, size, type; LONG pos; struct wchunk *in; } wchunk;
+typedef struct { IStream *st; wchunk *c; BOOL first; } wriff;
+static void wr_enter(wriff *r, wchunk *c) { memset(c, 0, sizeof(*c)); c->in = r->c; r->c = c; r->first = TRUE; }   /* 6c783c89 */
+static void wr_leave(wriff *r) { r->c = r->c->in; }                                 /* 6c783cb4 (the level's `next` goes on from here) */
+static HRESULT wr_read(wriff *r, void *p, LONG n)                                   /* 6c783e03: no more than the chunk has */
 {
-    dm_wave *w = dm_wave_load(b, n);
-    if (!w) return;
-    if (w->hasguid) { memcpy(&d->guidObject, &w->guid, sizeof(GUID)); d->dwValidData |= DMUS_OBJ_OBJECT; }
-    if (w->name[0]) { MultiByteToWideChar(CP_ACP, 0, w->name, -1, d->wszName, DMUS_MAX_NAME); d->dwValidData |= DMUS_OBJ_NAME; }
-    if (w->hasvers) { d->vVersion.dwVersionMS = w->vers[0]; d->vVersion.dwVersionLS = w->vers[1]; d->dwValidData |= DMUS_OBJ_VERSION; }
-    dm_wave_release(w);
+    if (r->c->pos + n > (LONG)r->c->size) n = (LONG)(r->c->size - (DWORD)r->c->pos);
+    HRESULT hr = n < 0 ? E_FAIL : IStream_Read(r->st, p, (ULONG)n, NULL);
+    if (SUCCEEDED(hr)) r->c->pos += n;
+    return hr;
+}
+static HRESULT wr_skip(wriff *r)                                                    /* 6c783d6a: the rest of the chunk */
+{
+    wchunk *c = r->c, *in = c->in;
+    const LONG size = (LONG)(c->size + (c->size & 1));
+    HRESULT hr = S_OK;
+    if (in) {
+        in->pos = (LONG)((DWORD)in->pos + (DWORD)size + 8);
+        if (in->pos > (LONG)(in->size + (in->size & 1))) hr = DMUS_E_DESCEND_CHUNK_FAIL;
+    }
+    if (c->pos < size) {
+        LARGE_INTEGER d;
+        d.QuadPart = (LONGLONG)size - c->pos;
+        hr = IStream_Seek(r->st, d, STREAM_SEEK_CUR, NULL);
+        /* (the last chunk's end, or its padding, may be missing) */
+        if (FAILED(hr) && (in ? (LONG)in->size >= (LONG)((DWORD)in->pos - 1) : (c->size & 1) != 0)) hr = S_OK;
+    }
+    return hr;
+}
+static BOOL wr_next(wriff *r, HRESULT *hr)                                          /* 6c783e53 */
+{
+    wchunk *c = r->c;
+    if (FAILED(*hr)) { wr_skip(r); return FALSE; }
+    if (r->first) r->first = FALSE;
+    else *hr = wr_skip(r);
+    if (!(c->in ? c->in->pos < (LONG)(c->in->size - 8) : c->pos == 0) || FAILED(*hr)) return FALSE;
+    /* (dswave takes a header read short for the last one over again; here it ends the file) */
+    ULONG got = 0;
+    if (FAILED(*hr = IStream_Read(r->st, c, 8, &got))) return FALSE;
+    if (got < 8) return FALSE;
+    c->pos = 0;
+    if (c->id == FOURCC_RIFF || c->id == FOURCC_LIST) {
+        if (FAILED(*hr = IStream_Read(r->st, &c->type, 4, NULL))) return FALSE;
+        c->pos = 4;
+    }
+    return TRUE;
+}
+/* 6c7825e2: a wave file's guid, name and version, put to what the descriptor has (its class isn't said) */
+static HRESULT wave_parse(IStream *st, DMUS_OBJECTDESC *d)
+{
+    wriff r = { st, NULL, FALSE };
+    wchunk form, c, sub;
+    HRESULT hr = S_OK;
+    wr_enter(&r, &form);
+    if (!wr_next(&r, &hr) || form.type != mmioFOURCC('W', 'A', 'V', 'E')) return DMUS_E_CHUNKNOTFOUND;
+    wr_enter(&r, &c);
+    while (wr_next(&r, &hr)) {
+        if (c.id == mmioFOURCC('g', 'u', 'i', 'd')) {
+            if (SUCCEEDED(hr = wr_read(&r, &d->guidObject, sizeof(GUID)))) d->dwValidData |= DMUS_OBJ_OBJECT;
+        } else if (c.id == mmioFOURCC('v', 'e', 'r', 's')) {
+            if (SUCCEEDED(hr = wr_read(&r, &d->vVersion, 8))) d->dwValidData |= DMUS_OBJ_VERSION;
+        } else if (c.id == FOURCC_LIST && c.type == mmioFOURCC('I', 'N', 'F', 'O')) {
+            wr_enter(&r, &sub);
+            while (wr_next(&r, &hr)) {
+                char name[DMUS_MAX_NAME + 1] = { 0 };
+                if (sub.id != mmioFOURCC('I', 'N', 'A', 'M') || FAILED(hr = wr_read(&r, name, DMUS_MAX_NAME))) continue;
+                name[DMUS_MAX_NAME - 1] = 0;    /* (dswave reads on past 64 characters) */
+                MultiByteToWideChar(CP_ACP, 0, name, -1, d->wszName, DMUS_MAX_NAME);
+                d->dwValidData |= DMUS_OBJ_NAME;
+            }
+            wr_leave(&r);
+        }
+    }
+    return hr;
 }
 static HRESULT WINAPI wvo_parse(IDirectMusicObject *i, LPSTREAM st, LPDMUS_OBJECTDESC d)
 {
-    BYTE *b; DWORD n;
-    if (!st || !d) return E_POINTER;
-    if (!read_stream(st, &b, &n)) return E_FAIL;
-    dm_wave *w = dm_wave_load(b, n);
-    free(b);
-    if (!w) return DMUS_E_UNSUPPORTED_STREAM;
-    memset(d, 0, sizeof(*d));
-    d->dwSize = sizeof(*d);
-    d->dwValidData = DMUS_OBJ_CLASS;
-    d->guidClass = RM_CLSID_DirectSoundWave;
-    if (w->hasguid) { memcpy(&d->guidObject, &w->guid, sizeof(GUID)); d->dwValidData |= DMUS_OBJ_OBJECT; }
-    if (w->name[0]) { MultiByteToWideChar(CP_ACP, 0, w->name, -1, d->wszName, DMUS_MAX_NAME); d->dwValidData |= DMUS_OBJ_NAME; }
-    if (w->hasvers) { d->vVersion.dwVersionMS = w->vers[0]; d->vVersion.dwVersionLS = w->vers[1]; d->dwValidData |= DMUS_OBJ_VERSION; }
-    dm_wave_release(w);
-    return S_OK;
+    if (!st || !d || IsBadWritePtr(d, sizeof(*d))) return E_POINTER;
+    return wave_parse(st, d);
 }
 static IDirectMusicObjectVtbl wvo_vtbl = { wvo_qi, wvo_addref, wvo_release, wvo_getdesc, wvo_setdesc, wvo_parse };
 static HRESULT WINAPI wvp_qi(IPersistStream *i, REFIID r, void **o) { return wvo_qi(&wvp(i)->IDirectMusicObject_iface, r, o); }

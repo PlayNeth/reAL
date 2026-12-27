@@ -394,14 +394,9 @@ static HRESULT WINAPI pf_initaudio(IDirectMusicPerformance8 *i, IDirectMusic **p
     if (FAILED(hr)) return hr;
     p->hadport = TRUE;
     PERF_LOCKED(p, dm_host_set_dx7port(p->host, 0));   /* (InitAudio's port: DMUS_PORTPARAMS8, the audiopath feature) */
-    hand_out_dmusic(p, pdm);
-    if (pds && !*pds) {
-        IDirectSound8 *ds;
-        if (SUCCEEDED(rl_dsound_create(&IID_IDirectSound8, (void **)&ds, TRUE))) {
-            if (SUCCEEDED(IDirectSound8_Initialize(ds, NULL))) { IDirectSound8_SetCooperativeLevel(ds, w ? w : GetDesktopWindow(), DSSCL_PRIORITY); *pds = (IDirectSound *)ds; }
-            else IDirectSound8_Release(ds);
-        }
-    }
+    /* (the application's IDirectMusic held from here, as dmime's 7730f377; one of ours is given out at the end) */
+    IDirectMusic *own = pdm ? *pdm : NULL;
+    hand_out_dmusic(p, own ? &own : NULL);
     p->apstate = 2;
     if (type) {     /* (its failure fails InitAudio, the performance left not set up: dmime's 7730f6a2) */
         IDirectMusicAudioPath *a;
@@ -409,6 +404,15 @@ static HRESULT WINAPI pf_initaudio(IDirectMusicPerformance8 *i, IDirectMusic **p
         if (FAILED(hr)) { pf_closedown(p); return hr; }
         p->defpath = apt(a);
         PERF_LOCKED(p, dm_perf_set_default_audiopath(dm_host_perf(p->host), p->defpath->ap));
+    }
+    /* 7730f5b5: the objects the application asked for, once nothing can fail any more */
+    if (pdm && !*pdm && p->dm) { *pdm = (IDirectMusic *)p->dm; IDirectMusic8_AddRef(p->dm); }
+    if (pds && !*pds) {
+        IDirectSound8 *ds;
+        if (SUCCEEDED(rl_dsound_create(&IID_IDirectSound8, (void **)&ds, TRUE))) {
+            if (SUCCEEDED(IDirectSound8_Initialize(ds, NULL))) { IDirectSound8_SetCooperativeLevel(ds, w ? w : GetDesktopWindow(), DSSCL_PRIORITY); *pds = (IDirectSound *)ds; }
+            else IDirectSound8_Release(ds);
+        }
     }
     /* 7730f5f5: with fInitNow, what was used is written back (all four marked valid) once it has
      * worked, and S_FALSE when something

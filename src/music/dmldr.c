@@ -222,17 +222,78 @@ struct loader {
     lclass *classes;
     WCHAR dir[MAX_PATH];
     BOOL hasdir;
-    CRITICAL_SECTION cs;
+    DWORD owner;                        /* the thread holding the loader's lock (s_ldr) */
     lentry *root, *parent, *garbage;    /* +0x244 the loader itself, +0x248 the object loading, +0x24c let go */
     /* reAL: objects to let go of (or zombie) once the lock is: nothing is called with the lock held but the Load in
      * GetObject (as dmloader does), so whatever a Release or Zombie does (a script's teardown, a container's
      * ReleaseObject, the performance's lock) cannot wait on a thread waiting for this loader */
     int depth;                          /* this lock's holds (by its owner) */
     struct ltrash { struct ltrash *next; IUnknown *u; BOOL zombie; } *trash, **trash_tail;
+    struct { DWORD owner; int depth; lentry *parent; struct ltrash *trash, **trash_tail; } lent;  /* (ldr_lock) */
 };
 static loader *ldo(IDirectMusicLoader8 *i) { return CONTAINING_RECORD(i, loader, IDirectMusicLoader8_iface); }
 
-static void ldr_lock(loader *L) { EnterCriticalSection(&L->cs); L->depth++; }
+/* The loaders' locks: who holds each, under one critical section, with those waiting on one condition.
+ *
+ * GetObject holds its loader's lock over the object's Load, as dmloader does, and a VBScript or JScript script's Load
+ * waits for the scripts' thread, which may be running another script's routine that loads something: with Microsoft's
+ * DLLs each then waits for the other for good. With the fixes the thread waited for may have the lock of the one waiting
+ * for it (rm_ldr_wait_begin): that one stands still in its Load until the other is done, as if it had made the calls
+ * itself. What is loaded then belongs to the loader, not to the object whose Load stands still. */
+static struct { CRITICAL_SECTION cs; CONDITION_VARIABLE cv; ldr_wait *waits; } s_ldr;
+static INIT_ONCE s_ldr_once = INIT_ONCE_STATIC_INIT;
+static BOOL CALLBACK ldr_locks_init(INIT_ONCE *o, void *p, void **c)
+{
+    InitializeCriticalSection(&s_ldr.cs);
+    InitializeConditionVariable(&s_ldr.cv);
+    return TRUE;
+}
+static void ldr_locks_enter(void)
+{
+    InitOnceExecuteOnce(&s_ldr_once, ldr_locks_init, NULL, NULL);
+    EnterCriticalSection(&s_ldr.cs);
+}
+void rm_ldr_wait_begin(ldr_wait *w, DWORD on)
+{
+    w->who = 0;
+    if (!ldr_fixes()) return;
+    ldr_locks_enter();
+    w->who = GetCurrentThreadId(); w->on = on;
+    w->next = s_ldr.waits; s_ldr.waits = w;
+    LeaveCriticalSection(&s_ldr.cs);
+    WakeAllConditionVariable(&s_ldr.cv);        /* (`on` may be waiting for a lock of this thread's already) */
+}
+void rm_ldr_wait_end(ldr_wait *w)
+{
+    if (!w->who) return;
+    ldr_locks_enter();
+    ldr_wait **pp = &s_ldr.waits;
+    while (*pp && *pp != w) pp = &(*pp)->next;
+    if (*pp) *pp = w->next;
+    LeaveCriticalSection(&s_ldr.cs);
+}
+static BOOL ldr_waits_for(DWORD who, DWORD on)
+{
+    for (const ldr_wait *w = s_ldr.waits; w; w = w->next) if (w->who == who && w->on == on) return TRUE;
+    return FALSE;
+}
+static void ldr_lock(loader *L)
+{
+    const DWORD me = GetCurrentThreadId();
+    ldr_locks_enter();
+    while (L->owner && L->owner != me) {
+        if (!L->lent.owner && ldr_waits_for(L->owner, me)) {
+            L->lent.owner = L->owner; L->lent.depth = L->depth; L->lent.parent = L->parent;
+            L->lent.trash = L->trash; L->lent.trash_tail = L->trash ? L->trash_tail : NULL;
+            L->depth = 0; L->parent = L->root; L->trash = NULL; L->trash_tail = &L->trash;
+            break;
+        }
+        SleepConditionVariableCS(&s_ldr.cv, &s_ldr.cs, INFINITE);
+    }
+    L->owner = me;
+    L->depth++;
+    LeaveCriticalSection(&s_ldr.cs);
+}
 static void trash_run(struct ltrash *t)
 {
     while (t) {
@@ -252,8 +313,19 @@ static void trash_run(struct ltrash *t)
 static void ldr_unlock(loader *L)
 {
     struct ltrash *t = NULL;
-    if (--L->depth == 0 && L->trash) { t = L->trash; L->trash = NULL; L->trash_tail = &L->trash; }
-    LeaveCriticalSection(&L->cs);
+    BOOL freed = FALSE;
+    ldr_locks_enter();
+    if (--L->depth == 0) {
+        t = L->trash; L->trash = NULL; L->trash_tail = &L->trash;
+        L->owner = L->lent.owner;
+        if (L->owner) {                 /* (back to the one that stands still) */
+            L->depth = L->lent.depth; L->parent = L->lent.parent;
+            if (L->lent.trash) { L->trash = L->lent.trash; L->trash_tail = L->lent.trash_tail; }
+            L->lent.owner = 0;
+        } else freed = TRUE;
+    }
+    LeaveCriticalSection(&s_ldr.cs);
+    if (freed) WakeAllConditionVariable(&s_ldr.cv);
     trash_run(t);
 }
 /* an object reference let go of (zombied first) once the lock is (now without a loader, or out of memory) */
@@ -979,7 +1051,6 @@ static void ldr_destroy(loader *L)              /* 77382d51 */
     while (L->classes) { lclass *c = L->classes; L->classes = c->next; class_free(c); }
     while (L->garbage) { lentry *e = L->garbage; L->garbage = e->next; entry_free(NULL, e); }
     entry_free(NULL, L->root);
-    DeleteCriticalSection(&L->cs);
     free(L);
 }
 static void ldr_addref_p(loader *L) { InterlockedIncrement(&L->pref); }
@@ -1127,7 +1198,7 @@ static HRESULT WINAPI ldr_setobject(IDirectMusicLoader8 *i, DMUS_OBJECTDESC *des
     if (SUCCEEDED(hr) && SUCCEEDED(hr = class_find_or_add(c, &D, &e))) {
         if (D.valid & LOCATION) e->d.valid &= ~(DMUS_OBJ_FILENAME | DMUS_OBJ_FULLPATH | DMUS_OBJ_MEMORY | DMUS_OBJ_STREAM);
         ld_merge(&e->d, &D);
-        if (e->d.valid & LOCATION) entry_describe(e);
+        if (e->d.valid & LOCATION) hr = entry_describe(e);      /* 77382227: what the object says of it */
         ld_to_desc(&e->d, desc);
     }
     if (st) {
@@ -1247,6 +1318,8 @@ static HRESULT class_scan(lclass *c, const WCHAR *ext)
                 } else {
                     ld_copy(&e->d, &D);
                     e->d.fsize = D.fsize;
+                    /* (a wave doesn't say its class, and dmloader's entry then has none to be loaded as: 77384f72) */
+                    if (!(e->d.valid & DMUS_OBJ_CLASS) && ldr_fixes()) { e->d.cls = c->d.cls; e->d.valid |= DMUS_OBJ_CLASS; }
                 }
             }
         }
@@ -1536,7 +1609,6 @@ HRESULT rm_loader_create(REFIID riid, void **out)
     L->ref = 1;
     L->pref = L->apphold = 1;
     L->defcache = TRUE;
-    InitializeCriticalSection(&L->cs);
     L->trash_tail = &L->trash;
     const char *gm = dm_gm_dls_path();
     if (gm && gm[0]) {

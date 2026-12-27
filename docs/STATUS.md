@@ -15,7 +15,7 @@ Ground rules carried through the project:
   `/usr/share/sounds/sf2/default-GM.sf2` or `FluidR3_GM.sf2` (Debian, Ubuntu). It is read whole and converted, so
   a large one (FluidR3_GM is about 140 MB) takes a moment and that much memory.
 
-The version is 3.2.1. The other documents:
+The version is 3.2.2. The other documents:
 - [HISTORY.md](HISTORY.md): what was found, measured and changed in each part, and in the audits and releases.
 - [TESTING.md](TESTING.md): how to run each test and what it needs.
 - [alchemy-re-notes.md](alchemy-re-notes.md), [dmstyle_notes.md](dmstyle_notes.md),
@@ -131,6 +131,8 @@ open:
   - An application's own source or master clock on the sink is
     [held but not used](HISTORY.md#the-sink-stage-and-idirectsoundconnect), and CreateSoundBufferFromConfig refuses
     everything.
+  - SetObject and ParseDescriptor of a file cut short answer S_OK in places where Microsoft's
+    [refuse it](HISTORY.md#scripts-and-the-loaders-lock-initaudio-wave-files-described-322).
   - Two cases of tracks played on their own call rand() in
     [another order](HISTORY.md#track-objects-on-their-own) than dmstyle.
 - The configurator has [no database of known games](HISTORY.md#not-in-the-configurator-yet), does not write

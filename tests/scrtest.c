@@ -8,7 +8,9 @@
  *   scrtest <dir> ole      VBScript and JScript
  *   scrtest <dir> track    the 'scripttrack' case: segments with a script track
  *   scrtest <dir> cycle    the 'scriptcycle' case, reAL's own (Microsoft's loader reads freed memory there): a script that
- *                          fails to load after its content, a segment calling it; then the cache cleared */
+ *                          fails to load after its content, a segment calling it; then the cache cleared
+ *   scrtest <dir> lockup   a VBScript routine loading things while another thread loads VBScript scripts, with the same
+ *                          loader: neither is to wait for the other for good */
 #define COBJMACROS
 #include <windows.h>
 #include <dmusici.h>
@@ -1011,6 +1013,54 @@ static void cycletest(void)
     printf(bad ? "cycle FAILED\n" : "cycle ok\n");
 }
 
+static volatile LONG s_loads, s_stop;
+static DWORD WINAPI loads_scripts(LPVOID arg)
+{
+    CoInitialize(NULL);
+    while (!s_stop) {
+        DWORD n;
+        HRESULT hr;
+        BYTE *b = make_script("Dim A\nSub X\n  A = 1\nEnd Sub\n", L"VBScript", &n);
+        IDirectMusicScript *s = load_mem(b, n, &hr);
+        if (!s) { printf("a script's load %08lx\n", hr); break; }
+        IDirectMusicLoader8_ReleaseObjectByUnknown(loader, (IUnknown *)s);
+        IDirectMusicScript_Release(s);          /* (b kept, as script_init does) */
+        InterlockedIncrement(&s_loads);
+    }
+    CoUninitialize();
+    return 0;
+}
+static DWORD WINAPI lockup_watch(LPVOID arg)
+{
+    Sleep(30000);
+    printf("lockup FAILED: stuck after %ld loads\n", (long)s_loads);
+    ExitProcess(3);
+    return 0;
+}
+static void lockup(void)
+{
+    HRESULT hr;
+    DMUS_SCRIPT_ERRORINFO e;
+    IDirectMusicScript *s = load_file(L"vbload.spt", &hr);
+    if (!s) { printf("vbload.spt %08lx\n", hr); return; }
+    einit(&e);
+    hr = IDirectMusicScript_Init(s, (IDirectMusicPerformance *)perf, &e);
+    if (FAILED(hr)) { printf("init %08lx\n", hr); perr(&e); return; }
+    CreateThread(NULL, 0, lockup_watch, NULL, 0, NULL);
+    HANDLE t = CreateThread(NULL, 0, loads_scripts, NULL, 0, NULL);
+    int calls = 0;
+    while (s_loads < 300 && WaitForSingleObject(t, 0) == WAIT_TIMEOUT) {
+        einit(&e);
+        hr = IDirectMusicScript_CallRoutine(s, L"Go", &e);
+        if (FAILED(hr)) { printf("Go %08lx\n", hr); perr(&e); break; }
+        calls++;
+    }
+    s_stop = 1;
+    WaitForSingleObject(t, INFINITE);
+    IDirectMusicScript_Release(s);
+    printf(s_loads >= 300 && calls ? "lockup ok\n" : "lockup FAILED: %ld loads, %d calls\n", (long)s_loads, calls);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) { printf("scrtest <dir> lang|files\n"); return 1; }
@@ -1042,6 +1092,7 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[2], "ole")) oletest();
     else if (!strcmp(argv[2], "track")) tracktest();
     else if (!strcmp(argv[2], "cycle")) cycletest();
+    else if (!strcmp(argv[2], "lockup")) lockup();
     IDirectMusicLoader8_Release(loader);
     IDirectMusicPerformance8_CloseDown(perf);
     IDirectMusicPerformance8_Release(perf);

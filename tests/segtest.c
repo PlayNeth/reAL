@@ -5,6 +5,11 @@
  *   segtest load      Load of forms with and without a header, an unknown form, a short stream, bad track headers,
  *                     an unknown track class; a graph set before a Load; GetAudioPathConfig
  *   segtest desc      ParseDescriptor of the same kinds of data
+ *   segtest wave      what is said of wave files, whole and cut short: the wave's and the segment's ParseDescriptor,
+ *                     the loader's SetObject and EnumObject; the wave object's own descriptor
+ *   segtest objects <dir> [cut]  SetObject of every file there, as the class its form is of and as a segment; with
+ *                     "cut" also of the front of each (reDM takes some files cut short that Microsoft's refuses)
+ *   segtest init      what InitAudio gives out when it fails and when it works
  *   segtest zombie <dir>  two segments referring to each other (cases.py zombie), let go of by the loader and
  *                     collected, then zombied as the loader does it: what each method answers (77313061) */
 #define COBJMACROS
@@ -320,6 +325,217 @@ static void desc(void)
         IDirectMusicSegment8_Release(s);
     }
 }
+/* wave files in pieces: which chunks, in this order, and what is missing at the end */
+static const struct { const char *what, *chunks; int cut, form; } waves[] = {
+    { "whole", "fdnv", 0, 0 }, { "descriptor first", "gnvfd", 0, 0 }, { "header only", "gnvf", 0, 0 },
+    { "no fmt", "gnvd", 0, 0 }, { "nothing inside", "", 0, 0 }, { "descriptor after a data cut short", "gfdnv", 60, 0 },
+    { "data cut short", "gnvfd", 100, 0 }, { "data all missing", "gnvfd", 400, 0 }, { "a header cut short", "gnvfd", 404, 0 },
+    { "a format nobody has", "gnvxd", 0, 0 }, { "short guid", "sfdn", 0, 0 }, { "long name", "gLfd", 0, 0 },
+    { "two names", "gnNfd", 0, 0 }, { "odd data", "gfon", 0, 0 }, { "odd data last", "gnfo", 1, 0 },
+    { "form too small", "gnvfd", 0, 1 }, { "form too large", "gnvfd", 0, 2 }, { "another form", "gnvfd", 0, 3 },
+    { "a name past its list", "gPfd", 0, 0 }, { "three bytes", "", 9, 0 }, { "a chunk past the file", "gnfhv", 0, 0 },
+};
+static void make_wave(buf *f, int k)
+{
+    static const BYTE sound[400];
+    static const GUID id = { 0x8f6d1a10, 0x2000, 0x4000, { 0x80, 0, 0, 0, 0, 0, 0, 1 } };
+    static const DWORD vers[2] = { 0x00010002, 0x00030004 };
+    WAVEFORMATEX w = { WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0 };
+    char name[101];
+    f->n = 0;
+    DWORD r = open_ck(f, "RIFF", waves[k].form == 3 ? "AVI " : "WAVE"), l;
+    for (const char *c = waves[k].chunks; *c; c++) switch (*c) {
+    case 'f': ck(f, "fmt ", &w, 18); break;
+    case 'x': w.wFormatTag = 0x7777; ck(f, "fmt ", &w, 18); break;
+    case 'd': ck(f, "data", sound, 400); break;
+    case 'o': ck(f, "data", sound, 399); break;
+    case 'g': ck(f, "guid", &id, 16); break;
+    case 's': ck(f, "guid", &id, 8); break;
+    case 'v': ck(f, "vers", vers, 8); break;
+    case 'n': case 'N':
+        l = open_ck(f, "LIST", "INFO");
+        ck(f, "ICMT", "comment", 8);
+        if (*c == 'n') ck(f, "INAM", "a wave", 7); else ck(f, "INAM", "its other name", 15);
+        close_ck(f, l);
+        break;
+    case 'L':
+        l = open_ck(f, "LIST", "INFO");
+        memset(name, 'n', 60); name[60] = 0;
+        ck(f, "INAM", name, 61);
+        close_ck(f, l);
+        break;
+    case 'P':
+        l = open_ck(f, "LIST", "INFO");
+        ck(f, "INAM", "a wave", 7);
+        close_ck(f, l);
+        { DWORD big = 40; memcpy(f->b + l + 4, &big, 4); }
+        break;
+    case 'h': { DWORD big = 100000; put(f, "junk", 4); put(f, &big, 4); break; }
+    }
+    close_ck(f, r);
+    if (waves[k].form == 1 || waves[k].form == 2) {
+        DWORD n = waves[k].form == 1 ? 100 : 100000;
+        memcpy(f->b + 4, &n, 4);
+    }
+    f->n -= (DWORD)waves[k].cut < f->n ? (DWORD)waves[k].cut : 0;
+}
+static void pd(const char *what, HRESULT hr, const DMUS_OBJECTDESC *d)
+{
+    printf("  %s: %08lx size %lu valid %lx name '%ls' version %lx.%lx guid %08lx class %08lx\n", what, hr, d->dwSize,
+           d->dwValidData, d->wszName, d->vVersion.dwVersionMS, d->vVersion.dwVersionLS, d->guidObject.Data1, d->guidClass.Data1);
+}
+static void wave(void)
+{
+    static const GUID clsWave = { 0x8a667154, 0xf9cb, 0x11d2, { 0xad, 0x8a, 0x00, 0x60, 0xb0, 0x57, 0x5a, 0xbc } };
+    buf f;
+    DMUS_OBJECTDESC d;
+    IDirectMusicObject *w = NULL, *g = NULL;
+    IDirectMusicSegment8 *s = newseg();
+    HRESULT hr = CoCreateInstance(&clsWave, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicObject, (void **)&w);
+    IDirectMusicSegment8_QueryInterface(s, &IID_IDirectMusicObject, (void **)&g);
+    if (!w || !g) { printf("no wave object %08lx\n", hr); return; }
+    for (int k = 0; k < (int)(sizeof(waves) / sizeof(*waves)); k++) {
+        make_wave(&f, k);
+        printf("%s (%lu bytes)\n", waves[k].what, f.n);
+        for (int o = 0; o < 2; o++) {
+            IStream *st = stream_of(&f);
+            memset(&d, 0, sizeof(d));
+            d.dwSize = sizeof(d);
+            if (!o) d.dwValidData = DMUS_OBJ_URL;
+            hr = IDirectMusicObject_ParseDescriptor(o ? g : w, st, &d);
+            pd(o ? "segment" : "wave", hr, &d);
+            IStream_Release(st);
+        }
+        for (int o = 0; o < 2; o++) {
+            IDirectMusicLoader8 *l = NULL;
+            CoCreateInstance(&CLSID_DirectMusicLoader, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicLoader8, (void **)&l);
+            if (!l) continue;
+            memset(&d, 0, sizeof(d));
+            d.dwSize = sizeof(d);
+            d.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY;
+            d.guidClass = o ? CLSID_DirectMusicSegment : clsWave;
+            d.pbMemData = f.b;
+            d.llMemLength = f.n;
+            hr = IDirectMusicLoader8_SetObject(l, &d);
+            pd(o ? "SetObject, a segment" : "SetObject", hr, &d);
+            memset(&d, 0, sizeof(d));
+            d.dwSize = sizeof(d);
+            hr = IDirectMusicLoader8_EnumObject(l, o ? &CLSID_DirectMusicSegment : &clsWave, 0, &d);
+            pd("EnumObject", hr, &d);
+            IDirectMusicLoader8_Release(l);
+        }
+    }
+    memset(&d, 0xcc, sizeof(d));
+    d.dwSize = 0;
+    printf("GetDescriptor, dwSize 0: %08lx\n", IDirectMusicObject_GetDescriptor(w, &d));
+    d.dwSize = 100;
+    printf("GetDescriptor, dwSize 100: %08lx\n", IDirectMusicObject_GetDescriptor(w, &d));
+    printf("GetDescriptor(NULL) %08lx\n", IDirectMusicObject_GetDescriptor(w, NULL));
+    d.dwSize = sizeof(d);
+    hr = IDirectMusicObject_GetDescriptor(w, &d);
+    pd("new wave", hr, &d);
+    memset(&d, 0, sizeof(d));
+    d.dwSize = sizeof(d);
+    d.dwValidData = DMUS_OBJ_NAME | DMUS_OBJ_CATEGORY | DMUS_OBJ_LOADED | DMUS_OBJ_CLASS;
+    lstrcpyW(d.wszName, L"given");
+    hr = IDirectMusicObject_SetDescriptor(w, &d);
+    pd("SetDescriptor, a category too", hr, &d);
+    d.dwValidData = DMUS_OBJ_OBJECT | DMUS_OBJ_VERSION;
+    d.guidObject.Data1 = 0x1234; d.vVersion.dwVersionMS = 5;
+    pd("SetDescriptor", IDirectMusicObject_SetDescriptor(w, &d), &d);
+    d.dwSize = 100;
+    printf("SetDescriptor, dwSize 100: %08lx\n", IDirectMusicObject_SetDescriptor(w, &d));
+    printf("SetDescriptor(NULL) %08lx\n", IDirectMusicObject_SetDescriptor(w, NULL));
+    d.dwSize = sizeof(d);
+    hr = IDirectMusicObject_GetDescriptor(w, &d);
+    pd("after", hr, &d);
+    IDirectMusicObject_Release(g);
+    IDirectMusicSegment8_Release(s);
+    IDirectMusicObject_Release(w);
+}
+static int by_name(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static void objects(const char *dir, int cut)
+{
+    static const struct { char form[5]; GUID cls; } forms[] = {
+        { "DMSG", { 0xd2ac2882, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } } },
+        { "DMST", { 0xd2ac288a, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } } },
+        { "DMPR", { 0xd2ac288f, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } } },
+        { "DMBD", { 0x79ba9e00, 0xb6ee, 0x11d1, { 0x86, 0xbe, 0x00, 0xc0, 0x4f, 0xbf, 0x8f, 0xef } } },
+        { "DLS ", { 0x480ff4b0, 0x28b2, 0x11d1, { 0xbe, 0xf7, 0x00, 0xc0, 0x4f, 0xbf, 0x8f, 0xef } } },
+        { "DMTG", { 0xd2ac2884, 0xb39b, 0x11d1, { 0x87, 0x04, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xbd } } },
+        { "DMSC", { 0x810b5013, 0xe88d, 0x11d2, { 0x8b, 0xc1, 0x00, 0x60, 0x08, 0x93, 0xb1, 0xb6 } } },
+        { "DMCN", { 0x9301e380, 0x1f22, 0x11d3, { 0x82, 0x26, 0xd2, 0xfa, 0x76, 0x25, 0x5d, 0x47 } } },
+        { "DMAP", { 0xee0b9ca0, 0xa81e, 0x11d3, { 0x9b, 0xd1, 0x00, 0x80, 0xc7, 0x15, 0x0a, 0x74 } } },
+        { "WAVE", { 0x8a667154, 0xf9cb, 0x11d2, { 0xad, 0x8a, 0x00, 0x60, 0xb0, 0x57, 0x5a, 0xbc } } },
+    };
+    static char *names[4096];
+    char pat[MAX_PATH];
+    int n = 0;
+    WIN32_FIND_DATAA fd;
+    snprintf(pat, sizeof(pat), "%s\\*", dir);
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h == INVALID_HANDLE_VALUE) { printf("no files\n"); return; }
+    do if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && n < 4096) names[n++] = strdup(fd.cFileName); while (FindNextFileA(h, &fd));
+    FindClose(h);
+    qsort(names, (size_t)n, sizeof(*names), by_name);
+    for (int k = 0; k < n; k++) {
+        BYTE hd[12] = { 0 };
+        snprintf(pat, sizeof(pat), "%s\\%s", dir, names[k]);
+        FILE *f = fopen(pat, "rb");
+        if (!f) continue;
+        size_t got = fread(hd, 1, 12, f);
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        int c = -1;
+        for (int j = 0; j < (int)(sizeof(forms) / sizeof(*forms)); j++) if (got == 12 && !memcmp(hd, "RIFF", 4) && !memcmp(hd + 8, forms[j].form, 4)) c = j;
+        if (c < 0 && memcmp(hd, "MThd", 4)) { fclose(f); continue; }
+        BYTE *b = malloc((size_t)size + 1);
+        fseek(f, 0, SEEK_SET);
+        size = (long)fread(b, 1, (size_t)size, f);
+        fclose(f);
+        printf("%s\n", names[k]);
+        /* the whole file, the front of it, and a few that stop in its first chunks */
+        const long cuts[] = { size, size * 3 / 4, size / 2, 200, 100, 60, 30, 16 };
+        for (int j = 0; j < (cut ? 8 : 1); j++) for (int o = 0; o < 2; o++) {
+            IDirectMusicLoader8 *l = NULL;
+            DMUS_OBJECTDESC d;
+            if ((j && cuts[j] >= size) || (o && c == 0) || (!o && c < 0)) continue;
+            CoCreateInstance(&CLSID_DirectMusicLoader, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicLoader8, (void **)&l);
+            if (!l) continue;
+            memset(&d, 0, sizeof(d));
+            d.dwSize = sizeof(d);
+            d.dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY;
+            d.guidClass = o ? CLSID_DirectMusicSegment : forms[c].cls;
+            d.pbMemData = b;
+            d.llMemLength = cuts[j];
+            HRESULT hr = IDirectMusicLoader8_SetObject(l, &d);
+            printf(" %ld bytes%s", cuts[j], o ? " as a segment" : "");
+            pd("", hr, &d);
+            IDirectMusicLoader8_Release(l);
+        }
+        free(b);
+    }
+}
+static void init(void)
+{
+    static const DWORD types[] = { 0x7777, 0, DMUS_APATH_DYNAMIC_STEREO };
+    for (size_t k = 0; k < sizeof(types) / sizeof(*types); k++) {
+        IDirectMusicPerformance8 *p = NULL;
+        CoCreateInstance(&CLSID_DirectMusicPerformance, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicPerformance8, (void **)&p);
+        IDirectMusic *dm = NULL;
+        IDirectSound *ds = NULL;
+        HRESULT hr = IDirectMusicPerformance8_InitAudio(p, &dm, &ds, NULL, types[k], 16, DMUS_AUDIOF_ALL, NULL);
+        printf("InitAudio, path type %lx: %08lx, IDirectMusic %s, IDirectSound %s\n", types[k], hr, dm ? "given" : "null", ds ? "given" : "null");
+        if (FAILED(hr)) {       /* (and again after that) */
+            hr = IDirectMusicPerformance8_InitAudio(p, &dm, &ds, NULL, DMUS_APATH_DYNAMIC_STEREO, 16, DMUS_AUDIOF_ALL, NULL);
+            printf("  then DYNAMIC_STEREO: %08lx, IDirectMusic %s, IDirectSound %s\n", hr, dm ? "given" : "null", ds ? "given" : "null");
+        }
+        IDirectMusicPerformance8_CloseDown(p);
+        IDirectMusicPerformance8_Release(p);
+        if (dm) IDirectMusic_Release(dm);
+        if (ds) IDirectSound_Release(ds);
+    }
+}
 static void zombie(const char *dir)
 {
     IDirectMusicLoader8 *l = NULL;
@@ -414,6 +630,9 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "clone")) clone();
     else if (!strcmp(argv[1], "load")) load();
     else if (!strcmp(argv[1], "desc")) desc();
+    else if (!strcmp(argv[1], "wave")) wave();
+    else if (!strcmp(argv[1], "init")) init();
+    else if (!strcmp(argv[1], "objects")) objects(argc > 2 ? argv[2] : ".", argc > 3);
     else if (!strcmp(argv[1], "zombie")) zombie(argc > 2 ? argv[2] : ".");
     printf("done\n");
     return 0;

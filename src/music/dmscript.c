@@ -1209,7 +1209,7 @@ static HRESULT mgr_enum_do(manager *m, int routines, DWORD idx, WCHAR *name, UIN
 
 /* ---------------------------------------------------------------- the scripts' thread (00412918: one for every
  * script of an Active Scripting engine, COM initialized, running what the scripts are asked one call at a time) */
-typedef struct wjob { struct wjob *next; void (*fn)(void *); void *arg; HANDLE done; } wjob;
+typedef struct wjob { struct wjob *next; void (*fn)(void *); void *arg; HANDLE done; ldr_wait w; } wjob;
 static struct { HANDLE thread, wake; DWORD tid; CRITICAL_SECTION cs; wjob *head; HRESULT co; } s_worker;
 static INIT_ONCE s_worker_once = INIT_ONCE_STATIC_INIT;
 static unsigned __stdcall worker_main(void *arg)            /* 00410bac */
@@ -1224,6 +1224,7 @@ static unsigned __stdcall worker_main(void *arg)            /* 00410bac */
         while (j) {
             wjob *n = j->next;
             j->fn(j->arg);
+            rm_ldr_wait_end(&j->w);     /* (here: the next job must not take this one's caller for still waiting) */
             SetEvent(j->done);
             j = n;
         }
@@ -1246,8 +1247,9 @@ static HRESULT worker_run(void (*fn)(void *), void *arg)
     InitOnceExecuteOnce(&s_worker_once, worker_start, NULL, NULL);
     if (!s_worker.thread) return E_FAIL;
     if (GetCurrentThreadId() == s_worker.tid) { fn(arg); return S_OK; }
-    wjob j = { NULL, fn, arg, CreateEventA(NULL, FALSE, FALSE, NULL) };
+    wjob j = { .fn = fn, .arg = arg, .done = CreateEventA(NULL, FALSE, FALSE, NULL) };
     if (!j.done) return E_OUTOFMEMORY;
+    rm_ldr_wait_begin(&j.w, s_worker.tid);      /* (a script's Load has its loader's lock, which another's routine may want) */
     EnterCriticalSection(&s_worker.cs);
     j.next = s_worker.head;
     s_worker.head = &j;

@@ -674,6 +674,9 @@ End Sub
     files['rterr.spt'] = script('8f6d1a10-1500-4000-8000-000000000031', 'rterr', "Dim A\nSub X\n  A = 1\n  A = A \\ 0\nEnd Sub\nSub Y\n  X\nEnd Sub\n")
     files['nosrc.spt'] = script(None, None, None)
     files['vbs.spt'] = script(None, 'vbs', "Sub X\nEnd Sub\n", lang='VBScript')
+    files['vbload.spt'] = script('8f6d1a10-1500-4000-8000-000000000032', 'vbload',
+                                 "Dim N\nSub Go\n  For I = 1 To 300\n    Lazy.Load\n    N = N + 1\n  Next\nEnd Sub\n", items[1:2],
+                                 lang='VBScript')
     files['nolang.spt'] = script(None, 'nolang', "Sub X\nEnd Sub\n", lang='NoSuchLanguage')
     return files
 

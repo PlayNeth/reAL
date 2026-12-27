@@ -122,6 +122,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [3.2.0: the whole code gone through again](#320-the-whole-code-gone-through-again)
   - [A DirectMusic port deactivated (3.2.1)](#a-directmusic-port-deactivated-321)
   - [A port's clock kept to the master clock (3.2.1)](#a-ports-clock-kept-to-the-master-clock-321)
+  - [Scripts and the loader's lock, InitAudio, wave files described (3.2.2)](#scripts-and-the-loaders-lock-initaudio-wave-files-described-322)
 - [What was agreed to remain](#what-was-agreed-to-remain)
 
 ## Output, mixer and resamplers
@@ -2367,6 +2368,28 @@ clock's time and not the processor's.
 
 As before, the master clock is the oldest performance's own, which follows the output, where Microsoft's is the processor's:
 after a stall the music goes on from where it was, in step with everything on that clock.
+
+### Scripts and the loader's lock, InitAudio, wave files described (3.2.2)
+
+- **A freeze**: GetObject holds the loader's lock over the object's Load, and loading a script of VBScript or JScript waits
+  for the one thread such scripts run on. When that thread was in another script's routine that loaded something with the
+  same loader, each waited for the other for good. `scrtest <dir> lockup` (one thread loading scripts, a routine loading a
+  segment) froze reDM and Microsoft's DLLs alike, in some runs of each. With the fixes the scripts' thread may have the
+  lock of the thread that waits for it (dmldr.c, `ldr_lock`), as if that one had made the calls itself: the test, run by
+  `tests/dsreg.sh`, goes through every time. AudioVBScript's scripts run on the caller's thread and never froze.
+- InitAudio gives out the IDirectMusic and IDirectSound it made at the very end, as dmime's (7730f5b5). reDM gave them out
+  before the default audiopath was made, and left them with the application when that failed.
+- What a wave file is (IDirectMusicObject::ParseDescriptor, dswave 6c7825e2) is read from its chunks' headers, the data
+  stepped over. reDM decoded the whole file for it, so a wave of a format with no codec, without its data or cut short was
+  refused, by the segment's ParseDescriptor and the loader's SetObject and ScanDirectory too. The wave object's
+  GetDescriptor and SetDescriptor check their arguments and answer as dswave's (6c782466, 6c782523).
+- The loader's SetObject answers what the object said of the file (77382227); reDM answered S_OK whatever it was.
+  A wave found again by ScanDirectory keeps its class, with the fixes: a wave doesn't say it, and dmloader's entry then has
+  none to be loaded as (77384f72).
+- `segtest wave`, `init` and `objects <dir>` compare these with Microsoft's: 157, 5 and 296 lines, all the same; the last
+  describes every segment, style, band, chord map, collection, script, container and audiopath of `tools/sty/cases.py`.
+  With `cut` it does the same with the front of each file: a segment, collection, script or audiopath cut short gets
+  another answer than Microsoft's in places (mostly S_OK for E_FAIL), which was left so.
 
 ## What was agreed to remain
 

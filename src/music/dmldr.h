@@ -6,6 +6,12 @@
 #include <windows.h>
 #include <dmusici.h>
 
+/* a thread about to wait for another (`on`) to do something for it, which the other may need a lock of this one's loaders
+ * for (dmldr.c, ldr_lock; nothing without the fixes). The other ends it, before it lets this one go on */
+typedef struct ldr_wait { struct ldr_wait *next; DWORD who, on; } ldr_wait;
+void rm_ldr_wait_begin(ldr_wait *w, DWORD on);
+void rm_ldr_wait_end(ldr_wait *w);
+
 HRESULT rm_loader_create(REFIID riid, void **out);
 HRESULT rm_container_create(REFIID riid, void **out);
 

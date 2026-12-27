@@ -104,3 +104,6 @@ MATCH  | edgetest.exe retired
 MATCH  | segtest.exe zombie STY
 MATCH  | tooltest.exe STY
 MATCH  | vertest.exe
+MATCH  | segtest.exe wave
+MATCH  | segtest.exe init
+MATCH  | segtest.exe objects STY
