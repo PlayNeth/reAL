@@ -324,7 +324,7 @@ So sounds of 22050 and 44100 Hz come out without images, those of 11025 Hz with 
 `RL_INTERP_ALCHEMY` (`bus_plan`, `bus_render` in `src/mixcore.c`) does that for each voice, all the filters as one of 96 taps. What
 differs: their phase, and the last hundredths before the sound's own Nyquist frequency. `tests/test_mixcore.c` holds 16 levels
 measured from ALchemy, within 0.15 dB; of dsprobe's 2D cases of rates and pitch none is 1 dB off now (16 of 23 were). Sources of
-more than two channels take the sinc resampler, unless they are placed in 3D (their mean is played then). Nerf Arena Blast keeps `linear`, which was found to suit it, in the
+more than two channels take the sinc resampler, unless they are placed in 3D (one channel is played then: their mean, or the first without the fixes). Nerf Arena Blast keeps `linear`, which was found to suit it, in the
 configurator's list.
 
 It costs about 1.7 times `sinc` for a stereo sound at 44100 Hz on a 48000 Hz output and twice for a pitched mono one at 22050 Hz

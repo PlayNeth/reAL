@@ -226,7 +226,11 @@ static int fresh(void)
                 for (unsigned i = 0; i < sizeof(song) / sizeof(*song); i++) msynth_midi(s, 100 + 10 * i, song[i], 3, 1);
             }
             peak_of(s, 4096);
-            if (k) msynth_fresh(s, 4200);
+            if (k) {     /* (and some still to come) */
+                for (unsigned i = 0; i < sizeof(song) / sizeof(*song); i++) msynth_midi(s, 4150 + i, song[i], 3, 1);
+                msynth_midi(s, 4170, loud, sizeof(loud), 1);
+                msynth_fresh(s, 4200);
+            }
             peak_of(s, 8192);
             /* (a wheel turned is by the range, and a bank without a GS reset is bank 0's) */
             static const uint8_t next[][3] = { { 0xb0, 0, 8 }, { 0xc0, 0, 0 }, { 0xe0, 0, 90 }, { 0x90, 60, 110 }, { 0x80, 60, 0 } };

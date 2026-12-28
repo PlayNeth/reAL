@@ -31,6 +31,7 @@ with Microsoft's DLLs. Its parts can be run by themselves:
 | `tests/move.sh` | the output following the default device, under Wine with PulseAudio | the moves in reAL's log |
 | `tests/regress.sh` | every line of `comcmp.sh` below | Microsoft's DLLs (`tests/expected/regress.txt`: what has to match, and why the others don't) |
 
+`dsreg.sh` also runs `speedtest.exe`: SetFrequency's ends, the write cursor there and a duplicate's pan, with the fixes and as ALchemy.
 `dsreg.sh` and `regress.sh` take words of a line to run only the lines that have them: `tests/regress.sh dx7test`. When a
 line of `regress.txt` marked DIFF starts to match, mark it MATCH. A new test goes into one of the two lists.
 

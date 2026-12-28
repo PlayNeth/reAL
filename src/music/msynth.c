@@ -2143,8 +2143,11 @@ static void cl_sysex(ms_cl *c, int64_t t, const uint8_t *m, uint32_t len)
 static void cl_fresh(ms_cl *c, int64_t t)
 {
     static const uint8_t gm[] = { 0xf0, 0x7e, 0x7f, 9, 1, 0xf7 };
+    int64_t was;
+    uint32_t ev;
+    while (queue_pop(&c->q, INT64_MAX, &was, &ev)) ;    /* (what was still to come would undo some of it) */
     cl_sysex(c, t, gm, sizeof(gm));
-    for (int i = 0; i < 16; i++) queue_add(&c->q, t, QEV(i, 0xf0, 0));
+    for (int i = 0; i < 16; i++) queue_add(&c->q, t, QEV(i | 0x100, 0xf0, 0));
 }
 
 static ms_voice *synth_steal(msynth *s, uint32_t prio);
@@ -2245,7 +2248,7 @@ static void cl_process(ms_cl *c, int64_t start, int64_t end)
             continue;
         }
         switch (code) {
-        case 0xf0: c->pb[slot].range = 200; break;      /* (reAL's own: cl_fresh) */
+        case 0xf0: if (ev >> 24) c->pb[slot].range = 200; break;     /* (reAL's own, cl_fresh's; a note 0xf0 comes here too) */
         case 0xf1: c->patch[slot] = ((uint32_t)c->bankmsb[slot] << 16) | ((uint32_t)c->banklsb[slot] << 8) | val; break;
         case 0xf2: c->bankmsb[slot] = (uint8_t)val; break;
         case 0xf3: c->banklsb[slot] = (uint8_t)val; break;

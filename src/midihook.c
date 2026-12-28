@@ -159,13 +159,11 @@ static void midi_send(const BYTE *m, uint32_t len)
 /* The device opened again plays as new: programs, banks, controllers and a GS reset from before are gone, for a stream too
  * (Windows 11's: tests/banktest.c again).  Another handle on it leaves it as it is: Windows 11 has one at a time
  * (MMSYSERR_ALLOCATED), here they share the synth */
-static void midi_opened(const rm_midiout *o)
+static void midi_opened(const rm_midiout *o)        /* (s_mcs held since it took its place, so one alone can't wipe the next) */
 {
-    int others = 0;
-    EnterCriticalSection(&s_mcs);
-    for (int i = 0; i < 16; i++) others |= s_outs[i] && s_outs[i] != o;
-    LeaveCriticalSection(&s_mcs);
-    if (others || !midi_host()) return;
+    s_host_failed = 0;                  /* (there may be an output now) */
+    if (!midi_host()) return;
+    for (int i = 0; i < 16; i++) if (s_outs[i] && s_outs[i] != o) return;
     EnterCriticalSection(&s_scs);
     if (s_host) dm_host_midi_fresh(s_host);
     LeaveCriticalSection(&s_scs);
@@ -212,7 +210,7 @@ static void fill_caps(MIDIOUTCAPSW *w, MIDIOUTCAPSA *a)
 }
 
 #define TRACE(...) do { if (g_cfg.midi_trace) LOG_INFO(__VA_ARGS__); } while (0)
-static int stream_flush(rm_stream *st, DWORD ms);
+static int stream_flush(rm_stream *st, DWORD ms, int reset);
 
 /* ------------------------------------------------------------------ midiOut */
 static UINT (WINAPI *o_getnumdevs)(void);
@@ -274,8 +272,9 @@ static MMRESULT WINAPI h_open(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_PTR in
             o->cb = cb; o->inst = inst; o->flags = fl; o->volume = 0xffffffff;
             EnterCriticalSection(&s_mcs);
             for (int i = 0; i < 16; i++) if (!s_outs[i]) { s_outs[i] = o; r = 0; break; }
+            if (!r) midi_opened(o);
             LeaveCriticalSection(&s_mcs);
-            if (!r) { *ph = (HMIDIOUT)o; s_host_failed = 0; midi_host(); midi_opened(o); callback(o, MOM_OPEN, 0); }
+            if (!r) { *ph = (HMIDIOUT)o; callback(o, MOM_OPEN, 0); }
             else free(o);
         } else { r = o ? MMSYSERR_INVALPARAM : MMSYSERR_NOMEM; free(o); }
         LOG_INFO("midi: midiOutOpen(%d) -> reDM GM Synth (%u)", (int)id, r);
@@ -409,8 +408,8 @@ static MMRESULT WINAPI h_reset(HMIDIOUT h)
     ENTER();
     MMRESULT r;
     rm_midiout *o = ours(h);
-    if (o && o->st) { stream_flush(o->st, 200); controllers_off(); o->running = 0; r = 0; }
-    else if (o) { all_off(); controllers_off(); o->running = 0; r = 0; }
+    if (o && o->st) { o->running = 0; stream_flush(o->st, 200, 1); r = 0; }      /* (a callback may close it) */
+    else if (o) { o->running = 0; all_off(); controllers_off(); r = 0; }
     else r = o_reset(h);
     LEAVE();
     TRACE("midi: %smidiOutReset(%p) -> %u", IND, (void *)h, r);
@@ -658,8 +657,9 @@ static int batch_finish(rm_stream *st, DWORD ms)
     return !busy;
 }
 
-/* return every queued buffer (Stop / Reset / Close) and silence; position back to 0.  0: a callback is stuck (above) */
-static int stream_flush(rm_stream *st, DWORD ms)
+/* return every queued buffer (Stop / Reset / Close) and silence; for a Reset the controllers too, before the game hears of
+ * it; position back to 0.  0: a callback is stuck (above) */
+static int stream_flush(rm_stream *st, DWORD ms, int reset)
 {
     pending_cb cbs[64];             /* (as many as the queue holds: q[64]) */
     int ncb = 0;
@@ -669,6 +669,7 @@ static int stream_flush(rm_stream *st, DWORD ms)
     st->base_us = 0; st->due_us = 0; st->have_due = 0; st->ticks = 0; st->ofs = 0; st->last_us = 0;
     LeaveCriticalSection(&st->cs);
     all_off();
+    if (reset) controllers_off();
     const int idle = batch_finish(st, ms);
     for (int i = 0; i < ncb; i++) callback(st->o, cbs[i].msg, cbs[i].p1);
     return idle;
@@ -707,6 +708,7 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
             if (st->wake) {             /* (without it the stream thread's wait fails at once: a spin) */
                 EnterCriticalSection(&s_mcs);
                 for (int i = 0; i < 16; i++) if (!s_outs[i]) { s_outs[i] = o; r = 0; break; }
+                if (!r) midi_opened(o);
                 LeaveCriticalSection(&s_mcs);
             }
             if (!r) {
@@ -724,8 +726,6 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
                 SetThreadPriority(st->thread, THREAD_PRIORITY_TIME_CRITICAL);
                 *ph = (HMIDISTRM)o;
                 *dev = real_devs();
-                midi_host();
-                midi_opened(o);
                 callback(o, MOM_OPEN, 0);
             }
         }
@@ -804,7 +804,7 @@ static MMRESULT WINAPI hs_stop(HMIDISTRM h)
     ENTER();
     MMRESULT r = 0;
     rm_stream *st = our_stream(h);
-    if (st) { stream_flush(st, 200); SetEvent(st->wake); }
+    if (st) { stream_flush(st, 200, 0); SetEvent(st->wake); }
     else r = s_stop(h);
     LEAVE();
     TRACE("midi: %smidiStreamStop(%p) -> %u", IND, (void *)h, r);
@@ -813,7 +813,7 @@ static MMRESULT WINAPI hs_stop(HMIDISTRM h)
 static void stream_close(rm_midiout *o)
 {
     rm_stream *st = o->st;
-    const int idle = stream_flush(st, 2000);
+    const int idle = stream_flush(st, 2000, 0);
     InterlockedExchange(&st->quit, 1);
     SetEvent(st->wake);
     if (GetCurrentThreadId() != GetThreadId(st->thread)) WaitForSingleObject(st->thread, idle ? 2000 : 0);
