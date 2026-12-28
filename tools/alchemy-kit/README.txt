@@ -57,7 +57,7 @@ More passes, if asked for them:
   end and loop, distances and cones, sounds in motion, overload, writing into a playing sound, the cursors, hardware
   buffers, focus, the primary buffer), on more speaker layouts and output rates; then eaxprobe.exe for what run11.bat
   left out (surround, the other reverb properties, which sounds reach the reverb, EAX changing as a sound plays). A part
-  of it runs with reAL, whose reAL.ini has fixes=false and resampler=linear, and the last minute plays tones through
+  of it runs with reAL, whose reAL.ini has fixes=false and resampler=alchemy, and the last minute plays tones through
   waveOut in the formats this Windows has codecs for. About an hour and a half, results12.zip.
 - runxp.bat is for a Windows XP PC, without ALchemy: reAL's comparison tests under XP's own DirectMusic and DirectSound,
   call by call, and its MIDI synthesizer and DirectMusic recorded from "Stereo Mix". The programs in its XP folder have to

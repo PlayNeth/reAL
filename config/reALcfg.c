@@ -76,7 +76,7 @@ typedef struct setting {
 static setting s_set[] = {
     { PAGE_SOUND, T_LIST,  L"speakers",  L"Speakers", L"auto\0stereo\0headphones\0quad\0" L"5.1\0" L"7.1\0", L"auto", NULL, NULL, NULL },
     { PAGE_SOUND, T_COMBO, L"hrtf",      L"HRTF (headphones)", L"auto\0builtin\0off\0", L"auto", L"HRTF sets (*.bin;*.sofa)\0*.bin;*.sofa\0All files\0*.*\0", NULL, NULL },
-    { PAGE_SOUND, T_LIST,  L"resampler", L"Resampler (MIDI music: always sinc)", L"sinc\0bright\0linear\0", L"sinc", NULL, NULL, NULL },
+    { PAGE_SOUND, T_LIST,  L"resampler", L"Resampler (MIDI music: always sinc)", L"sinc\0bright\0linear\0alchemy\0", L"sinc", NULL, NULL, NULL },
     { PAGE_SOUND, T_COMBO, L"outrate",   L"Output rate", L"device\0game\0" L"44100\0" L"48000\0", L"device", NULL, NULL, NULL },
     { PAGE_SOUND, T_LIST,  L"outbits",   L"Output bits", L"device\0" L"16\0", L"device", NULL, NULL, NULL },
     { PAGE_SOUND, T_EDIT,  L"latency",   L"Output buffer, ms (0 to 500, 0: auto)", NULL, L"0", NULL, NULL, NULL },
@@ -124,7 +124,7 @@ static struct gameset { const WCHAR *key, *label, *options; HWND ctl; } s_gset[]
     { L"a3dreflections", L"A3D's reflections, %", NULL, NULL },
     { L"speakers",  L"Speakers", L"auto\0stereo\0headphones\0quad\0" L"5.1\0" L"7.1\0", NULL },
     { L"hrtf",      L"HRTF (headphones)", L"auto\0builtin\0off\0", NULL },
-    { L"resampler", L"Resampler", L"sinc\0bright\0linear\0", NULL },
+    { L"resampler", L"Resampler", L"sinc\0bright\0linear\0alchemy\0", NULL },
     { L"outrate",   L"Output rate", L"device\0game\0" L"44100\0" L"48000\0", NULL },
     { L"latency",   L"Output buffer, ms", NULL, NULL },
     { L"buffers",   L"ALchemy's Buffers", NULL, NULL },

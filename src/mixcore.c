@@ -125,16 +125,20 @@ static inline void read_at(const rl_voice *v, uint64_t pos, uint32_t nframes, fl
 #define SINC_PHASES 256
 #define SINC_LEVELS 14               /* s = 0.9^j, last one clamped to 0.25 */
 #define SINC_MAXT   128
+#define KERNELS     4
+#define MIXCHUNK 256
 
 /* the kernels: half width in source frames at s = 1, cutoff (a fraction of the source Nyquist frequency), Kaiser
  * window.  RL_INTERP_SINC: 32 taps.  RL_INTERP_SINC_XP: Windows XP's kmixer.sys at its default "best" quality
  * (DefaultSrcQuality 3), which converts its MIDI synth's 22050 Hz: 60 taps a phase, flat to 10 kHz and -3 dB at
  * 10.5 kHz there.  Fitted to that filter's response (within 0.3 dB down to -68 dB), not taken from it; its own
- * kernel is for upsampling, so a source played faster than the output rate uses RL_INTERP_SINC's */
-static const struct { int w; double fc, beta; } s_kern[3] = { { 16, 0.93, 7.5 }, { 30, 0.9675, 11.0 }, { 16, 0.93, 7.5 } };
+ * kernel is for upsampling, so a source played faster than the output rate uses RL_INTERP_SINC's.
+ * RL_INTERP_ALCHEMY: its filters' magnitude, flat to 0.98 of the Nyquist frequency and 3 dB down at it (0x10076c80, run in the
+ * emulator), as near as 96 taps come */
+static const struct { int w; double fc, beta; } s_kern[KERNELS] = { { 16, 0.93, 7.5 }, { 30, 0.9675, 11.0 }, { 16, 0.93, 7.5 }, { 48, 0.985, 8.0 } };
 
 typedef struct sinc_tab { int half, taps; float s; float w[]; } sinc_tab;
-static sinc_tab *s_tabs[3][SINC_LEVELS];
+static sinc_tab *s_tabs[KERNELS][SINC_LEVELS];
 
 #define bessel_i0 rl_bessel_i0
 
@@ -220,6 +224,7 @@ void rl_mix_prepare_interp(int interp)
 {
     if (interp == RL_INTERP_SINC_XP) sinc_get(1, 0);
     if (interp == RL_INTERP_BRIGHT) sinc_get(2, 0);
+    if (interp == RL_INTERP_ALCHEMY) sinc_get(3, 0);
 }
 
 /* the table for a resampler (RL_INTERP_SINC*) at a step (source frames per output frame, 32.32) */
@@ -479,13 +484,125 @@ static uint64_t voice_step(const rl_voice *v, uint32_t out_rate)
     return v->pitch > 0.0f && v->pitch != 1.0f ? (uint64_t)((double)v->rate * v->pitch * 4294967296.0 / out_rate)
                                                : ((uint64_t)v->rate << 32) / out_rate;
 }
+/* a voice whose frames are the output's: copied */
+static int voice_copies(const rl_voice *v, uint64_t step)
+{
+    return step == (1ull << 32) && (uint32_t)v->pos == 0 && (!v->xfade_left || (uint32_t)v->xfade_pos == 0);
+}
 /* the resampler's table, or NULL for linear interpolation (which copies when the rates match and the phase, which never
- * changes then, is 0) */
+ * changes then, is 0), and for RL_INTERP_ALCHEMY, which has more to it (bus_plan) but for sources of more than two channels:
+ * they take RL_INTERP_SINC's */
 static const sinc_tab *voice_table(const rl_voice *v, uint64_t step)
 {
-    if (v->interp == RL_INTERP_LINEAR || (step == (1ull << 32) && (uint32_t)v->pos == 0 &&
-                                          (!v->xfade_left || (uint32_t)v->xfade_pos == 0))) return NULL;
+    if (v->interp == RL_INTERP_LINEAR || (v->interp == RL_INTERP_ALCHEMY && !v->was_mc) || voice_copies(v, step)) return NULL;
     return sinc_for_step(v->interp, step);
+}
+
+/* ---- RL_INTERP_ALCHEMY ----
+ * ALchemy mixes sounds at a few rates of its own, each sound at the next one up from its own (0x100316b0; the output's where
+ * there is none), and brings what is mixed there up from one to the next.  A sound is brought to its rate there by a cubic
+ * through four samples (0x1007a5a0), its copies above its own Nyquist frequency with it as far as the rate goes; the steps
+ * up let none through, and each loses 0.5 dB (a gain of 0.9441).  Here each voice goes the whole way by itself, the steps up
+ * as one filter: the same sound but for their phase */
+static const uint32_t s_buses[] = { 22050, 44100, 48000, 96000, 192000 };
+#define BUSES (sizeof(s_buses) / sizeof(*s_buses))
+#define BUS_GAIN 0.944118f
+typedef struct bus_run {
+    const sinc_tab *t;          /* from its rate to the output's (NULL: the same) */
+    float gain;
+    uint64_t in, out;           /* source frames to one of its own, and its own to one of the output's, 32.32 */
+} bus_run;
+
+/* whether the voice is resampled that way, and how */
+static int bus_plan(const rl_voice *v, uint64_t step, uint32_t out_rate, bus_run *b)
+{
+    if (v->interp != RL_INTERP_ALCHEMY || voice_copies(v, step)) return 0;
+    const uint32_t own = v->own_rate ? v->own_rate : v->rate;
+    uint32_t hz = out_rate;
+    int up = 0;
+    for (unsigned k = BUSES; k--; ) if (s_buses[k] >= own && s_buses[k] <= out_rate) hz = s_buses[k];
+    for (unsigned k = 0; k < BUSES; k++) up += s_buses[k] > hz && s_buses[k] <= out_rate;
+    if (!up && hz < out_rate) up = 1;
+    b->t = hz < out_rate ? sinc_get(3, 0) : NULL;
+    if (hz < out_rate && !b->t) return 0;       /* (no memory: linear) */
+    b->gain = 1.0f;
+    while (up--) b->gain *= BUS_GAIN;
+    b->in = voice_step(v, hz);
+    b->out = ((uint64_t)hz << 32) / out_rate;
+    return 1;
+}
+
+/* a source frame wherever it lies: a loop goes round, a one-shot has silence before and after it */
+static inline void bus_frame(const rl_voice *v, int64_t n, uint32_t nframes, float *l, float *r)
+{
+    if (n < 0 || n >= (int64_t)nframes) {
+        if (!v->looping) { *l = *r = 0.0f; return; }
+        n %= (int64_t)nframes;
+        if (n < 0) n += nframes;
+    }
+    *l = fetch(v, (uint32_t)n, 0);
+    *r = v->channels == 2 ? fetch(v, (uint32_t)n, 1) : *l;
+}
+static inline float cubic(const float s[4], float f)
+{
+    const float m0 = 0.5f * (s[2] - s[0]), m1 = 0.5f * (s[3] - s[1]), d = s[1] - s[2];
+    return s[1] + f * (m0 + f * (-3.0f * d - 2.0f * m0 - m1 + f * (2.0f * d + m0 + m1)));
+}
+/* n source frames from 32.32 position p on, `in` apart, by the cubic (or as they are, where p falls on them) */
+static void bus_read(const rl_voice *v, int64_t p, uint64_t in, uint32_t nframes, uint32_t n, float *l, float *r)
+{
+    const int st = v->channels == 2, whole = in == (1ull << 32) && (uint32_t)p == 0;
+    int64_t have = INT64_MIN;                   /* the frame a[1] is */
+    float a[4] = { 0 }, b[4] = { 0 };
+    for (uint32_t i = 0; i < n; i++, p += (int64_t)in) {
+        const int64_t k = p >> 32;
+        if (whole) { bus_frame(v, k, nframes, &l[i], &r[i]); continue; }
+        if (k == have + 1 && i) {
+            memmove(a, a + 1, 3 * sizeof(float)); memmove(b, b + 1, 3 * sizeof(float));
+            bus_frame(v, k + 2, nframes, &a[3], &b[3]);
+        } else if (k != have || !i) for (int j = 0; j < 4; j++) bus_frame(v, k - 1 + j, nframes, &a[j], &b[j]);
+        have = k;
+        const float f = (float)(uint32_t)p * (1.0f / 4294967296.0f);
+        l[i] = cubic(a, f);
+        r[i] = st ? cubic(b, f) : l[i];
+    }
+}
+/* n output frames (MIXCHUNK at the most) from source position pos on */
+static void bus_render(const rl_voice *v, const bus_run *b, uint64_t pos, uint32_t nframes, uint32_t n, float *l, float *r)
+{
+    float x[2][MIXCHUNK + SINC_MAXT + 4];
+    if (!b->t) { bus_read(v, (int64_t)pos, b->in, nframes, n, l, r); return; }
+    /* (a sound of its bus's rate is taken as it is there: its frames are the bus's) */
+    const uint32_t at = b->in == (1ull << 32) ? (uint32_t)pos : v->bus_at;
+    const int T = b->t->taps, back = b->t->half - 1;
+    const uint32_t m = (uint32_t)((at + b->out * (n - 1)) >> 32) + (uint32_t)T;
+    const int st = v->channels == 2;
+    bus_read(v, (int64_t)pos - (int64_t)((double)at * (double)b->in / 4294967296.0 + 0.5) - (int64_t)b->in * back, b->in, nframes, m, x[0], x[1]);
+    for (uint32_t i = 0; i < n; i++) {
+        const uint64_t q = at + b->out * i;
+        const uint32_t f32 = (uint32_t)q;
+        const float *wa = b->t->w + (size_t)(f32 >> 24) * T, *wb = wa + T, u = (float)(f32 & 0xFFFFFF) * (1.0f / 16777216.0f);
+        const float *sl = x[0] + (q >> 32), *sr = x[1] + (q >> 32);
+        float yl = 0.0f, yr = 0.0f;
+#ifdef __SSE2__
+        if (st) {                               /* (sinc_f32_mono for both, on the same weights) */
+            const __m128 vu = _mm_set1_ps(u);
+            __m128 al = _mm_setzero_ps(), ar = al;
+            for (int k = 0; k < T; k += 4) {
+                const __m128 pa = _mm_loadu_ps(wa + k), w = _mm_add_ps(pa, _mm_mul_ps(vu, _mm_sub_ps(_mm_loadu_ps(wb + k), pa)));
+                al = _mm_add_ps(al, _mm_mul_ps(w, _mm_loadu_ps(sl + k)));
+                ar = _mm_add_ps(ar, _mm_mul_ps(w, _mm_loadu_ps(sr + k)));
+            }
+            al = _mm_add_ps(al, _mm_movehl_ps(al, al)); ar = _mm_add_ps(ar, _mm_movehl_ps(ar, ar));
+            yl = _mm_cvtss_f32(_mm_add_ss(al, _mm_shuffle_ps(al, al, 1)));
+            yr = _mm_cvtss_f32(_mm_add_ss(ar, _mm_shuffle_ps(ar, ar, 1)));
+        } else yl = yr = sinc_f32_mono(wa, wb, u, (const uint8_t *)sl, T);
+#else
+        for (int k = 0; k < T; k++) { const float w = wa[k] + u * (wb[k] - wa[k]); yl += w * sl[k]; yr += w * (st ? sr : sl)[k]; }
+#endif
+        l[i] = yl * b->gain;
+        r[i] = yr * b->gain;
+    }
 }
 
 /* after a mix: how far back of the position the next one reads (its sinc taps, as far as it has played since a
@@ -496,6 +613,14 @@ static void voice_hist(rl_voice *v, uint64_t step, uint32_t frames, int stopped)
     uint32_t h = 0;
     const sinc_tab *t = stopped ? NULL : voice_table(v, step);      /* (the next mix's) */
     if (t && t->half > 1) h = (uint32_t)t->half - 1;
+    if (!stopped && v->interp == RL_INTERP_ALCHEMY && !v->was_mc && !voice_copies(v, step)) {
+        /* (its filter's taps are frames of the rate it mixes at, and the cubic reads one before those) */
+        const uint32_t own = v->own_rate ? v->own_rate : v->rate;
+        uint32_t hz = own;
+        for (unsigned k = BUSES; k--; ) if (s_buses[k] >= own) hz = s_buses[k];
+        const double back = (double)v->rate * (v->pitch > 0.0f ? v->pitch : 1.0f) / (hz ? hz : 1) * s_kern[3].w + 2;
+        h = back < 0x7fffffff ? (uint32_t)back : 0x7fffffffu;
+    }
     uint64_t adv = (step >> 32) * frames + (((step & 0xffffffffu) * frames) >> 32);
     v->hist = (uint64_t)v->hist + adv >= h ? h : v->hist + (uint32_t)adv;
 }
@@ -572,8 +697,6 @@ void rl_voice_start(rl_voice *v)
     v->playing = 1;
 }
 
-#define MIXCHUNK 256
-
 /* the rest of a loop wrap when the step is more than a buffer (a frequency far above the buffer's rate): a division,
  * out of line, as the rare case */
 static __attribute__((noinline)) void wrap_more(uint64_t *pos, uint64_t end, uint32_t *wraps)
@@ -605,11 +728,37 @@ static void drop_bad(float *x, uint32_t n)
 /* whether a voice's samples have to be looked at (rl_mix_fixes) */
 static inline int may_be_bad(const rl_voice *v) { return v->sfmt == RL_F32 && rl_mix_fixes; }
 
+/* the position after `frames` output frames, as render_src moves it; returns 1 if a one-shot reaches its end (the
+ * caller then rewinds and stops it as the mixer does), *played = the frames played before it stops */
+static int advance(uint64_t *pos, int looping, uint64_t step, uint64_t end, uint32_t frames, uint32_t *wraps, uint32_t *played)
+{
+    *played = frames;
+    if (!looping) {
+        /* render_src renders frames until the one whose next position is at or past the end (that one included) */
+        uint64_t need = *pos >= end ? 1 : step ? (end - *pos + step - 1) / step : UINT64_MAX;
+        if (need <= frames) { *played = (uint32_t)need; return 1; }
+        *pos += step * frames;
+        return 0;
+    }
+    /* frame by frame: pos += step, then end subtracted while pos >= end - the same as one division */
+    uint64_t p = *pos + step * frames;
+    if (p >= end) { *wraps += (uint32_t)(p / end); p %= end; }
+    *pos = p;
+    return 0;
+}
+
 /* source frames at pos, pos + step, ... into l[] and r[] (mono sources: r = l); a one-shot that reaches its
  * end stops after that frame (*ended set) */
-static uint32_t render_src(const rl_voice *v, const sinc_tab *kt, uint64_t *ppos, uint64_t step, uint64_t end,
+static uint32_t render_src(const rl_voice *v, const sinc_tab *kt, const bus_run *bus, uint64_t *ppos, uint64_t step, uint64_t end,
                            uint32_t nframes, uint32_t n, float *l, float *r, uint32_t *wraps, int *ended)
 {
+    if (bus) {
+        uint32_t played;
+        const uint64_t from = *ppos;
+        *ended = advance(ppos, v->looping, step, end, n, wraps, &played);
+        bus_render(v, bus, from, nframes, played, l, r);
+        return played;
+    }
     uint64_t pos = *ppos;
     uint32_t i = 0;
 #ifdef __SSE2__
@@ -700,25 +849,6 @@ static int voice_inaudible(const rl_voice *v, float *const *sends, int mono)
     return 1;
 }
 
-/* the position after `frames` output frames, as render_src moves it; returns 1 if a one-shot reaches its end (the
- * caller then rewinds and stops it as the mixer does), *played = the frames played before it stops */
-static int voice_advance(rl_voice *v, uint64_t step, uint64_t end, uint32_t frames, uint32_t *wraps, uint32_t *played)
-{
-    *played = frames;
-    if (!v->looping) {
-        /* render_src renders frames until the one whose next position is at or past the end (that one included) */
-        uint64_t need = v->pos >= end ? 1 : step ? (end - v->pos + step - 1) / step : UINT64_MAX;
-        if (need <= frames) { *played = (uint32_t)need; return 1; }
-        v->pos += step * frames;
-        return 0;
-    }
-    /* frame by frame: pos += step, then end subtracted while pos >= end - the same as one division */
-    uint64_t p = v->pos + step * frames;
-    if (p >= end) { *wraps += (uint32_t)(p / end); p %= end; }
-    v->pos = p;
-    return 0;
-}
-
 /* an inaudible voice's mix: the position, then what a mix does at the end of a block (no crossfade is running:
  * voice_inaudible) */
 static int mix_idle(rl_voice *v, uint64_t step, uint64_t end, uint32_t frames, uint32_t p0, rl_signal_fn signal)
@@ -727,7 +857,7 @@ static int mix_idle(rl_voice *v, uint64_t step, uint64_t end, uint32_t frames, u
     const uint32_t h0 = v->hist;
     if (!v->idle) v->idle_frames = 0;
     v->idle = 1;
-    int stopped = voice_advance(v, step, end, frames, &wraps, &played);
+    int stopped = advance(&v->pos, v->looping, step, end, frames, &wraps, &played);
     v->idle_frames = v->idle_frames > 0x7fffffffu - played ? 0x7fffffffu : v->idle_frames + played;
     voice_hist(v, step, stopped ? 0 : frames, stopped);
     if (stopped) {
@@ -1017,13 +1147,16 @@ static void add_pair(float *dst, uint32_t stride, const float *L, const float *R
 }
 
 /* the old position's sound under the new one's after a jump, fading out over `total` frames */
-static void crossfade(rl_voice *v, const sinc_tab *kt, uint64_t step, uint64_t end, uint32_t nframes, uint32_t total, float *L, float *R, uint32_t n)
+static void crossfade(rl_voice *v, const sinc_tab *kt, const bus_run *bus, uint64_t step, uint64_t end, uint32_t nframes, uint32_t total, float *L, float *R, uint32_t n)
 {
+    float ob[2][MIXCHUNK];
+    if (bus) bus_render(v, bus, v->xfade_pos, nframes, n < v->xfade_left ? n : v->xfade_left, ob[0], ob[1]);
     for (uint32_t i = 0; i < n && v->xfade_left; i++) {
         float t = (float)v->xfade_left / (float)total;      /* 1 -> 0 */
         float ol = 0.0f, orr = 0.0f;
         if (v->xfade_pos < end) {
-            if (kt) read_sinc(v, kt, v->xfade_pos, nframes, &ol, &orr);
+            if (bus) { ol = ob[0][i]; orr = ob[1][i]; }
+            else if (kt) read_sinc(v, kt, v->xfade_pos, nframes, &ol, &orr);
             else read_at(v, v->xfade_pos, nframes, &ol, &orr);
         }
         L[i] = L[i] * (1.0f - t) + ol * t;
@@ -1049,8 +1182,11 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     }
     const int resume = v->idle;         /* (back from idle: see resume_filter) */
     v->idle = 0;
+    if (v->was_mc) { memset(v->lp_z, 0, sizeof(v->lp_z)); v->was_mc = 0; }  /* (from before it went the other way) */
 
     const sinc_tab *kt = voice_table(v, step);
+    bus_run b;
+    const bus_run *bus = bus_plan(v, step, out_rate, &b) ? &b : NULL;
     uint32_t wraps = 0;
     int stopped = 0;
 
@@ -1062,7 +1198,6 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     const float la = lp_of(v->lp_a);
     /* (one that comes on takes its own at once) */
     const float lw = resume || v->lp_once || v->lp_was == 0.0f || (gl == 0.0f && (mono || gr == 0.0f)) ? la : v->lp_was;
-    if (v->was_mc) { memset(v->lp_z, 0, sizeof(v->lp_z)); v->was_mc = 0; }  /* (from before it went the other way) */
     if (resume) resume_filter(v, kt, step, end, nframes, la, v->lp_z);
 
     /* declick a position jump: crossfade from the old position over ~5 ms */
@@ -1073,14 +1208,15 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     for (uint32_t i0 = 0; i0 < frames && !stopped; ) {
         const uint32_t want = frames - i0 > MIXCHUNK ? MIXCHUNK : frames - i0;
         uint64_t pos = v->pos;
-        const uint32_t n = render_src(v, kt, &pos, step, end, nframes, want, L, R, &wraps, &stopped);
+        const uint32_t n = render_src(v, kt, bus, &pos, step, end, nframes, want, L, R, &wraps, &stopped);
         if (stopped) {
             v->pos = 0;                /* DirectSound rewinds a finished buffer to 0 */
             v->playing = 0;
         } else {
             v->pos = pos;
         }
-        if (v->xfade_left) crossfade(v, kt, step, end, nframes, xf_total, L, R, n);
+        if (v->xfade_left) crossfade(v, kt, bus, step, end, nframes, xf_total, L, R, n);
+        if (bus) v->bus_at += (uint32_t)(bus->out * n);
         if (may_be_bad(v)) { drop_bad(L, n); drop_bad(R, n); }
         if (v->mono3d || v->tap || ns) mean_of(M, L, R, n);
         if (v->mono3d) { memcpy(L, M, n * sizeof(float)); memcpy(R, M, n * sizeof(float)); }

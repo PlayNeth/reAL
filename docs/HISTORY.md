@@ -16,6 +16,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [Resampler kernels and the play cursor](#resampler-kernels-and-the-play-cursor)
   - [Costs cut, the output the same](#costs-cut-the-output-the-same)
   - [`resampler=bright` (3.0.0)](#resamplerbright-300)
+  - [`resampler=alchemy` (3.3.0)](#resampleralchemy-330)
 - [3D panning and HRTF](#3d-panning-and-hrtf)
   - [3D on stereo speakers without HRTF](#3d-on-stereo-speakers-without-hrtf)
   - [SOFA files](#sofa-files)
@@ -312,6 +313,20 @@ effects are compared by `tests/test_fx.c`):
 players may miss (Nerf Arena Blast). Sounds above 12 kHz use sinc. `tests/test_mixcore.c` checks both halves.
 
 ## 3D panning and HRTF
+
+### `resampler=alchemy` (3.3.0)
+
+`resampler=linear` was called ALchemy's since the sinc resampler came, which had never been measured. ALchemy mixes at rates of its
+own: a sound goes to the next of 22050, 44100, 48000, 96000 and 192000 Hz up from its own (0x100316b0), as it is if it has that
+rate and isn't pitched, else by a cubic through four samples (0x1007a5a0), and what is mixed at one rate is brought up to the next
+by a steep filter (0x10076c80: flat to 0.49 of the rate, 54 dB down at 0.51), which loses 0.5 dB (a gain of 0.9441) each time.
+So sounds of 22050 and 44100 Hz come out without images, those of 11025 Hz with a cubic's up to 11 kHz and none above.
+
+`RL_INTERP_ALCHEMY` (`bus_plan`, `bus_render` in `src/mixcore.c`) does that for each voice, all the filters as one of 96 taps. What
+differs: their phase, and the last hundredths before the sound's own Nyquist frequency. `tests/test_mixcore.c` holds 16 levels
+measured from ALchemy, within 0.15 dB; of dsprobe's 2D cases of rates and pitch none is 1 dB off now (16 of 23 were). Sources of
+more than two channels take the sinc resampler. Nerf Arena Blast keeps `linear`, which was found to suit it, in the
+configurator's list.
 
 ### 3D on stereo speakers without HRTF
 
@@ -1017,7 +1032,7 @@ the start of a file no longer spoils its first line.
   without port parameters, which defaults to 32; the constructor makes the 8), or with `midisynth=xp` 48 and 6 spare
   (swmidi.sys). Until 2.2.0 it had 64 and 16.
 - The GM synth's buffers resample with sinc whatever `resampler=` says (`dm_host_set_interp`, `rl_buffer_set_interp`):
-  `linear` is ALchemy's way with DirectSound buffers, and ALchemy never played MIDI; Windows' audio engine converts
+  `alchemy` is ALchemy's way with DirectSound buffers, and ALchemy never played MIDI; Windows' audio engine converts
   its GS synth's 22050 Hz with a proper filter. `linear` left the images of the music's top octave above 11 kHz
   (Pacmania 2's song in Wine: −27 dB there against −55 with sinc, and Windows 10's −40). DirectMusic's music still
   follows `resampler=`, as ALchemy resampled it. With `midisynth=xp` the kernel is XP's kmixer.sys's at its default
@@ -2506,10 +2521,7 @@ centre it plays the sides on those, as it doesn't look at the speaker mask; reAL
 ones. A SetCurrentPosition as a sound plays is a jump in ALchemy and a short fade in reAL. Sounds of another rate than the output's
 play 0.5 to 2 dB quieter in ALchemy, more the further it resamples.
 
-**ALchemy doesn't resample by linear interpolation**, as was said here and in the README since the sinc resampler came: that had
-not been measured. Sounds of 22050 and 44100 Hz come out with no image at all (below -100 dB, linear's are at -39 in the octave
-above) and no loss of treble, as if through the 80-tap `CMixBusSRC`; one of 11025 Hz has linear's images up to 11 kHz and
-none above, as if brought to 22050 Hz first. `resampler=linear` is not ALchemy's sound, then, but for those up to 11 kHz.
+The run also showed that ALchemy doesn't resample by linear interpolation, as had been said here: [`resampler=alchemy`](#resampleralchemy-330).
 
 The rest is what was known: ALchemy's HRTF colours every 3D sound on two speakers and on a front or rear pair, a reverb's tail
 ends at -43 dB or goes on into the next room, and the chorus builds up on the LFE.

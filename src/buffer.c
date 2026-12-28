@@ -114,7 +114,7 @@ static void prim_format(rl_buffer *b)
     b->voice.channels = f.Format.nChannels;
     b->voice.block = f.Format.nBlockAlign;
     b->voice.sfmt = sf;
-    b->voice.rate = f.Format.nSamplesPerSec;
+    b->voice.rate = b->voice.own_rate = f.Format.nSamplesPerSec;
     b->voice.size = PRIMARY_BYTES - PRIMARY_BYTES % b->voice.block;
     if ((b->voice.pos >> 32) >= rl_voice_frames(&b->voice)) b->voice.pos = 0;
     b->voice.hist = 0;
@@ -735,7 +735,7 @@ HRESULT rl_buffer_create(rl_device *dev, rl_dsound *owner, LPCDSBUFFERDESC desc,
     b->voice.channels = b->fmt.Format.nChannels;
     b->voice.block = (uint16_t)block;
     b->voice.sfmt = sfmt;
-    b->voice.rate = b->fmt.Format.nSamplesPerSec;
+    b->voice.rate = b->voice.own_rate = b->fmt.Format.nSamplesPerSec;
     b->src3d.mute_at_max = b->src3d_pending.mute_at_max = (desc->dwFlags & DSBCAPS_MUTE3DATMAXDISTANCE) != 0;
 
     if (desc->dwFlags & DSBCAPS_CTRL3D) {

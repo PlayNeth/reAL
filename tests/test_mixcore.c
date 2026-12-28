@@ -456,6 +456,61 @@ static void test_resampler_quality(void)
     rs_play(RL_INTERP_BRIGHT, 18000, 44100, 2.0f, 48000, y, n);
     CHECK(tone_db(y, n, 12000, 48000) + 6.02 < -70);
 
+    /* RL_INTERP_ALCHEMY against what ALchemy 2.4.2.1 plays (Windows 11, tests/dsprobe.c rates and out): tones' levels re a
+     * sound of the output's rate, 0.5 dB down for each rate on the way up; no image of a 22050 or 44100 Hz sound, and one
+     * of an 11025 Hz sound below 11025 Hz only */
+    static const struct { double f; uint32_t rate, out; double db; } am[] = {
+        { 1000, 11025, 48000, -1.0 }, { 4000, 11025, 48000, -3.0 }, { 1000, 22050, 48000, -1.0 }, { 8000, 22050, 48000, -1.0 },
+        { 1000, 44100, 48000, -0.5 }, { 10000, 44100, 48000, -0.5 }, { 18000, 44100, 48000, -0.4 }, { 15000, 48000, 48000, 0.0 },
+        { 10000, 96000, 48000, 0.0 }, { 1000, 11025, 44100, -0.5 }, { 1000, 11025, 96000, -1.5 }, { 1000, 44100, 96000, -1.0 },
+        { 1000, 48000, 96000, -0.5 }, { 1000, 22050, 192000, -2.0 }, { 1000, 44100, 192000, -1.5 }, { 1000, 48000, 192000, -1.0 } };
+    for (unsigned k = 0; k < sizeof(am) / sizeof(*am); k++) {
+        rs_play(RL_INTERP_ALCHEMY, am[k].f, am[k].rate, 1.0f, am[k].out, y, n);
+        const double d = tone_db(y, n, am[k].f, am[k].out) + 6.02, im = tone_db(y, n, am[k].rate - am[k].f, am[k].out) + 6.02;
+        if (fabs(d - am[k].db) > 0.15) printf("     alchemy: %.0f Hz@%u to %u: %.2f dB, ALchemy's %.1f\n", am[k].f, am[k].rate, am[k].out, d, am[k].db);
+        CHECK(fabs(d - am[k].db) <= 0.15);
+        if (am[k].rate == 22050 || (am[k].rate == 44100 && am[k].rate - am[k].f < am[k].out / 2)) CHECK(im < -85);
+    }
+    double ai[2];
+    rs_play(RL_INTERP_ALCHEMY, 4000, 11025, 1.0f, 48000, y, n);
+    ai[0] = tone_db(y, n, 7025, 48000) + 6.02; ai[1] = tone_db(y, n, 15025, 48000) + 6.02;
+    printf("     resampler (alchemy): 4 kHz@11k's images %.1f dB at 7 kHz, %.1f dB at 15 kHz\n", ai[0], ai[1]);
+    CHECK(ai[0] > -20 && ai[0] < -8 && ai[1] < -85);
+    {   /* in blocks of any size it plays the same, a jump and the end of a one-shot too, and 8-bit silence is silent */
+        static uint8_t sb[2 * 3000];
+        static float o[2][2 * 9000];
+        static const uint32_t rates[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000, 96000 };
+        for (unsigned r = 0; r < 8; r++) for (int loop = 0; loop < 2; loop++) for (int c = 1; c <= 2; c++) for (int sp = 0; sp < 3; sp++) {
+            for (int i = 0; i < 6000; i++) sb[i] = (uint8_t)(rand() >> 7);
+            for (int w = 0; w < 2; w++) {
+                rl_voice t; memset(&t, 0, sizeof(t));
+                t.data = sb; t.size = 3000 * c; t.channels = c; t.block = c; t.sfmt = RL_U8; t.own_rate = rates[r]; t.interp = RL_INTERP_ALCHEMY;
+                t.rate = sp ? rates[r] * (sp == 1 ? 3 : 1) / (sp == 1 ? 2 : 7) : rates[r]; t.pitch = sp == 2 ? 1.1f : 0.0f; t.looping = loop;
+                t.gain[0] = t.gain[1] = 1.0f;
+                rl_voice_start(&t);
+                memset(o[w], 0, sizeof(o[w]));
+                for (uint32_t at = 0; at < 9000; ) {
+                    uint32_t m = w ? 1 + (uint32_t)rand() % 700 : 480;
+                    if (at < 960 && at + m > 960) m = 960 - at;
+                    if (m > 9000 - at) m = 9000 - at;
+                    if (at == 960) rl_voice_jump(&t, 1234ull << 32);
+                    rl_voice_mix(&t, o[w] + 2 * at, NULL, m, 48000, NULL);
+                    at += m;
+                }
+            }
+            float most = 0;             /* (not to the bit: where a block starts is rounded to 2^-32 of a frame) */
+            for (int i = 0; i < 2 * 9000; i++) most = fmaxf(most, fabsf(o[0][i] - o[1][i]));
+            if (most > 2e-5f) printf("     alchemy: %u Hz, %d channels, loop %d, speed %d: blocks %.6f apart\n", rates[r], c, loop, sp, most);
+            CHECK(most <= 2e-5f);
+        }
+        memset(sb, 128, sizeof(sb));
+        q.data = sb; q.size = 1000; q.pos = 0; q.interp = RL_INTERP_ALCHEMY;
+        memset(qo, 0, sizeof(qo)); qm = 0;
+        rl_voice_mix(&q, qo, NULL, 2000, 48000, NULL);
+        for (int i = 0; i < 4000; i++) qm = fmaxf(qm, fabsf(qo[i]));
+        CHECK(qm < 1e-6f);
+    }
+
     /* DC passes exactly at any phase; same-rate playback is a bit-exact copy */
     for (int i = 0; i < 1000; i++) rs_src[i] = 0.25f;
     rl_voice v; memset(&v, 0, sizeof(v));

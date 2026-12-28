@@ -162,7 +162,7 @@ reAL fixes what ALchemy gets wrong:
 
 - **Cleaner sound:**
   - no ~11 kHz cut on the output;
-  - a windowed-sinc resampler instead of linear interpolation. A 9 kHz tone in a 22 kHz sound loses 5 dB and gets a mirror image only 6.5 dB below it with linear; with sinc it loses 0.1 dB and the image is 85 dB down. `resampler=linear` gives ALchemy's. Games with 11 kHz sounds (Nerf Arena Blast) seem duller with sinc, as those sounds have nothing above 5.5 kHz and linear's images are gone: set `resampler=bright` for such a game to have them back (sinc for what the sound has, and linear's images above it, for sounds of 11 kHz and below), or `linear`.
+  - a windowed-sinc resampler for every rate. ALchemy's is clean for sounds of 22.05 and 44.1 kHz, but 11 kHz ones and any that are pitched go through a simple cubic first: a 4 kHz tone in an 11 kHz sound loses 2 dB and gets a mirror image 12 dB below it. Everything it resamples is also 0.5 to 2 dB quieter. `resampler=alchemy` gives ALchemy's, `resampler=linear` plain linear interpolation. Games with 11 kHz sounds (Nerf Arena Blast) seem duller with sinc, as those sounds have nothing above 5.5 kHz and linear's images are gone: set `resampler=bright` for such a game to have them back (sinc for what the sound has, and linear's images above it, for sounds of 11 kHz and below), or `linear`.
 - **EAX fixes:**
   - EAX 3 reverb panned hard right goes to the right speakers (ALchemy swaps two of its slots, so it lands in the front speaker);
   - setting EAX 3 air absorption back to 0 takes effect;
@@ -210,7 +210,7 @@ Keys in `[default]` apply to every game, and a `[game.exe]` section overrides th
 | `speakers` | `auto` (Windows' setup), `stereo`, `headphones`, `quad`, `5.1` or `7.1`. |
 | `cmss`, `cmssintensity` | CMSS-3D upmixing of stereo sounds, and its rear level (`-100`, the most, to `99`, next to none; `0` is ALchemy's default). |
 | `hrtf` | `auto` (default: a `reAL_hrtf.bin` or `reAL_hrtf.sofa` if there is one, otherwise panning), `builtin` (SADIE II's KU100 dummy head), a path to a SOFA file or a `reAL_hrtf.bin` (a Linux path works under Wine), or `off`. |
-| `resampler` | `sinc` (default), `bright` (sinc, but sounds of 11 kHz and below get linear's false treble above their own) or `linear` (ALchemy's). The `midi=true` synth's music is always resampled with `sinc`, as Windows' audio engine does with its MIDI synth: ALchemy never played it. |
+| `resampler` | `sinc` (default), `bright` (sinc, but sounds of 11 kHz and below get linear's false treble above their own) `linear`, or `alchemy` (as ALchemy does it). The `midi=true` synth's music is always resampled with `sinc`, as Windows' audio engine does with its MIDI synth: ALchemy never played it. |
 | `fixes` | `false` behaves as ALchemy. |
 | `outbits` | `16`: reAL's output stream is 16-bit, converted by reAL with dither (as any 16-bit output is by default), where it is normally float and the sound server converts. For a sound card that runs at 16 bits under Wine (PulseAudio's default): quiet sounds and the tails of fades keep their shape. `dither=false` turns the dither off. |
 | `latency` | WASAPI buffer length in ms; `0` uses ALchemy's `buffers` × `duration` / 2. |
@@ -244,7 +244,7 @@ Keys in `[default]` apply to every game, and a `[game.exe]` section overrides th
 - **No MIDI music** in an older game: try `midi=true`.
 - **Crackling or stutter:** raise `latency=`, or `buffers` / `duration` for that game.
 - **Unreal / Unreal Gold, a low rumble and scratches with `Use3dHardware=True`:** in its hardware 3D mode the game plays a loud low-frequency loop, which its software mode does not. ALchemy sounds the same, so reAL keeps it. Set `Use3dHardware=False` in the `[Galaxy.GalaxyAudioSubsystem]` section of `Unreal.ini`: the game then mixes and pans its sounds itself, without DirectSound 3D or EAX.
-- **To compare with ALchemy:** `fixes=false` and `resampler=linear`.
+- **To compare with ALchemy:** `fixes=false` and `resampler=alchemy`.
 
 ## HRTF data
 

@@ -159,7 +159,7 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
   - `run11.bat` is the same for EAX as it is heard: `eaxprobe.exe <part> [stereo|quad|51|71]` measures a sound's direct path
     and its reverb for every source property of EAX 2, 3 and 4, with distance and cones, every environment, EAX 4's effects
     and slots, Doppler, volumes, many sounds at once and how long a change takes (the parts are listed in the source).
-    reAL's half runs under Wine, with `fixes=false` and `resampler=linear`, and `tools/spkcmp.py` compares.
+    reAL's half runs under Wine, with `fixes=false` and `resampler=alchemy` (`linear` up to 3.2.2), and `tools/spkcmp.py` compares.
   - `run12.bat` is the rest of DirectSound: `dsprobe.exe <part> [speakers] [the output's rate]` (sample rates and formats, pitch,
     how sounds begin, end and loop, distances, cones and the listener, sounds in motion, overload, writing into a playing
     sound, the cursors, hardware buffers, focus, the primary buffer), and what `run11.bat` left of EAX: `eaxprobe.exe`'s `more2`,

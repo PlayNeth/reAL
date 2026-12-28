@@ -19,14 +19,17 @@ typedef struct rl_notify {
 
 typedef enum rl_sfmt { RL_U8, RL_S16, RL_S24, RL_S32, RL_F32 } rl_sfmt;
 
-/* resampling: linear (ALchemy's) or a 32-tap Kaiser-windowed sinc (flat to 0.8 of the source's
+/* resampling: linear, or a 32-tap Kaiser-windowed sinc (flat to 0.8 of the source's
  * Nyquist frequency, images and aliases >= 76 dB down; widened when the source plays faster than the
  * output rate so it does not alias, up to 4x).  Same-rate playback is copied through either way.
  * RL_INTERP_SINC_XP: Windows XP's kmixer instead, for midisynth=xp's music (60 taps, flat to 0.9 of the
  * source's Nyquist frequency, -3 dB at 0.95; played faster than the output rate, RL_INTERP_SINC's).
  * RL_INTERP_BRIGHT: RL_INTERP_SINC up to the source's Nyquist frequency, and above it the images linear interpolation
- * leaves, for sounds of 11 kHz that seem dull without them (faster than the output rate, RL_INTERP_SINC's). */
-enum { RL_INTERP_LINEAR = 0, RL_INTERP_SINC = 1, RL_INTERP_SINC_XP = 2, RL_INTERP_BRIGHT = 3 };
+ * leaves, for sounds of 11 kHz that seem dull without them (faster than the output rate, RL_INTERP_SINC's).
+ * RL_INTERP_ALCHEMY: as ALchemy does it, by a cubic through four samples to the next of 22050, 44100, 48000, 96000 and
+ * 192000 Hz, nothing if the sound has that rate, and from there to the output's by a filter that is flat up to half the
+ * rate it comes from and lets nothing above through, half a dB down for each of those rates on the way. */
+enum { RL_INTERP_LINEAR = 0, RL_INTERP_SINC = 1, RL_INTERP_SINC_XP = 2, RL_INTERP_BRIGHT = 3, RL_INTERP_ALCHEMY = 4 };
 
 typedef struct rl_voice {
     /* source data (owned elsewhere) */
@@ -39,6 +42,7 @@ typedef struct rl_voice {
     /* playback state */
     uint64_t pos;           /* 32.32 fixed point frame position */
     uint32_t rate;          /* current playback frequency in Hz */
+    uint32_t own_rate;      /* the sound's own (0: rate): RL_INTERP_ALCHEMY goes by it */
     float    pitch;         /* Doppler shift, multiplies rate (0 is taken as 1) */
     int      interp;        /* RL_INTERP_* */
     int      playing;
@@ -100,6 +104,7 @@ typedef struct rl_voice {
     /* a voice nobody can hear (its gains and sends all exactly 0) only moves its position (owned by the mixer):
      * idle = the last mix did that; quiet = frames since it last played anything (CMSS and its virtualizer stop
      * once their tails are long gone) */
+    uint32_t bus_at;        /* RL_INTERP_ALCHEMY: where the next output frame lies between two frames of its first step (the mixer's) */
     int      idle;
     uint32_t idle_frames;   /* frames idle since it went idle (or since a jump while idle) */
     uint32_t quiet;
@@ -133,7 +138,7 @@ int rl_voice_mix(rl_voice *v, float *out, float *const *sends, uint32_t frames, 
 
 /* Build the resampler's tables ahead of time (else the mixer builds them on first use, holding the lock). */
 void rl_mix_prepare(void);
-/* and the table a resampler needs beyond those (RL_INTERP_SINC_XP's and _BRIGHT's, built only once something asks for them) */
+/* and the table a resampler needs beyond those (RL_INTERP_SINC_XP's, _BRIGHT's and _ALCHEMY's, built only once something asks for them) */
 void rl_mix_prepare_interp(int interp);
 /* tests: 1 mixes inaudible voices in full (as before reAL skipped them), to compare against */
 extern int rl_mix_no_idle;

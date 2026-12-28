@@ -162,6 +162,7 @@ int main(int argc, char **argv)
     static const vcase cases[] = {
         { "2D s16 stereo 44.1k sinc",           RL_S16, 2, 44100, RL_INTERP_SINC,   0, 0, 0, 0 },
         { "2D s16 stereo 44.1k linear",         RL_S16, 2, 44100, RL_INTERP_LINEAR, 0, 0, 0, 0 },
+        { "2D s16 stereo 44.1k alchemy",        RL_S16, 2, 44100, RL_INTERP_ALCHEMY, 0, 0, 0, 0 },
         { "2D s16 stereo 48k sinc (no resampling)", RL_S16, 2, 48000, RL_INTERP_SINC, 0, 0, 0, 0 },
         { "2D u8 mono 22.05k sinc",             RL_U8,  1, 22050, RL_INTERP_SINC,   0, 0, 0, 0 },
         { "2D u8 stereo 22.05k sinc",           RL_U8,  2, 22050, RL_INTERP_SINC,   0, 0, 0, 0 },
@@ -169,6 +170,7 @@ int main(int argc, char **argv)
         { "2D s24 stereo 44.1k sinc", RL_S24, 2, 44100, RL_INTERP_SINC, 0, 0, 0, 0 },
         { "2D s32 mono 32k sinc",               RL_S32, 1, 32000, RL_INTERP_SINC,   0, 0, 0, 0 },
         { "3D s16 mono 22.05k sinc, Doppler",   RL_S16, 1, 22050, RL_INTERP_SINC,   1, 0, 1.03f, 0 },
+        { "3D s16 mono 22.05k alchemy, Doppler", RL_S16, 1, 22050, RL_INTERP_ALCHEMY, 1, 0, 1.03f, 0 },
         { "3D s16 mono 22.05k sinc, Doppler, EAX send+HF", RL_S16, 1, 22050, RL_INTERP_SINC, 1, 1, 1.03f, 1 },
         { "3D s16 mono 22.05k sinc, HRTF",      RL_S16, 1, 22050, RL_INTERP_SINC,   2, 0, 1.03f, 0 },
         { "3D s16 mono 22.05k sinc, HRTF, EAX send", RL_S16, 1, 22050, RL_INTERP_SINC, 2, 1, 1.03f, 1 },

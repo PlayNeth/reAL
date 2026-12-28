@@ -373,7 +373,7 @@ static rl_wave *open_stream(const WAVEFORMATEX *f, DWORD_PTR cb, DWORD_PTR inst,
     uint32_t orate = w->dev->out_rate ? w->dev->out_rate : 48000;
     uint32_t opf = w->dev->period_frames ? w->dev->period_frames : orate / 100;
     LeaveCriticalSection(&w->dev->lock);
-    uint32_t period = (uint32_t)((uint64_t)opf * rate / orate) + 1, guard = 32;
+    uint32_t period = (uint32_t)((uint64_t)opf * rate / orate) + 1, guard = g_cfg.resampler == RL_INTERP_ALCHEMY ? 56 : 32;
     uint32_t delta = period + rate / 100 + guard;
     w->wc.put = put; w->wc.done = done; w->wc.ctx = w;
     if (!wc_init(&w->wc, rate, blk, f->wBitsPerSample == 8 ? 0x80 : 0, rate, period, delta, guard, now_s())) {
