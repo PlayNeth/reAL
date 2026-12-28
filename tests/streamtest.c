@@ -2,7 +2,9 @@
  * change with MEVT_F_CALLBACK, position polling, pause / restart, stop, close.  Expected notes: C4 at 0 ms (500 ms
  * long), E4 at 500 ms (250 ms, tempo doubled), G4 at 750 ms, C5 after a 300 ms pause at ~1300 ms.
  * "streamtest close": the stream closed from a callback, with another callback of the same moment and a buffer to come:
- * both buffers come back before MOM_CLOSE, nothing after it, and what is queued meanwhile is refused. */
+ * both buffers come back before MOM_CLOSE, nothing after it, and what is queued meanwhile is refused.
+ * "streamtest stopped": closed from the first of the callbacks that a midiStreamStop, and then a midiOutReset, sends: all
+ * three buffers come back, before MOM_CLOSE. */
 #include <windows.h>
 #include <mmsystem.h>
 #include <dsound.h>
@@ -57,9 +59,43 @@ static int close_from_callback(void)
            r_close, n_done, n_after, r_out, r_again, (c1.dwFlags | c2.dwFlags) & MHDR_INQUEUE ? 1 : 0);
     return 0;
 }
+static void CALLBACK cb_stopped(HMIDIOUT h, UINT m, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
+{
+    if (n_close) InterlockedIncrement(&n_after);
+    if (m == MOM_DONE && InterlockedIncrement(&n_done) == 1) r_close = midiStreamClose((HMIDISTRM)h);
+    if (m == MOM_DONE && (inst != 1234 || !(((MIDIHDR *)p1)->dwFlags & MHDR_DONE))) InterlockedIncrement(&n_after);
+    if (m == MOM_CLOSE) InterlockedIncrement(&n_close);
+}
+static int close_when_stopped(void)
+{
+    static DWORD b[3][3];
+    static MIDIHDR c[3];
+    int bad = 0;
+    for (int k = 0; k < 200; k++) {
+        HMIDISTRM h; UINT dev = MIDI_MAPPER;
+        n_done = n_close = n_after = 0; r_close = 99;
+        if (midiStreamOpen(&h, &dev, 1, (DWORD_PTR)cb_stopped, 1234, CALLBACK_FUNCTION)) { printf("no stream\n"); return 1; }
+        for (int i = 0; i < 3; i++) {
+            ev(b[i], 48000, MEVT_NOP << 24);
+            c[i] = (MIDIHDR){ (LPSTR)b[i], sizeof(b[i]), sizeof(b[i]) };
+            midiOutPrepareHeader((HMIDIOUT)h, &c[i], sizeof(c[i]));
+            midiStreamOut(h, &c[i], sizeof(c[i]));
+        }
+        midiStreamRestart(h);
+        const MMRESULT r = k & 1 ? midiOutReset((HMIDIOUT)h) : midiStreamStop(h);
+        for (int i = 0; i < 300 && (!n_close || n_done < 3); i++) Sleep(1);
+        if (r || r_close || n_done != 3 || n_close != 1 || n_after) {
+            bad++;
+            printf("%d: %s %u, close %u, done %ld, closed %ld, wrong %ld\n", k, k & 1 ? "reset" : "stop", r, r_close, n_done, n_close, n_after);
+        }
+    }
+    printf("closed as it is stopped: %d wrong\n", bad);
+    return bad != 0;
+}
 int main(int argc, char **argv)
 {
     void *volatile keep = (void *)DirectSoundCreate; (void)keep;
+    if (argc > 1 && !strcmp(argv[1], "stopped")) return close_when_stopped();
     if (argc > 1 && !strcmp(argv[1], "close")) return close_from_callback();
     HMIDISTRM h; UINT dev = MIDI_MAPPER;
     MMRESULT r = midiStreamOpen(&h, &dev, 1, (DWORD_PTR)cb, 0, CALLBACK_FUNCTION);

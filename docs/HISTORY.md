@@ -1042,6 +1042,9 @@ the start of a file no longer spoils its first line.
   Until 3.3.0 one song's settings went on into the next, which plays wrong where that one doesn't set them itself. Kept
   different: Windows 11 has one handle on the device at a time (MMSYSERR_ALLOCATED), reAL lets several share the synth, and an
   opening beside another handle resets nothing.
+- A stream closed from a callback that midiStreamStop or midiOutReset sends gives the other buffers back
+  first, then MOM_CLOSE, and lasts until the call it was closed in is done (`stream_stop`, 3.3.0). It was freed under them: the
+  other buffers never came back, or the game could crash (`streamtest.exe stopped`).
 - The GM synth has no reverb unless `midireverb=true`: Microsoft's GS synth has none (Vista's and later's opens without
   effects, XP's swmidi.sys has none at all). Until 2.2.0 it defaulted to DirectMusic's, on.
 - The GM synth has Microsoft's GS synth's voices: 32 and 8 spare (Vista's and later's GS device opens its DLS synth

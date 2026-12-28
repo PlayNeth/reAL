@@ -210,7 +210,7 @@ static void fill_caps(MIDIOUTCAPSW *w, MIDIOUTCAPSA *a)
 }
 
 #define TRACE(...) do { if (g_cfg.midi_trace) LOG_INFO(__VA_ARGS__); } while (0)
-static int stream_flush(rm_stream *st, DWORD ms, int reset);
+static void stream_stop(rm_stream *st, int reset);
 
 /* ------------------------------------------------------------------ midiOut */
 static UINT (WINAPI *o_getnumdevs)(void);
@@ -408,7 +408,7 @@ static MMRESULT WINAPI h_reset(HMIDIOUT h)
     ENTER();
     MMRESULT r;
     rm_midiout *o = ours(h);
-    if (o && o->st) { o->running = 0; stream_flush(o->st, 200, 1); r = 0; }      /* (a callback may close it) */
+    if (o && o->st) { stream_stop(o->st, 1); r = 0; }
     else if (o) { o->running = 0; all_off(); controllers_off(); r = 0; }
     else r = o_reset(h);
     LEAVE();
@@ -497,6 +497,7 @@ struct rm_stream {
     volatile LONG quit, closing;    /* (closing: midiStreamClose has begun, nothing more is taken) */
     pending_cb cbs[64]; int icb, ncb;   /* the callbacks the thread is sending: [icb, ncb) still to go (cs) */
     int sending;                    /* the thread is at them, or in the last one of them (cs) */
+    pending_cb back[128]; int iback, nback;     /* the MOM_DONEs of a Stop, Reset or Close: [iback, nback) still to go (cs) */
     int running;
     DWORD timediv, tempo;           /* MIDIPROP values: ticks per quarter note (or SMPTE), microseconds per quarter */
     LPMIDIHDR q[64]; int nq;        /* queued buffers, oldest first */
@@ -512,6 +513,7 @@ struct rm_stream {
 
 static void stream_free(rm_stream *st)
 {
+    CloseHandle(st->thread);            /* (not before: a Stop on another thread may be waiting on it) */
     CloseHandle(st->wake);
     DeleteCriticalSection(&st->cs);
     free(st->o);
@@ -600,13 +602,15 @@ static DWORD stream_pump(rm_stream *st, pending_cb *cbs, int *ncb)
     return INFINITE;
 }
 
-/* the callbacks of the thread's batch that have not gone out, in order, whichever thread sends them */
-static void batch_send(rm_stream *st)
+/* the callbacks of the thread's batch that have not gone out, in order, whichever thread sends them; or (back) those of the
+ * buffers given back, by whichever call is the innermost: a Close from one of a Stop's sends the rest before MOM_CLOSE */
+static void cbs_send(rm_stream *st, int back)
 {
     for (;;) {
         EnterCriticalSection(&st->cs);
-        const int more = st->icb < st->ncb;
-        const pending_cb c = more ? st->cbs[st->icb++] : (pending_cb){ 0 };
+        int *i = back ? &st->iback : &st->icb;
+        const int more = *i < (back ? st->nback : st->ncb);
+        const pending_cb c = more ? (back ? st->back : st->cbs)[(*i)++] : (pending_cb){ 0 };
         LeaveCriticalSection(&st->cs);
         if (!more) return;
         callback(st->o, c.msg, c.p1);
@@ -624,7 +628,7 @@ static DWORD WINAPI stream_thread(LPVOID p)
         const int any = st->sending = st->ncb > 0;
         LeaveCriticalSection(&st->cs);
         if (any) {
-            batch_send(st);
+            cbs_send(st, 0);
             EnterCriticalSection(&st->cs);
             st->sending = 0;
             LeaveCriticalSection(&st->cs);
@@ -653,7 +657,7 @@ static int batch_finish(rm_stream *st, DWORD ms)
             /* (its handle: the thread is gone when the process ends) */
             if (!busy || GetTickCount() - t0 >= ms || WaitForSingleObject(st->thread, 1) == WAIT_OBJECT_0) break;
         }
-    batch_send(st);
+    cbs_send(st, 0);
     return !busy;
 }
 
@@ -665,14 +669,28 @@ static int stream_flush(rm_stream *st, DWORD ms, int reset)
     int ncb = 0;
     EnterCriticalSection(&st->cs);
     st->running = 0;
+    if (reset) st->o->running = 0;
     while (st->nq) finish_head(st, cbs, &ncb);
+    st->nback -= st->iback;
+    memmove(st->back, st->back + st->iback, (size_t)st->nback * sizeof(*st->back));
+    st->iback = 0;
+    for (int i = 0; i < ncb && st->nback < 128; i++) st->back[st->nback++] = cbs[i];
     st->base_us = 0; st->due_us = 0; st->have_due = 0; st->ticks = 0; st->ofs = 0; st->last_us = 0;
     LeaveCriticalSection(&st->cs);
     all_off();
     if (reset) controllers_off();
     const int idle = batch_finish(st, ms);
-    for (int i = 0; i < ncb; i++) callback(st->o, cbs[i].msg, cbs[i].p1);
+    cbs_send(st, 1);
     return idle;
+}
+
+/* the same for a Stop or a Reset: one of the callbacks may close the stream, which must last until this is done with it */
+static void stream_stop(rm_stream *st, int reset)
+{
+    InterlockedIncrement(&st->owners);
+    stream_flush(st, 200, reset);
+    SetEvent(st->wake);
+    if (!InterlockedDecrement(&st->owners)) stream_free(st);
 }
 
 static rm_stream *our_stream(HMIDISTRM h)
@@ -804,7 +822,7 @@ static MMRESULT WINAPI hs_stop(HMIDISTRM h)
     ENTER();
     MMRESULT r = 0;
     rm_stream *st = our_stream(h);
-    if (st) { stream_flush(st, 200, 0); SetEvent(st->wake); }
+    if (st) stream_stop(st, 0);
     else r = s_stop(h);
     LEAVE();
     TRACE("midi: %smidiStreamStop(%p) -> %u", IND, (void *)h, r);
@@ -817,7 +835,6 @@ static void stream_close(rm_midiout *o)
     InterlockedExchange(&st->quit, 1);
     SetEvent(st->wake);
     if (GetCurrentThreadId() != GetThreadId(st->thread)) WaitForSingleObject(st->thread, idle ? 2000 : 0);
-    CloseHandle(st->thread);
     EnterCriticalSection(&s_mcs);
     for (int i = 0; i < 16; i++) if (s_outs[i] == o) s_outs[i] = NULL;
     LeaveCriticalSection(&s_mcs);

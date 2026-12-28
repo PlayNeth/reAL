@@ -873,10 +873,16 @@ static void beside(void)
     }
     CALL(s, SRC_SetVelocity3f, F(0), F(0), F(0));
     CALL(s, SRC_SetPitch, F(2)); CALL(g_root, ROOT_Flush); Sleep(50);
-    DWORD fast = 0;                     /* (more than once: Wine's output can run slow for a second as it starts) */
-    for (int k = 0; k < 6 && (fast < 18000 || fast > 53000); k++) fast = moved(s, 300);
-    SAY("at twice its pitch, at twice its rate", fast > 18000 && fast < 53000);     /* (26460) */
-    if (bad) printf("  (%lu bytes)\n", fast);
+    double fast = 0;                    /* bytes a second; more than once: Wine's output can run slow for a second as it starts */
+    for (int k = 0; k < 6 && (fast < 75000 || fast > 100000); k++) {
+        LARGE_INTEGER hz, t0, t1;
+        QueryPerformanceFrequency(&hz); QueryPerformanceCounter(&t0);
+        const DWORD n = moved(s, 300);
+        QueryPerformanceCounter(&t1);
+        fast = (double)n * (double)hz.QuadPart / (double)(t1.QuadPart - t0.QuadPart);
+    }
+    SAY("at twice its pitch, at twice its rate", fast > 75000 && fast < 100000);    /* (88200) */
+    if (bad) printf("  (%.0f bytes a second)\n", fast);
     CALL(s, SRC_SetPitch, F(1));
 
     /* the game writes the primary buffer itself: its own buffers are lost, A3D's are not */
