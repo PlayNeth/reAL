@@ -182,13 +182,14 @@ def reference(clsid, guid=None, name=None, file=None):
     valid |= 0x02                                                             # DMUS_OBJ_CLASS
     return LIST('DMRF', chunk('refh', guid_bytes(clsid) + struct.pack('<I', valid)), *items)
 
-def band(guid, name, insts):
-    """insts: (pchannel, patch, volume, pan, collection file or None); bins as DMUS_IO_INSTRUMENT."""
+def band(guid, name, insts, gm=False):
+    """insts: (pchannel, patch, volume, pan, collection file or None); bins as DMUS_IO_INSTRUMENT.  gm: those without a
+    collection are of the General MIDI set (Microsoft's downloads none otherwise)"""
     lbin = []
     for pch, patch, vol, pan, coll in insts:
         # DMUS_IO_INSTRUMENT: dwPatch, dwAssignPatch, dwNoteRanges[4], dwPChannel, dwFlags, bPan, bVolume,
         # nTranspose, dwChannelPriority, nPitchBendRange (+2 padding)
-        bins = struct.pack('<II4IIIBBhIh2x', patch, 0, 0, 0, 0, 0, pch, 0x1 | 0x20 | 0x40, pan, vol, 0, 0x80000002,
+        bins = struct.pack('<II4IIIBBhIh2x', patch, 0, 0, 0, 0, 0, pch, 0x1 | 0x20 | 0x40 | (0x100 if gm and not coll else 0), pan, vol, 0, 0x80000002,
                            0)
         items = [chunk('bins', bins)]
         if coll:

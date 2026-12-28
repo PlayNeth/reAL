@@ -2,11 +2,13 @@
  *   kitrun.exe <list> <results folder>
  * A line: name | folder | seconds | needs | command.  The command runs in the folder, its output goes to <results>\<name>.txt
  * and it is ended after that many seconds; no crash dialogue comes up.  "rec" in needs: what the default output plays
- * meanwhile is recorded to <results>\<name>.wav (WASAPI loopback, 16-bit stereo at the output's rate).  Any other word in
+ * meanwhile is recorded to <results>\<name>.wav (WASAPI loopback, 16-bit stereo at the output's rate; on Windows XP, which
+ * has none, what its recording device gives, "Stereo Mix" picked there: 44.1 kHz).  Any other word in
  * needs is a file: the line is left out when the folder doesn't have it.  # begins a remark, @ a line to show. */
 #define COBJMACROS
 #include <initguid.h>
 #include <windows.h>
+#include <mmsystem.h>
 #include <mmreg.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
@@ -95,6 +97,53 @@ static void rec_close(void)
     memset(&r, 0, sizeof(r));
 }
 
+/* the same from the recording device waveIn has by default, for a Windows without WASAPI */
+enum { WB = 16, WLEN = 4410 * 4 };
+static struct { HWAVEIN h; WAVEHDR hd[WB]; char b[WB][WLEN]; int at; FILE *f; DWORD bytes; } wi;
+static void wi_header(void)
+{
+    const DWORD h[11] = { 0x46464952, 36 + wi.bytes, 0x45564157, 0x20746d66, 16, 0x00020001, 44100, 44100 * 4, 0x00100004, 0x61746164, wi.bytes };
+    fseek(wi.f, 0, SEEK_SET);
+    fwrite(h, 4, 11, wi.f);
+}
+static const char *wi_open(const char *file)
+{
+    static const WAVEFORMATEX wf = { WAVE_FORMAT_PCM, 2, 44100, 44100 * 4, 4, 16, 0 };
+    memset(&wi, 0, sizeof(wi));
+    if (waveInOpen(&wi.h, WAVE_MAPPER, &wf, 0, 0, CALLBACK_NULL)) { wi.h = NULL; return "no recording device"; }
+    if (!(wi.f = fopen(file, "wb"))) return "the recording cannot be written";
+    wi_header();
+    for (int i = 0; i < WB; i++) {
+        wi.hd[i].lpData = wi.b[i]; wi.hd[i].dwBufferLength = WLEN;
+        waveInPrepareHeader(wi.h, &wi.hd[i], sizeof(WAVEHDR));
+        waveInAddBuffer(wi.h, &wi.hd[i], sizeof(WAVEHDR));
+    }
+    waveInStart(wi.h);
+    return NULL;
+}
+static void wi_step(int again)
+{
+    for (int n = 0; n < WB && (wi.hd[wi.at].dwFlags & WHDR_DONE); n++, wi.at = (wi.at + 1) % WB) {
+        WAVEHDR *h = &wi.hd[wi.at];
+        fwrite(h->lpData, 1, h->dwBytesRecorded, wi.f);
+        wi.bytes += h->dwBytesRecorded;
+        h->dwFlags &= ~WHDR_DONE;
+        h->dwBytesRecorded = 0;
+        if (again) waveInAddBuffer(wi.h, h, sizeof(WAVEHDR));
+    }
+}
+static void wi_close(void)
+{
+    if (wi.h) {
+        waveInReset(wi.h);
+        if (wi.f) wi_step(0);
+        for (int i = 0; i < WB; i++) if (wi.hd[i].dwFlags & WHDR_PREPARED) waveInUnprepareHeader(wi.h, &wi.hd[i], sizeof(WAVEHDR));
+        waveInClose(wi.h);
+    }
+    if (wi.f) { wi_header(); fclose(wi.f); }
+    memset(&wi, 0, sizeof(wi));
+}
+
 /* ------------------------------------------------------------------ the lines */
 static char *trim(char *s)
 {
@@ -153,7 +202,7 @@ static DWORD run(const char *folder, const char *cmd, const char *out, DWORD sec
         ResumeThread(pi.hThread);
         const DWORD t0 = GetTickCount();
         while (WaitForSingleObject(pi.hProcess, 20) == WAIT_TIMEOUT) {
-            if (rec) rec_step();
+            if (rec == 1) rec_step(); else if (rec) wi_step(1);
             if (GetTickCount() - t0 > seconds * 1000) { TerminateJobObject(job, 0xdead); *ended = 1; WaitForSingleObject(pi.hProcess, 5000); break; }
         }
         GetExitCodeProcess(pi.hProcess, &code);
@@ -203,10 +252,15 @@ int main(int argc, char **argv)
         }
         const char *why = NULL;
         snprintf(path, sizeof(path), "%s\\%s.wav", argv[2], c[0]);
-        if (rec && (why = rec_open(path))) { rec_close(); rec = 0; }
+        if (rec && (why = getenv("KITRUN_WAVEIN") ? "no device enumerator" : rec_open(path))) {   /* (to try XP's way elsewhere) */
+            rec_close();
+            rec = 2;
+            if (!strcmp(why, "no device enumerator")) why = wi_open(path);      /* (Windows XP) */
+            if (why) { wi_close(); rec = 0; }
+        }
         snprintf(path, sizeof(path), "%s\\%s.txt", argv[2], c[0]);
         const DWORD t0 = GetTickCount(), code = run(c[1], c[4], path, (DWORD)atoi(c[2]), rec, &ended);
-        if (rec) rec_close();
+        if (rec == 1) rec_close(); else if (rec) wi_close();
         const DWORD t = (GetTickCount() - t0 + 500) / 1000;
         const char *how = ended == 2 ? "did not start" : ended ? "stopped, took too long" : code ? "ended early" : "done";
         printf("%s (%lu s)\n", how, t);

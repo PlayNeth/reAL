@@ -2,6 +2,7 @@
  * parameter interfaces and the processed audio.  Run through tests/comcmp.sh with the probe DMO (tests/fxprobe.c)
  * registered and FXPROBE_LOG=fxlog.txt FXPROBE_DATA=fxdata.raw in the environment:
  *   FXPROBE_LOG=fxlog.txt FXPROBE_DATA=fxdata.raw sh tests/comcmp.sh fxtest.exe [section]
+ * FXTEST_KEEP=<start of a name>: `data` keeps what each run gave, as <name>01.raw and on
  * Sections: api, params, data, seq, process (default: all). */
 #define COBJMACROS
 #define INITGUID
@@ -422,12 +423,14 @@ static void run_data(const char *name, const GUID *g, const void *params, WORD t
     setfx(b, t, g ? 2 : 1, g ? chain : chain + 1, 0);
     if (g && params) {
         void **o = NULL;
-        IDirectSoundBuffer8_GetObjectInPath(b, g, 0, &IID_IUnknown, (void **)&o);
+        hr = IDirectSoundBuffer8_GetObjectInPath(b, g, 0, &IID_IUnknown, (void **)&o);
+        if (FAILED(hr) || !o) { printf("  no object %08lx\n", hr); IDirectSoundBuffer8_Release(b); return; }
         for (unsigned k = 0; k < NFX; k++) if (IsEqualGUID(fxs[k].guid, g)) {
             void **i = NULL;
-            IUnknown_QueryInterface((IUnknown *)o, fxs[k].iid, (void **)&i);
-            printf("  set %08lx\n", (*(const fxvtbl **)i)->Set(i, params));
-            IUnknown_Release((IUnknown *)i);
+            if (SUCCEEDED(IUnknown_QueryInterface((IUnknown *)o, fxs[k].iid, (void **)&i)) && i) {
+                printf("  set %08lx\n", (*(const fxvtbl **)i)->Set(i, params));
+                IUnknown_Release((IUnknown *)i);
+            }
         }
         IUnknown_Release((IUnknown *)o);
     }
@@ -444,6 +447,11 @@ static void run_data(const char *name, const GUID *g, const void *params, WORD t
     IDirectSoundBuffer8_Release(b);
     BYTE *d; DWORD len;
     readfile("fxdata.raw", &d, &len);
+    if (getenv("FXTEST_KEEP")) {        /* the data itself, numbered in the order of the runs */
+        static int run; char to[MAX_PATH];
+        snprintf(to, sizeof(to), "%s%02d.raw", getenv("FXTEST_KEEP"), ++run);
+        CopyFileA("fxdata.raw", to, FALSE);
+    }
     DWORD cmp = n * 3 / 4;           /* the first 1.5 s: written ahead well before the end */
     if (jump) {
         /* the stream restarts at 0 after the jump: find the second copy of the processed start (Discontinuity

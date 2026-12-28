@@ -1,0 +1,159 @@
+# kitrun's list for runxp.bat: name | folder | seconds | needs | command (tests/kitrun.c)
+@
+@ Part 1 of 5: which DirectMusic this Windows has
+xp-check | XP | 60 |  | dmcheck.exe
+@
+@ Part 2 of 5: the MIDI synthesizer and DirectMusic, recorded (about 6 minutes; music is heard)
+xp-midi | XP | 60 | rec | miditest.exe xp.mid 26000 2
+xp-midi-notes | XP | 60 | rec | miditest.exe xp.mid 0 1
+xp-midi-all | XP | 130 | rec | miditest.exe xpall.mid 97000 2
+xp-midi-stream | XP | 60 | rec | streamtest.exe
+xp-dm-mid | XP | 60 | rec | dmplay.exe xp.mid 26000
+xp-dm-sgt | XP | 60 | rec | dmplay.exe sndstyle.sgt 12000
+xp-dm-sgt2 | XP | 60 | rec | dmplay.exe sndseq.sgt 12000
+@
+@ Part 3 of 5: DirectMusic starting and stopping, recorded (about 4 minutes; music and clicks are heard)
+xp-act-port | XP | 60 | rec | acttest.exe port
+xp-act-ctl | XP | 60 | rec | acttest.exe ctl
+xp-act-dm | XP | 60 | rec | acttest.exe dm
+xp-act-perf6 | XP | 60 | rec | acttest.exe perf6
+xp-act-perf8 | XP | 60 | rec | acttest.exe perf8
+xp-act-own | XP | 60 | rec | acttest.exe own
+xp-act-early | XP | 60 | rec | acttest.exe early
+xp-act-added | XP | 60 | rec | acttest.exe added
+xp-act-wave | XP | 60 | rec | acttest.exe wave
+xp-act-stall | XP | 60 | rec | acttest.exe stall
+xp-act-stall2 | XP | 60 | rec | acttest.exe stall2
+xp-act-stall3 | XP | 60 | rec | acttest.exe stall3
+xp-act-stall4 | XP | 60 | rec | acttest.exe stall4
+xp-act-same | XP | 60 | rec | acttest.exe same
+@
+@ Part 4 of 5: DirectMusic and DirectSound, call by call (about 20 minutes)
+xp-001 | XP | 240 |  | comtest.exe
+xp-002 | XP | 240 |  | dx6test.exe port
+xp-003 | XP | 240 |  | dx6test.exe buffer
+xp-004 | XP | 240 |  | dx6test.exe play
+xp-005 | XP | 240 |  | dx6test.exe clock
+xp-006 | XP | 240 |  | dx6test.exe dmversion
+xp-007 | XP | 240 |  | dx7test.exe
+xp-008 | XP | 240 |  | dx7test.exe 6
+xp-009 | XP | 240 |  | dx7test.exe 7
+xp-010 | XP | 240 |  | dx7test.exe 8
+xp-011 | XP | 240 |  | dx7test.exe qi
+xp-012 | XP | 240 |  | dx7test.exe noport
+xp-013 | XP | 240 |  | dx7test.exe stopall
+xp-014 | XP | 240 |  | dx7test.exe closed
+xp-015 | XP | 240 |  | dx7test.exe notify
+xp-016 | XP | 240 |  | dx7test.exe initplay
+xp-017 | XP | 240 |  | dx7test.exe stdpath
+xp-018 | XP | 240 |  | dx7test.exe reopen
+xp-019 | XP | 240 |  | dx7test.exe trackplay bells1.sgt fe_hard_04.sgt basic.sgt c1.sgt
+xp-022 | XP | 240 |  | fxtest.exe process
+xp-025 | XP | 240 |  | porttest.exe
+xp-026 | XP | 240 |  | porttest.exe connect
+xp-027 | XP | 240 |  | porttest.exe download
+xp-028 | XP | 240 |  | porttest.exe inst
+xp-029 | XP | 240 |  | primtest.exe
+xp-030 | XP | 240 |  | primtest.exe levels
+xp-031 | XP | 240 |  | primtest.exe api
+xp-032 | XP | 240 |  | primtest.exe secondary
+xp-033 | XP | 240 |  | primtest.exe more
+xp-034 | XP | 240 |  | primtest.exe object
+xp-035 | XP | 240 |  | primtest.exe refs
+xp-037 | XP | 240 |  | scrtest.exe . lang
+xp-038 | XP | 240 |  | scrtest.exe . files
+xp-039 | XP | 240 |  | scrtest.exe . auto
+xp-040 | XP | 240 |  | scrtest.exe . ole
+xp-041 | XP | 240 |  | scrtest.exe . track
+xp-042 | XP | 240 |  | scrtest.exe . ref
+xp-043 | XP | 240 |  | styletest.exe
+xp-044 | XP | 240 |  | stylecom.exe
+xp-045 | XP | 240 |  | cmapcom.exe
+xp-046 | XP | 240 |  | comptest.exe
+xp-047 | XP | 240 |  | comptest.exe shape
+xp-048 | XP | 240 |  | comptest.exe change
+xp-049 | XP | 240 |  | comptest.exe trans
+xp-050 | XP | 240 |  | comptest.exe join
+xp-051 | XP | 240 |  | comptest.exe recomp
+xp-052 | XP | 240 |  | comptest.exe align
+xp-053 | XP | 240 |  | comptest.exe pattrack
+xp-054 | XP | 240 |  | comptest.exe c1.sgt c2.sgt c3.sgt c4.sgt c5.sgt c6.sgt c7.sgt c8.sgt c9.sgt t1.sgt t2.sgt t3.sgt t4.sgt t5.sgt t6.sgt
+xp-055 | XP | 240 |  | theorytest.exe
+xp-056 | XP | 240 |  | trktest.exe container
+xp-057 | XP | 240 |  | trktest.exe lyrics
+xp-058 | XP | 240 |  | trktest.exe trigger
+xp-059 | XP | 240 |  | trktest.exe param
+xp-060 | XP | 600 |  | trktest.exe standalone lyr.sgt basic.sgt bells1.sgt pctl.sgt c1.sgt params.sgt aprim.sgt
+xp-063 | XP | 240 |  | waveloop.exe 0
+xp-064 | XP | 240 |  | waveloop.exe 2
+xp-065 | XP | 240 |  | waveloop.exe inf
+xp-066 | XP | 240 |  | waveloop.exe 3 loop
+xp-067 | XP | 240 |  | waveloop.exe 2 part
+xp-068 | XP | 240 |  | waveloop.exe 0 start
+xp-069 | XP | 240 |  | waveloop.exe 2 start
+xp-070 | XP | 240 |  | waveloop.exe 0 after
+xp-071 | XP | 240 |  | waveloop.exe 1 after
+xp-072 | XP | 240 |  | waveloop.exe 0 self
+xp-073 | XP | 240 |  | waveloop.exe clock 0
+xp-074 | XP | 240 |  | waveloop.exe clock 2
+xp-075 | XP | 240 |  | waveloop.exe clock 2 100 300
+xp-076 | XP | 240 |  | waveloop.exe clock inf 200 400
+xp-077 | XP | 240 |  | segtest.exe set
+xp-078 | XP | 240 |  | segtest.exe clone
+xp-079 | XP | 240 |  | segtest.exe load
+xp-080 | XP | 240 |  | segtest.exe desc
+xp-081 | XP | 240 |  | playtest.exe before .
+xp-082 | XP | 240 |  | playtest.exe past .
+xp-083 | XP | 240 |  | playtest.exe reps .
+xp-084 | XP | 240 |  | playtest.exe queue .
+xp-085 | XP | 240 |  | playtest.exe stopdef .
+xp-086 | XP | 240 |  | playtest.exe pathstop .
+xp-087 | XP | 240 |  | playtest.exe pathfrom .
+xp-088 | XP | 240 |  | playtest.exe params .
+xp-089 | XP | 240 |  | playtest.exe stopmsg .
+xp-090 | XP | 240 |  | playtest.exe usepath .
+xp-091 | XP | 240 |  | clocktest.exe api
+xp-092 | XP | 240 |  | clocktest.exe . clockseg
+xp-093 | XP | 240 |  | clocktest.exe . clockcfg
+xp-095 | XP | 240 |  | edgetest.exe init
+xp-096 | XP | 240 |  | edgetest.exe ports
+xp-097 | XP | 240 |  | edgetest.exe ptrs
+xp-098 | XP | 240 |  | edgetest.exe sendpmsg
+xp-099 | XP | 240 |  | edgetest.exe otherpath
+xp-100 | XP | 240 |  | edgetest.exe retired
+xp-101 | XP | 240 |  | segtest.exe zombie .
+xp-102 | XP | 240 |  | tooltest.exe .
+xp-103 | XP | 240 |  | vertest.exe
+xp-104 | XP | 240 |  | segtest.exe wave
+xp-105 | XP | 240 |  | segtest.exe init
+xp-106 | XP | 240 |  | segtest.exe objects .
+xp-107 | XP | 60 |  | scrtest.exe . lockup
+@
+@ Part 5 of 5: the effects sample by sample, audiopaths, damaged files, waveOut (about 20 minutes)
+xp-200 | XP | 400 | fxprobe.dll | fxtest.exe api
+xp-201 | XP | 400 | fxprobe.dll | fxtest.exe params
+xp-202 | XP | 400 | fxprobe.dll | fxtest.exe seq
+xp-203 | XP | 900 | fxprobe.dll | fxtest.exe data
+xp-204 | XP | 120 | fxprobe.dll | cfgtest.exe std
+xp-205 | XP | 120 | fxprobe.dll | cfgtest.exe std2
+xp-206 | XP | 120 | fxprobe.dll | cfgtest.exe mono3d
+xp-207 | XP | 120 | fxprobe.dll | cfgtest.exe envrev
+xp-208 | XP | 120 | fxprobe.dll | cfgtest.exe custom
+xp-209 | XP | 120 | fxprobe.dll | cfgtest.exe plain
+xp-210 | XP | 120 | fxprobe.dll | cfgtest.exe custom3d
+xp-211 | XP | 120 | fxprobe.dll | cfgtest.exe mixin
+xp-212 | XP | 120 | fxprobe.dll | cfgtest.exe order
+xp-213 | XP | 120 | fxprobe.dll | cfgtest.exe nofeature
+xp-214 | XP | 120 | fxprobe.dll | cfgtest.exe mixplay
+xp-215 | XP | 120 | fxprobe.dll | cfgtest.exe envplay
+xp-216 | XP | 120 | fxprobe.dll | cfgtest.exe errors
+xp-217 | XP | 240 |  | ldfuzz.exe . 400 1
+xp-218 | XP | 240 |  | ldfuzz.exe . 400 2
+xp-219 | XP | 240 |  | notiftest.exe bells1.sgt
+xp-220 | XP | 240 |  | notiftest.exe xp.mid
+xp-221 | XP | 240 |  | dopptest.exe
+xp-223 | XP | 60 |  | wotest.exe
+xp-224 | XP | 60 | rec | wocomp.exe
+xp-225 | XP | 60 | rec | wocomp.exe pcm
+xp-226 | XP | 60 | rec | wocomp.exe split
+xp-227 | XP | 90 | rec | wocomp.exe codecs

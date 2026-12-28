@@ -59,4 +59,9 @@ More passes, if asked for them:
   left out (surround, the other reverb properties, which sounds reach the reverb, EAX changing as a sound plays). A part
   of it runs with reAL, whose reAL.ini has fixes=false and resampler=linear, and the last minute plays tones through
   waveOut in the formats this Windows has codecs for. About an hour and a half, results12.zip.
+- runxp.bat is for a Windows XP PC, without ALchemy: reAL's comparison tests under XP's own DirectMusic and DirectSound,
+  call by call, and its MIDI synthesizer and DirectMusic recorded from "Stereo Mix". The programs in its XP folder have to
+  be marked for XP first (forxp.py), with the files of run10.bat's Microsoft folder and xp.mid and xpall.mid (xpmid.py), and
+  sound.dls (tools/mkdls.py sound.dls whole) with the segments of tools/sty/cases.py. About 40 minutes, the folder resultsxp.
+- dmcheck.exe, by itself, says which of Microsoft's DirectMusic a Windows has (dmcheck.txt).
 Each pass writes its own folder and zip, so running one doesn't touch another's results.

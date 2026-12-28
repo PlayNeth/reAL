@@ -32,7 +32,6 @@
 #include <string.h>
 #include <math.h>
 #include <tlhelp32.h>
-#include <psapi.h>
 
 DEFINE_GUID(GUID_NULL_, 0,0,0,0,0,0,0,0,0,0,0);
 #define P(...) do { printf(__VA_ARGS__); fflush(stdout); } while (0)
@@ -228,17 +227,17 @@ typedef LONG (WINAPI *ntqit)(HANDLE, int, void *, ULONG, ULONG *);
 static int music_threads(HANDLE *th, int max)
 {
     ntqit q = (ntqit)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "NtQueryInformationThread");
-    MODULEINFO mi = { 0 };
+    const BYTE *base = (const BYTE *)GetModuleHandleA("dsound.dll");     /* (from its header: XP's kernel32 has no GetModuleInformation) */
+    const DWORD size = base ? ((const IMAGE_NT_HEADERS *)(base + ((const IMAGE_DOS_HEADER *)base)->e_lfanew))->OptionalHeader.SizeOfImage : 0;
     THREADENTRY32 te = { sizeof(te) };
     HANDLE all[64], snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     BYTE *at[64];
     int n = 0, k = 0;
-    GetModuleInformation(GetCurrentProcess(), GetModuleHandleA("dsound.dll"), &mi, sizeof(mi));
     for (BOOL ok = Thread32First(snap, &te); ok && n < 64; ok = Thread32Next(snap, &te)) {
         if (te.th32OwnerProcessID != GetCurrentProcessId()) continue;
         HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_QUERY_INFORMATION, FALSE, te.th32ThreadID);
         BYTE *a = NULL;
-        if (t && !q(t, 9, &a, sizeof(a), NULL) && a >= (BYTE *)mi.lpBaseOfDll && a < (BYTE *)mi.lpBaseOfDll + mi.SizeOfImage) {
+        if (t && !q(t, 9, &a, sizeof(a), NULL) && a >= base && a < base + size) {
             all[n] = t; at[n++] = a;
         } else if (t) CloseHandle(t);
     }

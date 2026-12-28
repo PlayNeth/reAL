@@ -939,7 +939,39 @@ def case_zombie(out):
     return {'zA.sgt': seg('zA', '8f6d1a10-1500-4000-8000-000000000001', 'zB.sgt'),
             'zB.sgt': seg('zB', '8f6d1a10-1500-4000-8000-000000000002', 'zA.sgt')}
 
-CASES = {'zombie': case_zombie, 'toolgraph': case_toolgraph, 'segpath': case_segpath, 'clocktracks': case_clocktracks, 'scripttrack': case_scripttrack, 'scriptref': case_scriptref, 'scriptauto': case_scriptauto, 'scriptcycle': case_scriptcycle, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
+def case_sound(out):
+    """two segments to be heard, with nothing left to chance: one plays a style over chords, one a sequence with curves,
+    each with a band half a bar in (what is
+    due at the very start can be late in Microsoft's) of General MIDI instruments and one of sound.dls (tools/mkdls.py sound.dls whole; the last channel)"""
+    st = Style('8f6d1a10-0000-4000-8000-0000000002f0', 'sound')
+    mel = st.part('8f6d1a10-0001-4000-8000-0000000002f1', playmode=DMUS_PLAYMODE_NORMALCHORD)
+    low = st.part('8f6d1a10-0001-4000-8000-0000000002f2', playmode=DMUS_PLAYMODE_PEDALPOINT)
+    drm = st.part('8f6d1a10-0001-4000-8000-0000000002f3', playmode=DMUS_PLAYMODE_FIXED)
+    for i in range(8): mel.note(i * 2, 0xffffffff, 300, music_value(5, i % 4, 0), vel=70 + 6 * i)
+    for i in range(2): low.note(i * 8, 0xffffffff, 1400, music_value(3, 0, 0), vel=100)
+    mel.curve(0, 0xffffffff, BAR, 0, 127, 60, etype=4, cc=11)
+    for i, k in enumerate((36, 42, 38, 42)): drm.note(i * 4, 0xffffffff, 100, k, vel=100)
+    pt = st.pattern('main', groove=(1, 100))
+    for part, ch in ((mel, 0), (low, 1), (drm, 9)): pt.partref(part, pchannel=ch)
+    insts = [(0, 0, 100, 40, None), (1, 33, 110, 64, None), (2, 48, 90, 90, None), (9, 0x80000000, 100, 64, None),
+             (3, 0, 90, 64, 'sound.dls')]
+    bands = [(BAR // 2, band('8f6d1a10-0005-4000-8000-0000000002f4', 'sound', insts, gm=True))]
+    a = Segment('8f6d1a10-1000-4000-8000-0000000002f5', 'sndstyle', 5 * BAR)
+    a.style([(0, 'sound.sty', st.guid, st.name)])
+    a.chords(0x00ab5ab5, [chord(0, 0, 0, 'C', 0), chord(BAR, 1, 0, 'F', 5), chord(2 * BAR, 2, 0, 'G7', 7, DOM7),
+                          chord(3 * BAR, 3, 0, 'Am', 9, MINOR), chord(4 * BAR, 4, 0, 'C', 0)])
+    b = Segment('8f6d1a10-1000-4000-8000-0000000002f6', 'sndseq', 5 * BAR)
+    ev = []
+    for bar in range(4):
+        t = (bar + 1) * BAR
+        for i in range(4): ev.append((t + i * 768, 600, (0, 1, 2, 3)[bar], 0x90, 60 + (0, 4, 7, 12)[i], 100))
+        ev.append((t, 100, 9, 0x90, 36, 100))
+    # (volume on the first bar with notes, pan on the second, the bend on the third)
+    b.seq(ev, curves=[(BAR, BAR, 0, 4, 7, 127, 40), (2 * BAR, BAR, 1, 4, 10, 0, 127), (3 * BAR, BAR, 2, 3, 0, 0x2000, 0x3fff)])
+    for g in (a, b): g.tempo([(0, 120.0)]); g.timesig([(0, 4, 4, 4)]); g.bands(bands)
+    return {'sound.sty': st.build(), 'sndstyle.sgt': a.build(), 'sndseq.sgt': b.build()}
+
+CASES = {'sound': case_sound, 'zombie': case_zombie, 'toolgraph': case_toolgraph, 'segpath': case_segpath, 'clocktracks': case_clocktracks, 'scripttrack': case_scripttrack, 'scriptref': case_scriptref, 'scriptauto': case_scriptauto, 'scriptcycle': case_scriptcycle, 'script': case_script, 'container': case_container, 'paramctl': case_paramctl, 'compose2': case_compose2, 'tracks': case_tracks, 'regen': case_regen, 'align': case_align, 'pattrack': case_pattrack, 'compose': case_compose, 'pattern': case_pattern, 'patmark': lambda o: case_pattern(o, 14, [1, 3, 2, 1, 0, 3]),
          'wavemute': case_wavemute, 'seqmute': case_seqmute, 'comstyle': case_comstyle, 'loop': case_loop, 'markers': case_markers, 'dx7': case_dx7, 'twostyles': case_twostyles, 'twots': case_twots, 'mute': case_mute, 'long': case_long,
 'basic': case_basic, 'params': case_params, 'mix1': lambda o: case_mix(o, 1), 'mix2': lambda o: case_mix(o, 2),
          'mix3': lambda o: case_mix(o, 3)}
