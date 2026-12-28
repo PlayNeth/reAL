@@ -1026,6 +1026,11 @@ the start of a file no longer spoils its first line.
   instrument loaded, without a second copy of the collection's samples. With `midirate=auto`, when the output changes
   rate the synth is made again at the new one and takes over the old one's state (`msynth_take_state`: each channel's
   registers, the controllers' values and points to come, the queued events); notes sounding at that moment stop.
+- The GM synth takes a bank select (CC0, CC32) only after a GS reset, and until a GM or XG one, with either `midisynth=`
+  (`msynth_set_gsbank`; 3.3.0). That is Windows 11's, measured (`tests/banktest.c`, run13.bat, read by
+  `tools/alchemy-kit/banks.py`: all 65 notes heard or silent alike since), and XP's, read in swmidi.sys. A DirectMusic
+  port takes them always. Until 3.3.0 only `midisynth=xp` had the rule: `vista` played a song's bank changes without a GS
+  reset, and where gm.dls lacks the variation, nothing at all. After a GS reset such a note is silent on Windows 11 too.
 - The GM synth has no reverb unless `midireverb=true`: Microsoft's GS synth has none (Vista's and later's opens without
   effects, XP's swmidi.sys has none at all). Until 2.2.0 it defaulted to DirectMusic's, on.
 - The GM synth has Microsoft's GS synth's voices: 32 and 8 spare (Vista's and later's GS device opens its DLS synth
@@ -1113,8 +1118,8 @@ the start of a file no longer spoils its first line.
     once (unless the region is self non-exclusive), not only each of its regions' own;
   - All Sound Off (CC120, and CC126/127) releases each held voice, sustained or not, where the DLS synth stops every
     voice at once;
-  - no reverb or chorus (no effects at all, so `midireverb` doesn't apply), no channel pressure, CC74 or XG mode, and a
-    bank select only after a GS reset; a program a bank lacks plays bank 0's.
+  - no reverb or chorus (no effects at all, so `midireverb` doesn't apply), no channel pressure, CC74 or XG mode; a program a
+    bank lacks plays bank 0's.
   - Same as Vista's: the velocity table (4000·log10(v/127)), the dB table (4095·10^(i/200)), the pan law, the per-voice
     limit and the gain arithmetic, CC7, CC10 and CC11 applied as they change, sustain, mono mode and the RPNs, the
     release and quick-stop code, key groups. swmidi is a DLS level 1 synth, which matters only with another

@@ -65,6 +65,8 @@ void dm_host_take_state(dm_host *dst, dm_host *src);
 void dm_host_set_reverb(dm_host *h, int on);
 /* the synth as Windows XP's (swmidi.sys) instead of Vista's and later's: msynth_set_xp */
 void dm_host_set_xp(dm_host *h, int on);
+/* bank selects as Windows' MIDI device takes them: msynth_set_gsbank */
+void dm_host_set_gsbank(dm_host *h, int on);
 /* the sink buffers' resampler (RL_INTERP_*), these and those made after, instead of resampler= */
 void dm_host_set_interp(dm_host *h, int interp);
 void dm_host_set_unlimited(dm_host *h, int on);

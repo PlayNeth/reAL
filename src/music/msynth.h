@@ -90,12 +90,14 @@ void msynth_set_mmx(msynth *s, int on);
  * - a voice's values are taken in swmidi's blocks of 1024 frames, with the block's events all in and a stretch not
  *   ending where the voice was stopped, so a voice stopped in a block fades over it (voice_mix, synth_mix; in real
  *   time dmhost stamps xp's messages a block later, so they have come);
- * - no channel pressure, reverb or chorus send, CC74 or XG mode, and a bank select only after a GS reset; a program
- *   a bank lacks plays bank 0's. */
+ * - no channel pressure, reverb or chorus send, CC74 or XG mode; a program a bank lacks plays bank 0's. */
 #define MS_XP_BOOST 1200
 #define MS_XP_SPARE 6       /* swmidi's spare voices (and 48 others): on, it trims the spare list to these, so it is set
                              * before the synth plays */
 void msynth_set_xp(msynth *s, int on);
+/* as Windows' MIDI device (Microsoft GS Wavetable Synth), XP's and Windows 11's: bank selects count only after a GS
+ * reset (until a GM or XG one); before, every program is bank 0's.  A DirectMusic port takes them always. */
+void msynth_set_gsbank(msynth *s, int on);
 /* overall gain in millibels (GUID_DMUS_PROP_Volume; the synth's own default is +600, DirectMusic's port sets 0) */
 void msynth_set_gain(msynth *s, int32_t mb);
 void msynth_set_lr_gain(msynth *s, int32_t mb_l, int32_t mb_r);

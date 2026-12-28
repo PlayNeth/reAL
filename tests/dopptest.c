@@ -46,6 +46,7 @@ int main(int argc, char **argv)
     /* "53" or "24": run the cases with the x87 at that precision (the offset is computed on the calling thread; MSVC
      * programs run at 53 bits, Direct3D drops to 24, MinGW's default is 64) */
     unsigned pc = argc > 1 ? (unsigned)atoi(argv[1]) : 0;
+    LoadLibraryA("dsound.dll");     /* (reAL beside the program stands in for DirectMusic once it is loaded) */
     CoInitialize(NULL);
     IDirectMusicPerformance8 *perf;
     if (FAILED(CoCreateInstance(&CLSID_DirectMusicPerformance, NULL, CLSCTX_INPROC, &IID_IDirectMusicPerformance8, (void **)&perf))) {
@@ -64,7 +65,9 @@ int main(int argc, char **argv)
     if (FAILED(hr)) { printf("listener %08lx\n", hr); return 1; }
     int hooked = hook_dsound();
     WAVEFORMATEX wf; DWORD got;
-    IDirectSoundBuffer8_GetFormat(b, &wf, sizeof(wf), &got);
+    memset(&wf, 0, sizeof(wf));
+    hr = IDirectSoundBuffer8_GetFormat(b, &wf, sizeof(wf), &got);
+    if (FAILED(hr)) printf("GetFormat %08lx\n", hr);
     printf("# rate %lu hooked %d\n", wf.nSamplesPerSec, hooked);
 
     if (pc == 53) _controlfp(_PC_53, _MCW_PC);

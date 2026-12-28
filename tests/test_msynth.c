@@ -177,9 +177,37 @@ static int silence_and_delay(void)
     return fails;
 }
 
+/* a bank the program isn't in, chosen before its note: Windows' MIDI device plays bank 0's until a GS reset, then nothing,
+ * and bank 0's again after a GM or an XG one (tests/banktest.c on Windows 11); a DirectMusic port, nothing at once */
+static int banks(void)
+{
+    static const uint8_t gs[] = { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0, 0x7f, 0, 0x41, 0xf7 }, gm[] = { 0xf0, 0x7e, 0x7f, 9, 1, 0xf7 },
+                         xg[] = { 0xf0, 0x43, 0x10, 0x4c, 0, 0, 0x7e, 0, 0xf7 };
+    static const struct { const uint8_t *m; uint32_t len; int heard; } mode[] = {
+        { NULL, 0, 1 }, { gm, sizeof(gm), 1 }, { gs, sizeof(gs), 0 }, { gm, sizeof(gm), 1 }, { gs, sizeof(gs), 0 }, { xg, sizeof(xg), 1 } };
+    int fails = 0;
+    for (int dev = 0; dev < 2; dev++) for (int cc = 0; cc <= 32; cc += 32) {
+        msynth *s = msynth_new(22050, 8, 1, 1);
+        msynth_set_gain(s, 0); msynth_set_gsbank(s, dev);
+        if (noise_dl(msynth_download, s, 16, 1, 0, 22050) < 0) fails++;
+        for (int k = 0; k < (dev ? 6 : 1); k++) {
+            const uint8_t bank[3] = { 0xb1, (uint8_t)cc, 8 }, prog[2] = { 0xc1, 0 }, on[3] = { 0x91, 60, 120 };
+            const int64_t at = k * 4096;
+            if (mode[k].m) msynth_midi(s, at + 8, mode[k].m, mode[k].len, 1);
+            msynth_midi(s, at + 16, bank, 3, 1); msynth_midi(s, at + 24, prog, 2, 1); msynth_midi(s, at + 32, on, 3, 1);
+            const int got = peak_of(s, 2048), want = dev && mode[k].heard;
+            if ((got > 200) != want) { printf("FAIL msynth banks: device %d, CC%d, step %d: peak %d\n", dev, cc, k, got); fails++; }
+            msynth_silence(s);
+            peak_of(s, 2048);
+        }
+        msynth_free(s);
+    }
+    return fails;
+}
+
 static int self_test(void)
 {
-    int fails = sse2_and_steps() + silence_and_delay();
+    int fails = sse2_and_steps() + silence_and_delay() + banks();
     /* 1. msynth_set_lr_gain: independent L/R master attenuation on stereo synth */
     msynth *s = msynth_new(44100, 8, 1, 1);
     if (!s) return 1;

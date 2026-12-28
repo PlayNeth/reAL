@@ -82,6 +82,7 @@ static void host_setup(dm_host *h)
 {
     dm_host_set_reverb(h, g_cfg.midi_reverb && !g_cfg.midi_xp);
     dm_host_set_xp(h, g_cfg.midi_xp);
+    dm_host_set_gsbank(h, 1);
     dm_host_set_interp(h, g_cfg.midi_xp ? RL_INTERP_SINC_XP : RL_INTERP_SINC);
     dm_host_set_unlimited(h, g_cfg.midi_xp && !g_cfg.fixes);
 }

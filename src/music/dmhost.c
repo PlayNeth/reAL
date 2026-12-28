@@ -1340,6 +1340,13 @@ void dm_host_set_unlimited(dm_host *h, int on)
     host_leave(h);
 }
 
+void dm_host_set_gsbank(dm_host *h, int on)
+{
+    host_enter(h);
+    msynth_set_gsbank(h->syn, on);
+    host_leave(h);
+}
+
 /* XP's synth: and a message is stamped a block of XP's further ahead (1024 frames at 22050 Hz, 46 ms), past what the
  * sink can have mixed of the block it falls in.  XP takes a block's events before it mixes any of it (msynth's
  * synth_mix); here a message only arrives as it's due, and by then the sink has mixed up to 80 ms ahead, part of the

@@ -388,6 +388,7 @@ struct msynth {
     int stereo;             /* +a4 */
     int mmx;                /* +268 */
     int xp;                 /* Windows XP's synth (swmidi.sys), not this one: msynth_set_xp */
+    int gsbank;             /* Windows' MIDI device, not a DirectMusic port: msynth_set_gsbank */
     int64_t xpspare;        /* xp: the block whose spare voices synth_mix1 has freed, + 1 (0: none yet) */
     uint32_t fixes;         /* MS_FIX_* */
     int mute;               /* msynth_mute */
@@ -1994,11 +1995,11 @@ static void cl_free(ms_cl *c)
 /* 77483310: a short MIDI message at t */
 static void cl_midi(ms_cl *c, int64_t t, uint8_t st, uint8_t d1, uint8_t d2)
 {
-    /* XP's reads no channel pressure, no reverb or chorus send, no CC74, and a bank select only after a GS reset
-     * (swmidi's message handler) */
-    if (c->synth->xp && ((st & 0xf0) == 0xd0 || ((st & 0xf0) == 0xb0 && (d1 == 91 || d1 == 93 || d1 == 74 ||
-                                                                         ((d1 == 0 || d1 == 32) && !c->gsmode)))))
-        return;
+    /* Windows' MIDI device takes a bank select only after a GS reset, XP's (swmidi's message handler) and Windows 11's
+     * (tests/banktest.c on it) */
+    if (c->synth->gsbank && !c->gsmode && (st & 0xf0) == 0xb0 && (d1 == 0 || d1 == 32)) return;
+    /* XP's reads no channel pressure, no reverb or chorus send and no CC74 */
+    if (c->synth->xp && ((st & 0xf0) == 0xd0 || ((st & 0xf0) == 0xb0 && (d1 == 91 || d1 == 93 || d1 == 74)))) return;
     for (int slot = 0; slot < 16; slot++) {
         if ((st & 0xf) != c->chan[slot]) continue;
         switch (st & 0xf0) {
@@ -2462,6 +2463,7 @@ void msynth_read(msynth *s, int16_t **bufs, const uint32_t *busids, const uint32
 }
 
 void msynth_set_mmx(msynth *s, int on) { s->mmx = on; }
+void msynth_set_gsbank(msynth *s, int on) { s->gsbank = on != 0; }
 void msynth_set_xp(msynth *s, int on)
 {
     s->xp = on != 0;
