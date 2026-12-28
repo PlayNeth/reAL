@@ -239,6 +239,7 @@ struct rl_buffer {
     rl_voice      voice;
     LONG          volume, pan;
     DWORD         freq;         /* 0 means original */
+    BOOL          freq_zero;    /* SetFrequency(0) was the last (buffer_speed) */
     BOOL          sink;         /* fed by the DirectMusic sink: always played at its own rate; its frequency and
                                  * Doppler shift go to the synth as pitch (rl_buffer_sink_cents) */
     int32_t       sink_cents;

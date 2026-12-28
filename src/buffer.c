@@ -137,6 +137,20 @@ static float damping(float gain, float f)
 
 static void route_speakers(rl_buffer *b, BOOL spatial, BOOL everywhere, BOOL use_hrtf, const float pan[2], float level);
 
+/* (lock held, voice.pitch the Doppler shift) ALchemy keeps a sound's speed, the frequency set over its own times that shift,
+ * between a tenth and ten times (0x10034201), and SetFrequency(0) is a speed of 0 there, not the original (0x1001e5b0):
+ * without the fixes.  With them any frequency plays as it is, as on Windows */
+static void buffer_speed(rl_buffer *b)
+{
+    const DWORD own = b->fmt.Format.nSamplesPerSec;
+    const double set = b->freq_zero ? 0.0 : b->freq ? b->freq : own, speed = own ? set * b->voice.pitch / own : 1.0;
+    b->voice.rate = (uint32_t)set;
+    if (speed < 0.1 || speed > 10.0) {
+        b->voice.rate = own;
+        b->voice.pitch = speed < 0.1 ? 0.1f : 10.0f;
+    }
+}
+
 static void update_gains(rl_buffer *b)
 {
     rl_device *dev = b->dev;
@@ -250,6 +264,7 @@ static void update_gains(rl_buffer *b)
      * fixes one with no shift that is a number has none */
     if (b->voice.pitch < 0.1f) b->voice.pitch = 0.1f;
     if (g_cfg.fixes && !is_finite(b->voice.pitch)) b->voice.pitch = 1.0f;
+    if (!g_cfg.fixes && !b->sink && !b->is_a3d) buffer_speed(b);
 
     if (b->sink) {
         /* a sink buffer keeps its rate: the shift goes to the synth as a per-bus pitch offset (DirectX 8 sink).  These
@@ -770,7 +785,14 @@ HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl
     b->voice.n_notifies = 0;
     b->volume = src->volume;
     b->pan = src->pan;
+    if (!g_cfg.fixes) {
+        /* ALchemy hands the copy what its GetPan answers, 65536 for 1 dB, which its SetPan refuses above 10000 (0x1001b9be):
+         * a copy of a panned sound plays in the middle */
+        const LONG64 p = (LONG64)src->pan * 65536 / 100;
+        b->pan = p < DSBPAN_LEFT || p > DSBPAN_RIGHT ? 0 : (LONG)p;
+    }
     b->freq = src->freq;
+    b->freq_zero = src->freq_zero;
     b->src3d = src->src3d;
     b->src3d_pending = src->src3d_pending;
     b->eax1_mix = src->eax1_mix;

@@ -518,7 +518,8 @@ static HRESULT WINAPI dsb_SetFrequency(IDirectSoundBuffer8 *iface, DWORD freq)
     LOG_TRACE("Buffer[%d]::SetFrequency %lu", This->id, (unsigned long)freq);
     rl_buffer_lock(This);
     This->freq = freq;
-    if (This->sink) rl_buffer_update_gains(This);
+    This->freq_zero = !freq;
+    if (This->sink || !g_cfg.fixes) rl_buffer_update_gains(This);      /* (without the fixes the speed has limits) */
     else This->voice.rate = freq ? freq : orig_rate(This);
     LeaveCriticalSection(&This->dev->lock);
     return DS_OK;

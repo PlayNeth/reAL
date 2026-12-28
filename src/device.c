@@ -440,7 +440,9 @@ static void mix(rl_device *dev, UINT32 frames)
         b = next;
     }
     if (echo) echo_mix(dev);
-    float master = rl_db100_to_gain(dev->primary_volume);
+    /* (ALchemy keeps the primary buffer's volume and plays everything as loud as before: 0x1001e4a0 sets the buffer's own
+     * voice only; measured) */
+    float master = g_cfg.fixes ? rl_db100_to_gain(dev->primary_volume) : 1.0f;
     LeaveCriticalSection(&dev->lock);
 
     for (int k = 0; k < RL_SENDS; k++) {

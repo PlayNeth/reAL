@@ -126,6 +126,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [Scripts and the loader's lock, InitAudio, wave files described (3.2.2)](#scripts-and-the-loaders-lock-initaudio-wave-files-described-322)
   - [ALchemy on four speakers and more, and its treble filter (3.2.2)](#alchemy-on-four-speakers-and-more-and-its-treble-filter-322)
   - [EAX as it is heard (3.2.2)](#eax-as-it-is-heard-322)
+  - [DirectSound as it is heard under ALchemy (3.3.0)](#directsound-as-it-is-heard-under-alchemy-330)
   - [The mixer in parts (3.3.0)](#the-mixer-in-parts-330)
 - [What was agreed to remain](#what-was-agreed-to-remain)
 
@@ -2484,6 +2485,32 @@ Left as they are: ALchemy's gains glide for 2 ms and reAL's for 5; a slot's send
 sound's very first sample has no reverb; a reverb's tail ends at -43 dB or so, and one still ringing when the room changes goes
 on in the new room (reAL lets it ring out in the old one); with EAX 3, a change of velocities alone shifts nothing until a
 position changes too (0x1004c8b0's early return). The LFO phases of the chorus and flanger are not in step.
+
+### DirectSound as it is heard under ALchemy (3.3.0)
+
+`tests/dsprobe.c`, `spkprobe.c` and `eaxprobe.c` (the kit's run12.bat) measured what earlier passes had left out: rates, sample
+formats, pitch, ends, streaming, cursors, loudness, the primary buffer and duplicates, 96 and 192 kHz outputs, 5.1 with side
+speakers and 7.1 with front-of-centre ones, and the rest of EAX's reverb properties. ALchemy 2.4.2.1 on Windows 11, 41 parts.
+Three things differed that weren't known, all of them ALchemy's mistakes, so reAL does them with `fixes=false` only:
+- **The primary buffer's volume** is kept, read back, and heard in nothing (0x1001e4a0 sets the buffer's own voice).
+- **A sound's speed** (its frequency over its own, times the Doppler shift) stays between a tenth and ten times (0x10034201), and
+  SetFrequency(0), the original frequency on Windows, is a speed of 0 there (0x1001e5b0) and so a tenth.
+- **A duplicate plays in the middle**, whatever the pan of the buffer it was made from: DuplicateSoundBuffer sets the copy's pan to
+  what GetPan answers (0x1001b9be), GetPan answers 65536 for 1 dB, and SetPan refuses that.
+
+Not kept, fixes or not: ALchemy plays nothing on a mono output; it stops with an access violation on a 4.0 (surround) one;
+at 44.1 kHz it damages its heap, and two of the parts ended there. On a 7.1 output whose last two speakers are front of
+centre it plays the sides on those, as it doesn't look at the speaker mask; reAL shares a side sound among the front and rear
+ones. A SetCurrentPosition as a sound plays is a jump in ALchemy and a short fade in reAL. Sounds of another rate than the output's
+play 0.5 to 2 dB quieter in ALchemy, more the further it resamples.
+
+**ALchemy doesn't resample by linear interpolation**, as was said here and in the README since the sinc resampler came: that had
+not been measured. Sounds of 22050 and 44100 Hz come out with no image at all (below -100 dB, linear's are at -39 in the octave
+above) and no loss of treble, as if through the 80-tap `CMixBusSRC`; one of 11025 Hz has linear's images up to 11 kHz and
+none above, as if brought to 22050 Hz first. `resampler=linear` is not ALchemy's sound, then, but for those up to 11 kHz.
+
+The rest is what was known: ALchemy's HRTF colours every 3D sound on two speakers and on a front or rear pair, a reverb's tail
+ends at -43 dB or goes on into the next room, and the chorus builds up on the LFE.
 
 ### The mixer in parts (3.3.0)
 
