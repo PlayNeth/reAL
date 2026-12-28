@@ -555,7 +555,8 @@ static void restore_hklm(void)
         snprintf(key, sizeof(key), "Software\\Classes\\CLSID\\%s\\InprocServer32", name);
         HKEY h;
         if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, key, 0, KEY_WRITE, &h) == ERROR_SUCCESS) {
-            RegSetValueExA(h, NULL, 0, REG_SZ, (const BYTE *)val, (DWORD)strlen(val) + 1);
+            /* (kept as it was written: "%SystemRoot%\..." is only expanded from a value of that type) */
+            RegSetValueExA(h, NULL, 0, strchr(val, '%') ? REG_EXPAND_SZ : REG_SZ, (const BYTE *)val, (DWORD)strlen(val) + 1);
             RegCloseKey(h);
             n++;
         }

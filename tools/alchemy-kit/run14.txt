@@ -1,0 +1,4 @@
+# kitrun's list for run14.bat: name | folder | seconds | needs | command (tests/kitrun.c)
+@
+@ Windows' MIDI synthesizer after a reset and after closing and opening it, recorded (a minute; notes are heard)
+ms-again | . | 120 | rec | banktest.exe again

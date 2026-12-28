@@ -519,7 +519,8 @@ static HRESULT WINAPI dsb_SetFrequency(IDirectSoundBuffer8 *iface, DWORD freq)
     rl_buffer_lock(This);
     This->freq = freq;
     This->freq_zero = !freq;
-    if (This->sink || !g_cfg.fixes) rl_buffer_update_gains(This);      /* (without the fixes the speed has limits) */
+    /* (without the fixes a game's sounds have a speed limit; A3D's, which ALchemy has not, don't: buffer_speed) */
+    if (This->sink || (!g_cfg.fixes && !This->is_a3d)) rl_buffer_update_gains(This);
     else This->voice.rate = freq ? freq : orig_rate(This);
     LeaveCriticalSection(&This->dev->lock);
     return DS_OK;

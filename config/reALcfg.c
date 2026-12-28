@@ -847,7 +847,8 @@ static void game_save(int g)
     else if (shared) status(L"Saved %ls. What [%ls] has in your settings is left, as another game of the list has that name: it holds where this game has \"" AS_ALL L"\".", ini, osection);
     else if (wins[0]) status(L"Saved in your settings%ls, but %ls goes before them: take it out there, or keep these in its folder",
                              same ? L" (for every game of the list with this exe name)" : L"", wins);
-    else if (where == IN_USER && same) status(L"Saved %ls, for every game of the list whose exe has this name", ini);
+    else if (any && where == IN_USER && same) status(L"Saved %ls, for every game of the list whose exe has this name", ini);
+    else if (where == IN_USER && same) status(L"%ls is as all games are now, and so is every game of the list with this exe name", name_of(s_games[g]));
     else if (any) status(L"Saved %ls", ini);
     else status(L"%ls is as all games are", name_of(s_games[g]));
     game_elsewhere(g);

@@ -471,6 +471,23 @@ static void test_resampler_quality(void)
         CHECK(fabs(d - am[k].db) <= 0.15);
         if (am[k].rate == 22050 || (am[k].rate == 44100 && am[k].rate - am[k].f < am[k].out / 2)) CHECK(im < -85);
     }
+    {   /* by its own rate, also where the one it is played at is the output's to the hertz (then it could be copied) */
+        static float cs[4800], co[2 * 9600];
+        for (int i = 0; i < 4800; i++) cs[i] = 0.5f * (float)sin(2 * M_PI * i / 48.0);
+        double cl[3];
+        for (int k = 0; k < 3; k++) {
+            rl_voice c; memset(&c, 0, sizeof(c));
+            c.data = (const uint8_t *)cs; c.size = sizeof(cs); c.channels = 1; c.block = 4; c.sfmt = RL_F32; c.own_rate = 22050;
+            c.rate = 47990 + 10 * k; c.looping = 1; c.interp = RL_INTERP_ALCHEMY; c.gain[0] = c.gain[1] = 1.0f;
+            rl_voice_start(&c);
+            memset(co, 0, sizeof(co));
+            rl_voice_mix(&c, co, NULL, 9600, 48000, NULL);
+            double sum = 0;
+            for (int i = 4800; i < 9600; i++) sum += (double)co[2 * i] * co[2 * i];
+            cl[k] = 10 * log10(sum / 4800 / 0.125);
+        }
+        CHECK(fabs(cl[1] + 1.0) < 0.05 && fabs(cl[0] - cl[1]) < 0.02 && fabs(cl[2] - cl[1]) < 0.02);
+    }
     double ai[2];
     rs_play(RL_INTERP_ALCHEMY, 4000, 11025, 1.0f, 48000, y, n);
     ai[0] = tone_db(y, n, 7025, 48000) + 6.02; ai[1] = tone_db(y, n, 15025, 48000) + 6.02;

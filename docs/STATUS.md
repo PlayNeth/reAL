@@ -35,7 +35,7 @@ The version is 3.3.0. The other documents:
 
 **Output, mixer and resamplers** ([history](HISTORY.md#output-mixer-and-resamplers))
 - A mixer of its own over WASAPI, at the device's rate, the game's or a given one (`outrate=`).
-- Resamplers: `sinc` (default), [`bright`](HISTORY.md#resamplerbright-300) `linear` and [`alchemy`](HISTORY.md#resampleralchemy-330) (as ALchemy does it).
+- Resamplers: `sinc` (default), [`bright`](HISTORY.md#resamplerbright-300), `linear` and [`alchemy`](HISTORY.md#resampleralchemy-330) (as ALchemy does it).
 - ALchemy's [output limiter](HISTORY.md#output-limiter) (3 ms late), or with the fixes reAL's own, which lets nothing
   above full scale out. [Integer output](HISTORY.md#output-conversion-and-dither-outbits16) as ALchemy converts it, with
   dither.

@@ -145,9 +145,10 @@ static void buffer_speed(rl_buffer *b)
     const DWORD own = b->fmt.Format.nSamplesPerSec;
     const double set = b->freq_zero ? 0.0 : b->freq ? b->freq : own, speed = own ? set * b->voice.pitch / own : 1.0;
     b->voice.rate = (uint32_t)set;
-    if (speed < 0.1 || speed > 10.0) {
-        b->voice.rate = own;
-        b->voice.pitch = speed < 0.1 ? 0.1f : 10.0f;
+    if (speed < 0.1 || speed > 10.0) {      /* (nearly all of it in the rate, which the write cursor goes by) */
+        const double at = own * (speed < 0.1 ? 0.1 : 10.0);
+        b->voice.rate = at < 1.0 ? 1 : (uint32_t)at;
+        b->voice.pitch = (float)(at / b->voice.rate);
     }
 }
 

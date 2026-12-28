@@ -5,6 +5,8 @@
 -       | surround.exe                                                        | end
 -       | eaxtest.exe                                                         | END
 -       | unloadtest.exe                                                      | ok
+       | speedtest.exe                                                       | == 0 failure(s)
+fixes=false | speedtest.exe nofixes                                          | == 0 failure(s)
 music   | dsreload.exe                                                        | done
 music   | aptest.exe basic.sgt 1500                                           | play on the 3D path 00000000
 music   | notiftest.exe basic.sgt 2000                                        | RemoveNotificationType measure 00000000

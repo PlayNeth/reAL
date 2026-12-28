@@ -210,7 +210,7 @@ Keys in `[default]` apply to every game, and a `[game.exe]` section overrides th
 | `speakers` | `auto` (Windows' setup), `stereo`, `headphones`, `quad`, `5.1` or `7.1`. |
 | `cmss`, `cmssintensity` | CMSS-3D upmixing of stereo sounds, and its rear level (`-100`, the most, to `99`, next to none; `0` is ALchemy's default). |
 | `hrtf` | `auto` (default: a `reAL_hrtf.bin` or `reAL_hrtf.sofa` if there is one, otherwise panning), `builtin` (SADIE II's KU100 dummy head), a path to a SOFA file or a `reAL_hrtf.bin` (a Linux path works under Wine), or `off`. |
-| `resampler` | `sinc` (default), `bright` (sinc, but sounds of 11 kHz and below get linear's false treble above their own) `linear`, or `alchemy` (as ALchemy does it). The `midi=true` synth's music is always resampled with `sinc`, as Windows' audio engine does with its MIDI synth: ALchemy never played it. |
+| `resampler` | `sinc` (default), `bright` (sinc, but sounds of 11 kHz and below get linear's false treble above their own), `linear`, or `alchemy` (as ALchemy does it). The `midi=true` synth's music is always resampled with `sinc`, as Windows' audio engine does with its MIDI synth: ALchemy never played it. |
 | `fixes` | `false` behaves as ALchemy. |
 | `outbits` | `16`: reAL's output stream is 16-bit, converted by reAL with dither (as any 16-bit output is by default), where it is normally float and the sound server converts. For a sound card that runs at 16 bits under Wine (PulseAudio's default): quiet sounds and the tails of fades keep their shape. `dither=false` turns the dither off. |
 | `latency` | WASAPI buffer length in ms; `0` uses ALchemy's `buffers` × `duration` / 2. |

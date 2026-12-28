@@ -324,7 +324,7 @@ So sounds of 22050 and 44100 Hz come out without images, those of 11025 Hz with 
 `RL_INTERP_ALCHEMY` (`bus_plan`, `bus_render` in `src/mixcore.c`) does that for each voice, all the filters as one of 96 taps. What
 differs: their phase, and the last hundredths before the sound's own Nyquist frequency. `tests/test_mixcore.c` holds 16 levels
 measured from ALchemy, within 0.15 dB; of dsprobe's 2D cases of rates and pitch none is 1 dB off now (16 of 23 were). Sources of
-more than two channels take the sinc resampler. Nerf Arena Blast keeps `linear`, which was found to suit it, in the
+more than two channels take the sinc resampler, unless they are placed in 3D (their mean is played then). Nerf Arena Blast keeps `linear`, which was found to suit it, in the
 configurator's list.
 
 It costs about 1.7 times `sinc` for a stereo sound at 44100 Hz on a 48000 Hz output and twice for a pitched mono one at 22050 Hz
@@ -1031,7 +1031,7 @@ the start of a file no longer spoils its first line.
   instrument loaded, without a second copy of the collection's samples. With `midirate=auto`, when the output changes
   rate the synth is made again at the new one and takes over the old one's state (`msynth_take_state`: each channel's
   registers, the controllers' values and points to come, the queued events); notes sounding at that moment stop.
-- The GM synth takes a bank select (CC0, CC32) only after a GS reset, and until a GM or XG one, with either `midisynth=`
+- The GM synth takes a bank select (CC0, CC32) only after a GS reset, and until a GM or XG one (XP's knows no XG one), with either `midisynth=`
   (`msynth_set_gsbank`; 3.3.0). That is Windows 11's, measured (`tests/banktest.c`, run13.bat, read by
   `tools/alchemy-kit/banks.py`: all 65 notes heard or silent alike since), and XP's, read in swmidi.sys. A DirectMusic
   port takes them always. Until 3.3.0 only `midisynth=xp` had the rule: `vista` played a song's bank changes without a GS
@@ -2521,8 +2521,9 @@ speakers and 7.1 with front-of-centre ones, and the rest of EAX's reverb propert
 Three things differed that weren't known, all of them ALchemy's mistakes, so reAL does them with `fixes=false` only:
 - **The primary buffer's volume** is kept, read back, and heard in nothing (0x1001e4a0 sets the buffer's own voice).
 - **A sound's speed** (its frequency over its own, times the Doppler shift) stays between a tenth and ten times (0x10034201), and
-  SetFrequency(0), the original frequency on Windows, is a speed of 0 there (0x1001e5b0) and so a tenth.
-- **A duplicate plays in the middle**, whatever the pan of the buffer it was made from: DuplicateSoundBuffer sets the copy's pan to
+  SetFrequency(0), the original frequency on Windows, is a speed of 0 there (0x1001e5b0) and so a tenth.  A3D's sounds, which
+  ALchemy has not, have no limits.
+- **A duplicate plays in the middle** (from a pan of 0.16 dB on; one of less plays far to the side): DuplicateSoundBuffer sets the copy's pan to
   what GetPan answers (0x1001b9be), GetPan answers 65536 for 1 dB, and SetPan refuses that.
 
 Not kept, fixes or not: ALchemy plays nothing on a mono output; it stops with an access violation on a 4.0 (surround) one;

@@ -61,6 +61,8 @@ More passes, if asked for them:
   waveOut in the formats this Windows has codecs for. About an hour and a half, results12.zip.
 - run13.bat: which banks Windows' MIDI synthesizer plays programs from (banktest.exe, recorded; banks.py reads it), and
   dsprobe.exe's loudness and output rates again, which run12.bat's version didn't repeat exactly. 6 minutes, results13.zip.
+- run14.bat: what is left of a song in Windows' MIDI synthesizer after midiOutReset and after the device was closed and
+  opened (banktest.exe again, recorded). A minute, results14.zip; no other DLL is needed.
 - runxp.bat is for a Windows XP PC, without ALchemy: reAL's comparison tests under XP's own DirectMusic and DirectSound,
   call by call, and its MIDI synthesizer and DirectMusic recorded from "Stereo Mix". The programs in its XP folder have to
   be marked for XP first (forxp.py), with the files of run10.bat's Microsoft folder and xp.mid and xpall.mid (xpmid.py), and

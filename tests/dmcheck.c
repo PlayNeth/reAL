@@ -70,7 +70,7 @@ static int left(int fix)
         for (int i = 0; fix && i < n; i++) {
             char sub[128];
             snprintf(sub, sizeof(sub), "%s\\InprocServer32", name[i]);
-            if (!RegDeleteKeyA(c, sub)) { RegDeleteKeyA(c, name[i]); done++; }     /* (the class's key only if nothing else is in it) */
+            if (!RegDeleteKeyA(c, sub)) { RegDeleteKeyA(c, name[i]); done++; }     /* (the class's key only if no other key is in it; dmtrace puts nothing else there) */
         }
         RegCloseKey(c);
     }
@@ -85,7 +85,7 @@ static int left(int fix)
                 n++;
                 snprintf(sub, sizeof(sub), "%s\\InprocServer32", cls);
                 if (fix && !RegOpenKeyExA(c, sub, 0, KEY_WRITE, &h)) {
-                    if (!RegSetValueExA(h, NULL, 0, REG_SZ, (const BYTE *)val, (DWORD)strlen(val) + 1)) done++;
+                    if (!RegSetValueExA(h, NULL, 0, strchr(val, '%') ? REG_EXPAND_SZ : REG_SZ, (const BYTE *)val, (DWORD)strlen(val) + 1)) done++;
                     RegCloseKey(h);
                 }
             }
@@ -99,10 +99,12 @@ int main(void)
 {
     static const char *const dll[] = { "dmusic", "dmsynth", "dmime", "dmstyle", "dmcompos", "dmband", "dmloader", "dmscript", "dswave", "dsdmo", "dsound" };
     char path[MAX_PATH], ver[64];
-    OSVERSIONINFOA os = { sizeof(os) };
+    OSVERSIONINFOW os = { sizeof(os) };
     f = fopen("dmcheck.txt", "w");
     CoInitialize(NULL);
-    GetVersionExA(&os);
+    /* (GetVersionEx calls Windows 8.1 and later 6.2 for a program without a manifest) */
+    LONG (WINAPI *ver_of)(OSVERSIONINFOW *) = (void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetVersion");
+    if (ver_of) ver_of(&os); else GetVersionExW(&os);
     const int lost = left(0);
     if (lost) {
         printf("%d of DirectMusic's classes are registered to a dmtrace.dll (reAL's tracer) that is no longer there, so no\n"
@@ -112,7 +114,7 @@ int main(void)
         const int done = y == 'y' || y == 'Y' ? left(1) : 0;
         P("dmtrace's leftovers: %d classes, %d undone%s\n", lost, done, done < lost && (y == 'y' || y == 'Y') ? " (run it as an administrator for the rest)" : "");
     }
-    P("Windows %lu.%lu.%lu %s\n", os.dwMajorVersion, os.dwMinorVersion, os.dwBuildNumber, os.szCSDVersion);
+    P("Windows %lu.%lu.%lu %ls\n", os.dwMajorVersion, os.dwMinorVersion, os.dwBuildNumber, os.szCSDVersion);
     P("classes:\n");
 #define C(x) cls(#x, &CLSID_DirectMusic##x)
     cls("DirectMusic", &CLSID_DirectMusic);

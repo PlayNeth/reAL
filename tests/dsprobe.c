@@ -1,6 +1,6 @@
 /* dsprobe - plain DirectSound as it is heard: what a dsound.dll plays of sounds without EAX, through an output of this program's
  * own (spkout.h), so that ALchemy's and reAL's can be compared case by case (tools/spkcmp.py; reAL with fixes=false and
- * resampler=linear).
+ * resampler=alchemy).
  *   dsprobe.exe <part> [stereo|phones|mono|surround|quad|51|51side|71|71wide] [the output's rate]
  *     rates    noise at every usual sample rate by octaves, and tones' two strongest frequencies: the resampler
  *     formats  8, 16 and 24-bit, 32-bit and float, a loud tone and a quiet one, in one and two channels

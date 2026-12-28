@@ -147,9 +147,8 @@ __attribute__((unused)) static void step(const char *what)
 {
     double v[MAXCH][3];
     captured(what);
-    enum { W = 48 };                    /* (a period of the tone, at 48 kHz) */
-    static double e[CAPTURE / W];
-    const int n = (int)(o.capn / W);
+    static double e[CAPTURE / 44];
+    const int W = (int)(s_rate / 1000), n = (int)(o.capn / W);      /* (a period of the tone; in ms at 44.1 kHz nearly) */
     for (int c = 0; c < s_ch; c++) {
         for (int k = 0; k < n; k++) { double sum = 0; for (int i = 0; i < W; i++) sum += (double)o.cap[k * W + i][c] * o.cap[k * W + i][c]; e[k] = sqrt(sum / W); }
         double a = 0, b = 0;

@@ -484,14 +484,23 @@ static uint64_t voice_step(const rl_voice *v, uint32_t out_rate)
     return v->pitch > 0.0f && v->pitch != 1.0f ? (uint64_t)((double)v->rate * v->pitch * 4294967296.0 / out_rate)
                                                : ((uint64_t)v->rate << 32) / out_rate;
 }
+/* RL_INTERP_ALCHEMY's rates (see bus_plan), and the one a voice is mixed at */
+static const uint32_t s_buses[] = { 22050, 44100, 48000, 96000, 192000 };
+#define BUSES (sizeof(s_buses) / sizeof(*s_buses))
+static uint32_t bus_rate(const rl_voice *v, uint32_t out_rate)
+{
+    const uint32_t own = v->own_rate ? v->own_rate : v->rate;
+    for (unsigned k = 0; k < BUSES && s_buses[k] <= out_rate; k++) if (s_buses[k] >= own) return s_buses[k];
+    return out_rate;
+}
 /* a voice whose frames are the output's: copied */
 static int voice_copies(const rl_voice *v, uint64_t step)
 {
     return step == (1ull << 32) && (uint32_t)v->pos == 0 && (!v->xfade_left || (uint32_t)v->xfade_pos == 0);
 }
 /* the resampler's table, or NULL for linear interpolation (which copies when the rates match and the phase, which never
- * changes then, is 0), and for RL_INTERP_ALCHEMY, which has more to it (bus_plan) but for sources of more than two channels:
- * they take RL_INTERP_SINC's */
+ * changes then, is 0), and for RL_INTERP_ALCHEMY, which has more to it (bus_plan), but for sources of more than two channels
+ * that keep them (mix_inner_mc): those take RL_INTERP_SINC's */
 static const sinc_tab *voice_table(const rl_voice *v, uint64_t step)
 {
     if (v->interp == RL_INTERP_LINEAR || (v->interp == RL_INTERP_ALCHEMY && !v->was_mc) || voice_copies(v, step)) return NULL;
@@ -504,8 +513,6 @@ static const sinc_tab *voice_table(const rl_voice *v, uint64_t step)
  * through four samples (0x1007a5a0), its copies above its own Nyquist frequency with it as far as the rate goes; the steps
  * up let none through, and each loses 0.5 dB (a gain of 0.9441).  Here each voice goes the whole way by itself, the steps up
  * as one filter: the same sound but for their phase */
-static const uint32_t s_buses[] = { 22050, 44100, 48000, 96000, 192000 };
-#define BUSES (sizeof(s_buses) / sizeof(*s_buses))
 #define BUS_GAIN 0.944118f
 typedef struct bus_run {
     const sinc_tab *t;          /* from its rate to the output's (NULL: the same) */
@@ -516,11 +523,10 @@ typedef struct bus_run {
 /* whether the voice is resampled that way, and how */
 static int bus_plan(const rl_voice *v, uint64_t step, uint32_t out_rate, bus_run *b)
 {
-    if (v->interp != RL_INTERP_ALCHEMY || voice_copies(v, step)) return 0;
-    const uint32_t own = v->own_rate ? v->own_rate : v->rate;
-    uint32_t hz = out_rate;
+    if (v->interp != RL_INTERP_ALCHEMY) return 0;
+    const uint32_t hz = bus_rate(v, out_rate);
+    if (hz == out_rate && voice_copies(v, step)) return 0;      /* (at a lower rate it goes there and back up, whatever it plays at) */
     int up = 0;
-    for (unsigned k = BUSES; k--; ) if (s_buses[k] >= own && s_buses[k] <= out_rate) hz = s_buses[k];
     for (unsigned k = 0; k < BUSES; k++) up += s_buses[k] > hz && s_buses[k] <= out_rate;
     if (!up && hz < out_rate) up = 1;
     b->t = hz < out_rate ? sinc_get(3, 0) : NULL;
@@ -671,12 +677,14 @@ static void voice_hist(rl_voice *v, uint64_t step, uint32_t frames, int stopped)
     uint32_t h = 0;
     const sinc_tab *t = stopped ? NULL : voice_table(v, step);      /* (the next mix's) */
     if (t && t->half > 1) h = (uint32_t)t->half - 1;
-    if (!stopped && v->interp == RL_INTERP_ALCHEMY && !v->was_mc && !voice_copies(v, step)) {
+    const double hz_now = (double)v->rate * (v->pitch > 0.0f ? v->pitch : 1.0f);
+    const uint32_t as_out = (uint32_t)(hz_now < 1e9 ? hz_now + 0.5 : 1e9);     /* (copied: the output's rate) */
+    if (!stopped && v->interp == RL_INTERP_ALCHEMY && !v->was_mc && !(voice_copies(v, step) && bus_rate(v, as_out) == as_out)) {
         /* (its filter's taps are frames of the rate it mixes at, and the cubic reads one before those) */
         const uint32_t own = v->own_rate ? v->own_rate : v->rate;
         uint32_t hz = own;
         for (unsigned k = BUSES; k--; ) if (s_buses[k] >= own) hz = s_buses[k];
-        const double back = (double)v->rate * (v->pitch > 0.0f ? v->pitch : 1.0f) / (hz ? hz : 1) * s_kern[3].w + 2;
+        const double back = hz_now / (hz ? hz : 1) * s_kern[3].w + 2;
         h = back < 0x7fffffff ? (uint32_t)back : 0x7fffffffu;
     }
     uint64_t adv = (step >> 32) * frames + (((step & 0xffffffffu) * frames) >> 32);

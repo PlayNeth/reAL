@@ -96,7 +96,7 @@ void msynth_set_mmx(msynth *s, int on);
                              * before the synth plays */
 void msynth_set_xp(msynth *s, int on);
 /* as Windows' MIDI device (Microsoft GS Wavetable Synth), XP's and Windows 11's: bank selects count only after a GS
- * reset (until a GM or XG one); before, every program is bank 0's.  A DirectMusic port takes them always. */
+ * reset (until a GM or, but for XP's, an XG one); before, every program is bank 0's.  A DirectMusic port takes them always. */
 void msynth_set_gsbank(msynth *s, int on);
 /* overall gain in millibels (GUID_DMUS_PROP_Volume; the synth's own default is +600, DirectMusic's port sets 0) */
 void msynth_set_gain(msynth *s, int32_t mb);

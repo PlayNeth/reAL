@@ -167,6 +167,8 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
     `surround`, `quad`, `51`, `51side`, `71`, `71wide`.
   - `run13.bat` is six minutes: which banks Windows' MIDI synthesizer plays programs from (`banktest.exe`, recorded; `banks.py`
     in the kit's folder reads it), and `dsprobe.exe`'s loudness and output rates again.
+  - `run14.bat` is a minute: what is left of a song's settings in that synthesizer after midiOutReset, and after the device was
+    closed and opened (`banktest.exe again`).
   - `runxp.bat` is for Windows XP, without ALchemy: the comparison tests on XP's own DLLs, and its synthesizer and DirectMusic
     recorded from "Stereo Mix". `forxp.py` marks the programs for XP and lists what they call that XP lacks; `dmcheck.exe` says
     which of Microsoft's DirectMusic a Windows has.
