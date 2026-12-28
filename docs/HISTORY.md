@@ -757,6 +757,8 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 - "Fill in what it needs" shows for a game known to need something: `s_known` in `config/reALcfg.c`, what was found with
   the game itself but for the one marked. It fills in the fields and the `winmm.dll` box; nothing is written until Save and Install.
   - Midnight Club 2 (`mc2.exe`): `redm=true`. Its EAX plays with the defaults, and it loads `dsound.dll` itself.
+    (its "Unsupported backbuffer format - please try 32bpp mode" at the intro, and the crash after it in `mc2.exe`, are the video
+    mode saved in its `options.cfg`, not reAL's: deleting that file cured it.)
   - Nerf Arena Blast (`nerf.exe`): `a3d=true`, `resampler=linear`, `winmm.dll`.
   - Unreal (`Unreal.exe` with `Galaxy.dll` beside it): `a3d=true`, `winmm.dll`. Its A3D plays with `Use3dHardware=True`.
   - Unreal Tournament (`UnrealTournament.exe` with `Galaxy.dll`): the same, as it takes A3D 2.0 through Galaxy too; not yet tried with reAL.
