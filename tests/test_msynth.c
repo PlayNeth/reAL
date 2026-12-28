@@ -205,9 +205,49 @@ static int banks(void)
     return fails;
 }
 
+/* msynth_fresh after a song's settings: a note sounds as a new synth's does, sample for sample */
+static int fresh(void)
+{
+    static const uint8_t gs[] = { 0xf0, 0x41, 0x10, 0x42, 0x12, 0x40, 0, 0x7f, 0, 0x41, 0xf7 }, loud[] = { 0xf0, 0x7f, 0x7f, 4, 1, 0, 20, 0xf7 };
+    static const uint8_t song[][3] = { { 0xb0, 0, 8 }, { 0xc0, 38, 0 }, { 0xb0, 7, 30 }, { 0xb0, 10, 0 }, { 0xb0, 11, 50 }, { 0xb0, 1, 90 },
+        { 0xb0, 101, 0 }, { 0xb0, 100, 0 }, { 0xb0, 6, 24 }, { 0xb0, 100, 1 }, { 0xb0, 6, 20 }, { 0xb0, 100, 2 }, { 0xb0, 6, 70 }, { 0xe0, 0, 100 },
+        { 0xb0, 64, 127 }, { 0xb0, 126, 0 }, { 0xd0, 80, 0 }, { 0x90, 50, 100 } };
+    static int16_t x[2][2][8000];
+    static const uint32_t ids[2] = { 0, 1 };
+    static const int32_t pitch[2];
+    int fails = 0;
+    for (int xp = 0; xp < 2; xp++) {
+        for (int k = 0; k < 2; k++) {
+            msynth *s = msynth_new(22050, 8, 1, 1);
+            msynth_set_gain(s, 0); msynth_set_gsbank(s, 1); msynth_set_xp(s, xp);
+            if (noise_dl(msynth_download, s, 16, 1, 0, 22050) < 0) fails++;
+            if (k) {
+                msynth_midi(s, 10, gs, sizeof(gs), 1); msynth_midi(s, 20, loud, sizeof(loud), 1);
+                for (unsigned i = 0; i < sizeof(song) / sizeof(*song); i++) msynth_midi(s, 100 + 10 * i, song[i], 3, 1);
+            }
+            peak_of(s, 4096);
+            if (k) msynth_fresh(s, 4200);
+            peak_of(s, 8192);
+            /* (a wheel turned is by the range, and a bank without a GS reset is bank 0's) */
+            static const uint8_t next[][3] = { { 0xb0, 0, 8 }, { 0xc0, 0, 0 }, { 0xe0, 0, 90 }, { 0x90, 60, 110 }, { 0x80, 60, 0 } };
+            for (int i = 0; i < 5; i++) msynth_midi(s, 12400 + 10 * i + 4000 * (i == 4), next[i], 3, 1);
+            for (int at = 0; at < 8000; at += 400) {
+                int16_t *b[2] = { x[k][0] + at, x[k][1] + at };
+                memset(b[0], 0, 800); memset(b[1], 0, 800);
+                msynth_read(s, b, ids, ids, pitch, 2, 400);
+            }
+            msynth_free(s);
+        }
+        int peak = 0;
+        for (int i = 0; i < 8000; i++) if (abs(x[0][0][i]) > peak) peak = abs(x[0][0][i]);
+        if (peak < 500 || memcmp(x[0], x[1], sizeof(x[0]))) { printf("FAIL msynth fresh, xp %d: peak %d, not as a new one's\n", xp, peak); fails++; }
+    }
+    return fails;
+}
+
 static int self_test(void)
 {
-    int fails = sse2_and_steps() + silence_and_delay() + banks();
+    int fails = sse2_and_steps() + silence_and_delay() + banks() + fresh();
     /* 1. msynth_set_lr_gain: independent L/R master attenuation on stereo synth */
     msynth *s = msynth_new(44100, 8, 1, 1);
     if (!s) return 1;

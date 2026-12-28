@@ -57,6 +57,8 @@ void dm_host_port_enable(dm_host *h, int idx, dm_host *port, int on);
 
 /* plain MIDI input (the winmm MIDI device): a message (short, or sysex starting with 0xf0) played now */
 void dm_host_midi(dm_host *h, const uint8_t *msg, uint32_t len);
+/* nothing left of what was played before: the MIDI device opened again */
+void dm_host_midi_fresh(dm_host *h);
 /* a message at a reference time on a channel group (0: all of them), as IDirectMusicPort::PlayBuffer plays it */
 void dm_host_midi_at(dm_host *h, rtime_t rt, uint32_t group, const uint8_t *msg, uint32_t len);
 int dm_host_download_program(dm_host *h, dm_collection *c, uint32_t program);

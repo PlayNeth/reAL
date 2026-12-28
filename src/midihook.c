@@ -156,6 +156,21 @@ static void midi_send(const BYTE *m, uint32_t len)
     LeaveCriticalSection(&s_scs);
 }
 
+/* The device opened again plays as new: programs, banks, controllers and a GS reset from before are gone, for a stream too
+ * (Windows 11's: tests/banktest.c again).  Another handle on it leaves it as it is: Windows 11 has one at a time
+ * (MMSYSERR_ALLOCATED), here they share the synth */
+static void midi_opened(const rm_midiout *o)
+{
+    int others = 0;
+    EnterCriticalSection(&s_mcs);
+    for (int i = 0; i < 16; i++) others |= s_outs[i] && s_outs[i] != o;
+    LeaveCriticalSection(&s_mcs);
+    if (others || !midi_host()) return;
+    EnterCriticalSection(&s_scs);
+    if (s_host) dm_host_midi_fresh(s_host);
+    LeaveCriticalSection(&s_scs);
+}
+
 /* (the game's callback runs at depth 0: what it calls is the game's own call, not winmm's inside another one, and
  * sees reDM's device as the game does; MOM_OPEN, MOM_DONE and MOM_CLOSE go out from inside the call causing them) */
 static void callback(rm_midiout *o, UINT msg, DWORD_PTR p1)
@@ -260,7 +275,7 @@ static MMRESULT WINAPI h_open(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_PTR in
             EnterCriticalSection(&s_mcs);
             for (int i = 0; i < 16; i++) if (!s_outs[i]) { s_outs[i] = o; r = 0; break; }
             LeaveCriticalSection(&s_mcs);
-            if (!r) { *ph = (HMIDIOUT)o; s_host_failed = 0; midi_host(); callback(o, MOM_OPEN, 0); }
+            if (!r) { *ph = (HMIDIOUT)o; s_host_failed = 0; midi_host(); midi_opened(o); callback(o, MOM_OPEN, 0); }
             else free(o);
         } else { r = o ? MMSYSERR_INVALPARAM : MMSYSERR_NOMEM; free(o); }
         LOG_INFO("midi: midiOutOpen(%d) -> reDM GM Synth (%u)", (int)id, r);
@@ -276,6 +291,12 @@ static void all_off(void)
         BYTE m1[3] = { (BYTE)(0xb0 | c), 0x40, 0 }, m2[3] = { (BYTE)(0xb0 | c), 0x7b, 0 };
         midi_send(m1, 3); midi_send(m2, 3);
     }
+}
+/* midiOutReset: the bend and the expression go back too; programs, volumes, pans and a GS reset stay (Windows 11's:
+ * tests/banktest.c again).  Taken to be controller 121, with what else that resets */
+static void controllers_off(void)
+{
+    for (int c = 0; c < 16; c++) { const BYTE m[3] = { (BYTE)(0xb0 | c), 0x79, 0 }; midi_send(m, 3); }
 }
 static MMRESULT WINAPI h_close(HMIDIOUT h)
 {
@@ -388,8 +409,8 @@ static MMRESULT WINAPI h_reset(HMIDIOUT h)
     ENTER();
     MMRESULT r;
     rm_midiout *o = ours(h);
-    if (o && o->st) { stream_flush(o->st, 200); o->running = 0; r = 0; }
-    else if (o) { all_off(); o->running = 0; r = 0; }
+    if (o && o->st) { stream_flush(o->st, 200); controllers_off(); o->running = 0; r = 0; }
+    else if (o) { all_off(); controllers_off(); o->running = 0; r = 0; }
     else r = o_reset(h);
     LEAVE();
     TRACE("midi: %smidiOutReset(%p) -> %u", IND, (void *)h, r);
@@ -704,6 +725,7 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
                 *ph = (HMIDISTRM)o;
                 *dev = real_devs();
                 midi_host();
+                midi_opened(o);
                 callback(o, MOM_OPEN, 0);
             }
         }

@@ -1036,6 +1036,12 @@ the start of a file no longer spoils its first line.
   `tools/alchemy-kit/banks.py`: all 65 notes heard or silent alike since), and XP's, read in swmidi.sys. A DirectMusic
   port takes them always. Until 3.3.0 only `midisynth=xp` had the rule: `vista` played a song's bank changes without a GS
   reset, and where gm.dls lacks the variation, nothing at all. After a GS reset such a note is silent on Windows 11 too.
+- Opened again, the device plays as new, a stream on it too: programs, volumes, pans, bends, kits and a GS reset of the song
+  before are gone (`msynth_fresh`, 3.3.0). midiOutReset puts the bend and the expression back and leaves the rest (it sends
+  controller 121 too). Both are Windows 11's, measured (`banktest.exe again`, run14.bat), and taken for `midisynth=xp` as well.
+  Until 3.3.0 one song's settings went on into the next, which plays wrong where that one doesn't set them itself. Kept
+  different: Windows 11 has one handle on the device at a time (MMSYSERR_ALLOCATED), reAL lets several share the synth, and an
+  opening beside another handle resets nothing.
 - The GM synth has no reverb unless `midireverb=true`: Microsoft's GS synth has none (Vista's and later's opens without
   effects, XP's swmidi.sys has none at all). Until 2.2.0 it defaulted to DirectMusic's, on.
 - The GM synth has Microsoft's GS synth's voices: 32 and 8 spare (Vista's and later's GS device opens its DLS synth

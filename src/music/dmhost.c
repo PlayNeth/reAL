@@ -946,9 +946,8 @@ void dm_host_set_lr_volume(dm_host *h, int32_t mb_l, int32_t mb_r)
  * heard).  So a message is never stamped closer to the one before it than 7/8 of the real time between them,
  * as long as that keeps it within 20 ms past the stamp the clock gives (while messages keep coming it comes back
  * to that by 1/8 of the time that passes; one after a pause long enough is stamped by the clock again). */
-void dm_host_midi(dm_host *h, const uint8_t *msg, uint32_t len)
+static int64_t midi_stamp(dm_host *h)
 {
-    host_enter(h);
     int64_t t = (host_clock(h) - h->rt0) * h->rate / 10000000 + (int64_t)h->rate * AHEAD_MS / 1000 + h->lead;
     LARGE_INTEGER q;
     QueryPerformanceCounter(&q);
@@ -963,7 +962,19 @@ void dm_host_midi(dm_host *h, const uint8_t *msg, uint32_t len)
     if (t < h->written) t = h->written;
     h->mlast = t;
     h->mq = q;
-    msynth_midi(h->syn, t, msg, len, 1);
+    return t;
+}
+void dm_host_midi(dm_host *h, const uint8_t *msg, uint32_t len)
+{
+    host_enter(h);
+    msynth_midi(h->syn, midi_stamp(h), msg, len, 1);
+    host_leave(h);
+}
+/* the synth as a new one from the next message on (msynth_fresh) */
+void dm_host_midi_fresh(dm_host *h)
+{
+    host_enter(h);
+    msynth_fresh(h->syn, midi_stamp(h));
     host_leave(h);
 }
 

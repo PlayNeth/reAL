@@ -21,6 +21,8 @@ int msynth_unload(msynth *s, void *handle);
 /* a MIDI message (short message, or sysex starting with 0xf0) for channel group 'group' (1-based, 0 = all) at
  * sample time t (the time IDirectMusicSynthSink::RefTimeToSample gives for the event's reference time) */
 void msynth_midi(msynth *s, int64_t t, const uint8_t *msg, uint32_t len, uint32_t group);
+/* from t on, every channel as on a new synth (programs, banks, controllers, bend range, GS and XG off), and all sounds off */
+void msynth_fresh(msynth *s, int64_t t);
 
 /* IDirectMusicSynth::SetChannelPriority (group 1-based); immediate */
 int msynth_set_priority(msynth *s, uint32_t group, uint32_t channel, uint32_t prio);

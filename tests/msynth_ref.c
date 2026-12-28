@@ -24,6 +24,7 @@
 #define msynth_set_mmx ref_set_mmx
 #define msynth_set_xp ref_set_xp
 #define msynth_set_gsbank ref_set_gsbank
+#define msynth_fresh ref_fresh
 #define msynth_set_gain ref_set_gain
 #define msynth_set_lr_gain ref_set_lr_gain
 #include "../src/music/msynth.c"
