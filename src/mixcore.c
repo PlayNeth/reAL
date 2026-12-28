@@ -532,46 +532,104 @@ static int bus_plan(const rl_voice *v, uint64_t step, uint32_t out_rate, bus_run
     return 1;
 }
 
-/* a source frame wherever it lies: a loop goes round, a one-shot has silence before and after it */
-static inline void bus_frame(const rl_voice *v, int64_t n, uint32_t nframes, float *l, float *r)
+/* n source frames from `at` on, wherever they lie: a loop goes round, a one-shot has silence before and after it.  r is
+ * written for two channels only (each format's loop by itself: the compiler does it four or eight at a time) */
+static void bus_frames(const rl_voice *v, int64_t at, uint32_t nframes, uint32_t n, float *l, float *r)
 {
-    if (n < 0 || n >= (int64_t)nframes) {
-        if (!v->looping) { *l = *r = 0.0f; return; }
-        n %= (int64_t)nframes;
-        if (n < 0) n += nframes;
+    const int st = v->channels == 2;
+    while (n) {
+        uint32_t run = n;
+        int64_t k = at;
+        if (v->looping) {
+            if (k < 0 || k >= (int64_t)nframes) { k %= (int64_t)nframes; if (k < 0) k += nframes; }
+        } else if (k < 0 || k >= (int64_t)nframes) {
+            if (k < 0 && -k < (int64_t)run) run = (uint32_t)-k;
+            for (uint32_t i = 0; i < run; i++) l[i] = 0.0f;
+            if (st) for (uint32_t i = 0; i < run; i++) r[i] = 0.0f;
+            goto next;
+        }
+        if ((int64_t)run > (int64_t)nframes - k) run = (uint32_t)((int64_t)nframes - k);
+        const uint8_t *p = v->data + (size_t)k * v->block;
+        if (v->sfmt == RL_S16 && !((uintptr_t)p & 1) && v->channels <= 2) {
+            const int16_t *q = (const int16_t *)(const void *)p;
+            if (st) for (uint32_t i = 0; i < run; i++) { l[i] = q[2 * i] * (1.0f / 32768.0f); r[i] = q[2 * i + 1] * (1.0f / 32768.0f); }
+            else for (uint32_t i = 0; i < run; i++) l[i] = q[i] * (1.0f / 32768.0f);
+        } else if (v->sfmt == RL_U8 && v->channels <= 2) {
+            if (st) for (uint32_t i = 0; i < run; i++) { l[i] = ((int)p[2 * i] - 128) * (1.0f / 128.0f); r[i] = ((int)p[2 * i + 1] - 128) * (1.0f / 128.0f); }
+            else for (uint32_t i = 0; i < run; i++) l[i] = ((int)p[i] - 128) * (1.0f / 128.0f);
+        } else {
+            for (uint32_t i = 0; i < run; i++) l[i] = fetch(v, (uint32_t)k + i, 0);
+            if (st) for (uint32_t i = 0; i < run; i++) r[i] = fetch(v, (uint32_t)k + i, 1);
+        }
+    next:
+        at += run; n -= run; l += run;
+        if (st) r += run;
     }
-    *l = fetch(v, (uint32_t)n, 0);
-    *r = v->channels == 2 ? fetch(v, (uint32_t)n, 1) : *l;
 }
 static inline float cubic(const float s[4], float f)
 {
     const float m0 = 0.5f * (s[2] - s[0]), m1 = 0.5f * (s[3] - s[1]), d = s[1] - s[2];
     return s[1] + f * (m0 + f * (-3.0f * d - 2.0f * m0 - m1 + f * (2.0f * d + m0 + m1)));
 }
-/* n source frames from 32.32 position p on, `in` apart, by the cubic (or as they are, where p falls on them) */
+#ifdef __SSE2__
+/* four of them, the same operations in the same order */
+static inline __m128 cubic4(const float *s0, const float *s1, const float *s2, const float *s3, __m128 f)
+{
+    __m128 a = _mm_loadu_ps(s0), b = _mm_loadu_ps(s1), c = _mm_loadu_ps(s2), e = _mm_loadu_ps(s3);
+    _MM_TRANSPOSE4_PS(a, b, c, e);
+    const __m128 half = _mm_set1_ps(0.5f), two = _mm_set1_ps(2.0f), m0 = _mm_mul_ps(half, _mm_sub_ps(c, a)),
+                 m1 = _mm_mul_ps(half, _mm_sub_ps(e, b)), d = _mm_sub_ps(b, c);
+    const __m128 k2 = _mm_sub_ps(_mm_sub_ps(_mm_mul_ps(_mm_set1_ps(-3.0f), d), _mm_mul_ps(two, m0)), m1),
+                 k3 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(two, d), m0), m1);
+    return _mm_add_ps(b, _mm_mul_ps(f, _mm_add_ps(m0, _mm_mul_ps(f, _mm_add_ps(k2, _mm_mul_ps(f, k3))))));
+}
+#endif
+/* n source frames from 32.32 position p on, `in` apart, by the cubic (or as they are, where p falls on them); r for two
+ * channels only */
 static void bus_read(const rl_voice *v, int64_t p, uint64_t in, uint32_t nframes, uint32_t n, float *l, float *r)
 {
-    const int st = v->channels == 2, whole = in == (1ull << 32) && (uint32_t)p == 0;
-    int64_t have = INT64_MIN;                   /* the frame a[1] is */
-    float a[4] = { 0 }, b[4] = { 0 };
-    for (uint32_t i = 0; i < n; i++, p += (int64_t)in) {
-        const int64_t k = p >> 32;
-        if (whole) { bus_frame(v, k, nframes, &l[i], &r[i]); continue; }
-        if (k == have + 1 && i) {
-            memmove(a, a + 1, 3 * sizeof(float)); memmove(b, b + 1, 3 * sizeof(float));
-            bus_frame(v, k + 2, nframes, &a[3], &b[3]);
-        } else if (k != have || !i) for (int j = 0; j < 4; j++) bus_frame(v, k - 1 + j, nframes, &a[j], &b[j]);
-        have = k;
-        const float f = (float)(uint32_t)p * (1.0f / 4294967296.0f);
-        l[i] = cubic(a, f);
-        r[i] = st ? cubic(b, f) : l[i];
+    enum { SPAN = 1024 };
+    const int st = v->channels == 2;
+    float a[SPAN], b[SPAN];
+    if (in == (1ull << 32) && (uint32_t)p == 0) { bus_frames(v, p >> 32, nframes, n, l, r); return; }
+    while (n) {
+        /* as many as SPAN source frames are enough for: the one before the first to the second after the last */
+        uint32_t m = 1;
+        const uint64_t f0 = (uint32_t)p;
+        if (in <= (uint64_t)(SPAN - 5) << 32) {
+            const uint64_t most = (((uint64_t)(SPAN - 5) << 32) - f0) / (in ? in : 1);
+            m = most + 1 < n ? (uint32_t)most + 1 : n;
+        }
+        bus_frames(v, (p >> 32) - 1, nframes, (uint32_t)((f0 + in * (m - 1)) >> 32) + 4, a, b);
+        uint32_t i = 0;
+#ifdef __SSE2__
+        for (; i + 4 <= m; i += 4) {
+            const uint64_t q0 = f0 + in * i, q1 = q0 + in, q2 = q1 + in, q3 = q2 + in;
+            const __m128 f = _mm_mul_ps(_mm_setr_ps((float)(uint32_t)q0, (float)(uint32_t)q1, (float)(uint32_t)q2, (float)(uint32_t)q3),
+                                        _mm_set1_ps(1.0f / 4294967296.0f));
+            _mm_storeu_ps(l + i, cubic4(a + (q0 >> 32), a + (q1 >> 32), a + (q2 >> 32), a + (q3 >> 32), f));
+            if (st) _mm_storeu_ps(r + i, cubic4(b + (q0 >> 32), b + (q1 >> 32), b + (q2 >> 32), b + (q3 >> 32), f));
+        }
+#endif
+        for (; i < m; i++) {
+            const uint64_t q = f0 + in * i;
+            const float f = (float)(uint32_t)q * (1.0f / 4294967296.0f);
+            l[i] = cubic(a + (q >> 32), f);
+            if (st) r[i] = cubic(b + (q >> 32), f);
+        }
+        p += (int64_t)(in * m); n -= m; l += m;
+        if (st) r += m;
     }
 }
 /* n output frames (MIXCHUNK at the most) from source position pos on */
 static void bus_render(const rl_voice *v, const bus_run *b, uint64_t pos, uint32_t nframes, uint32_t n, float *l, float *r)
 {
     float x[2][MIXCHUNK + SINC_MAXT + 4];
-    if (!b->t) { bus_read(v, (int64_t)pos, b->in, nframes, n, l, r); return; }
+    if (!b->t) {
+        bus_read(v, (int64_t)pos, b->in, nframes, n, l, r);
+        if (v->channels != 2) memcpy(r, l, n * sizeof(*r));
+        return;
+    }
     /* (a sound of its bus's rate is taken as it is there: its frames are the bus's) */
     const uint32_t at = b->in == (1ull << 32) ? (uint32_t)pos : v->bus_at;
     const int T = b->t->taps, back = b->t->half - 1;

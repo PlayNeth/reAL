@@ -165,6 +165,8 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
     sound, the cursors, hardware buffers, focus, the primary buffer), and what `run11.bat` left of EAX: `eaxprobe.exe`'s `more2`,
     `more3`, `kinds` and `glide`, and its other parts on more speakers and at other rates. Speakers: `stereo`, `phones`, `mono`,
     `surround`, `quad`, `51`, `51side`, `71`, `71wide`.
+  - `run13.bat` is six minutes: which banks Windows' MIDI synthesizer plays programs from (`banktest.exe`, recorded; `banks.py`
+    in the kit's folder reads it), and `dsprobe.exe`'s loudness and output rates again.
   - `runxp.bat` is for Windows XP, without ALchemy: the comparison tests on XP's own DLLs, and its synthesizer and DirectMusic
     recorded from "Stereo Mix". `forxp.py` marks the programs for XP and lists what they call that XP lacks; `dmcheck.exe` says
     which of Microsoft's DirectMusic a Windows has.

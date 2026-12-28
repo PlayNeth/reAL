@@ -15,7 +15,7 @@ Ground rules carried through the project:
   `/usr/share/sounds/sf2/default-GM.sf2` or `FluidR3_GM.sf2` (Debian, Ubuntu). It is read whole and converted, so
   a large one (FluidR3_GM is about 140 MB) takes a moment and that much memory.
 
-The version is 3.2.2. The other documents:
+The version is 3.3.0. The other documents:
 - [HISTORY.md](HISTORY.md): what was found, measured and changed in each part, and in the audits and releases.
 - [TESTING.md](TESTING.md): how to run each test and what it needs.
 - [alchemy-re-notes.md](alchemy-re-notes.md), [dmstyle_notes.md](dmstyle_notes.md),
@@ -70,6 +70,7 @@ The version is 3.2.2. The other documents:
   through their own engines), also driven the DirectX 6 and 7 ways.
 - The [comparisons with Microsoft's DLLs](TESTING.md#directmusic-against-microsofts) match but for what the history
   names and the [races](TESTING.md#known-reference-races) in Microsoft's own output.
+  They ran on [real Windows XP and 11](HISTORY.md#microsofts-dlls-on-real-windows-xp-and-11-330) too.
 
 **A3D** ([history](HISTORY.md#aureal-a3d-20)), `a3d=true`, off by default
 - Aureal's A3D 2.0 over reAL's own buffers: sources, occlusion and reflections (`a3dreflections=`). Unreal and Nerf

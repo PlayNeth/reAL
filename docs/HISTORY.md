@@ -128,6 +128,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [ALchemy on four speakers and more, and its treble filter (3.2.2)](#alchemy-on-four-speakers-and-more-and-its-treble-filter-322)
   - [EAX as it is heard (3.2.2)](#eax-as-it-is-heard-322)
   - [DirectSound as it is heard under ALchemy (3.3.0)](#directsound-as-it-is-heard-under-alchemy-330)
+  - [Microsoft's DLLs on real Windows XP and 11 (3.3.0)](#microsofts-dlls-on-real-windows-xp-and-11-330)
   - [The mixer in parts (3.3.0)](#the-mixer-in-parts-330)
 - [What was agreed to remain](#what-was-agreed-to-remain)
 
@@ -312,8 +313,6 @@ effects are compared by `tests/test_fx.c`):
 11 kHz keeps its own tones as with sinc or better (-1.7 dB at 5 kHz, sinc's -3.6), and has linear's images above 5.5 kHz (-14 dB for a 4 kHz tone), which its
 players may miss (Nerf Arena Blast). Sounds above 12 kHz use sinc. `tests/test_mixcore.c` checks both halves.
 
-## 3D panning and HRTF
-
 ### `resampler=alchemy` (3.3.0)
 
 `resampler=linear` was called ALchemy's since the sinc resampler came, which had never been measured. ALchemy mixes at rates of its
@@ -327,6 +326,12 @@ differs: their phase, and the last hundredths before the sound's own Nyquist fre
 measured from ALchemy, within 0.15 dB; of dsprobe's 2D cases of rates and pitch none is 1 dB off now (16 of 23 were). Sources of
 more than two channels take the sinc resampler. Nerf Arena Blast keeps `linear`, which was found to suit it, in the
 configurator's list.
+
+It costs about 1.7 times `sinc` for a stereo sound at 44100 Hz on a 48000 Hz output and twice for a pitched mono one at 22050 Hz
+(32 of them: 4.3% and 3.4% of a core here), nearly all of it the 96 taps. The frames are read in runs and the cubic worked out four
+at a time (`bus_frames`, `cubic4`): 17% and 25% less than frame by frame, the output the same to the bit in 20,000 random voices.
+
+## 3D panning and HRTF
 
 ### 3D on stereo speakers without HRTF
 
@@ -2530,6 +2535,29 @@ The run also showed that ALchemy doesn't resample by linear interpolation, as ha
 
 The rest is what was known: ALchemy's HRTF colours every 3D sound on two speakers and on a front or rear pair, a reverb's tail
 ends at -43 dB or goes on into the next room, and the chorus builds up on the LFE.
+
+The loudness and the 96 and 192 kHz outputs were run again (run13.bat): the levels at each rate agree, 3D's but for ALchemy's
+HRTF. Under a mix above full scale ALchemy's two runs differ from each other by up to 4 dB, reAL's by 0.1: it is a matter of which
+of its blocks of 128 frames each sound begins in. The limiter itself (`src/limiter.c`), given the same tones with some of them a
+block later, comes out within 0.4 dB of each of ALchemy's levels, most to the tenth.
+
+### Microsoft's DLLs on real Windows XP and 11 (3.3.0)
+
+The comparisons with Microsoft's DLLs ran under Wine until then. The kit's runxp.bat ran the same programs on a Windows XP SP3 (in
+a virtual machine) and on Windows 11, and on reAL: 148 parts, 94 of them line for line as one or the other.
+- **Effects**: the ten runs of the effects other than I3DL2 as Windows 11's to the bit. I3DL2 is XP's to the bit at quality 1: XP
+  runs it at whatever the memory it was given held (its constructor doesn't set the quality), where GetQuality says 2. reAL runs
+  it at 2.
+- **DirectMusic's sound**, recorded on Windows 11: each octave within 0.2 dB up to 4 kHz, a little softer above. XP's recordings
+  were silent (the virtual machine's Stereo Mix gives nothing), so `midisynth=xp` was not compared with that machine.
+- **The MIDI synthesizer's banks** differed: [MIDI through winmm](#midi-through-winmm-and-the-gm-synth).
+- Of the rest, the timings differ from run to run, primary buffer, pan and LOCHARDWARE answers are ALchemy's on purpose, and the
+  script engines, MCI and the waveOut device are Wine's. Two answers go by the DLL's version: a segment's
+  SetParam(GUID_Download, NULL) is 88781166 on XP and 11 and 80004003 in DirectX 9's DLLs and reAL; a port's Download of 8 bytes
+  is 8878112c on XP, 8007000e on 11 and 80004003 in reAL.
+- `dopptest` had been measuring Wine's DirectMusic (it never loaded dsound.dll, which puts reDM in place); it loads it now and prints
+  what XP and 11 print. `playtest stopdef` differs once in some 15 runs under Wine, whose device then starts 0.3 s late: the stop
+  itself falls on the same measure.
 
 ### The mixer in parts (3.3.0)
 
