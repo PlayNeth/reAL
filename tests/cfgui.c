@@ -54,15 +54,15 @@ int main(int argc, char **argv)
     CreateDirectoryA(s_dir, NULL);
     GetModuleFileNameA(NULL, self, MAX_PATH);
     lstrcpyA(here, self); *strrchr(here, '\\') = 0;
-    static const char *const dirs[] = { "cfg", "app", "app\\reAL", "nerf", "unreal", "ut", "plain", "other", "sam" };
+    static const char *const dirs[] = { "cfg", "app", "app\\reAL", "nerf", "unreal", "ut", "plain", "other", "sam", "mc2", "ut99" };
     for (unsigned i = 0; i < sizeof(dirs) / sizeof(*dirs); i++) make_dir(dirs[i]);
     static const char *const own[] = { "reALcfg.exe", "dsound.dll", "winmm.dll" };
     for (int i = 0; i < 3; i++) { snprintf(b, sizeof(b), "%s\\%s", here, own[i]); char to[64]; snprintf(to, 64, "cfg\\%s", own[i]); copy(b, to); }
-    static const char *const exes[] = { "nerf\\NERF.EXE", "unreal\\Unreal.exe", "ut\\Unreal.exe", "plain\\game.exe", "other\\game.exe", "sam\\anything.exe" };
+    static const char *const exes[] = { "nerf\\NERF.EXE", "unreal\\Unreal.exe", "ut\\Unreal.exe", "plain\\game.exe", "other\\game.exe", "sam\\anything.exe", "mc2\\mc2.exe", "ut99\\UnrealTournament.exe" };
     snprintf(b, sizeof(b), "%s", path("app\\reAL\\reALcfg.ini"));
     DeleteFileA(b);
-    for (int i = 0; i < 6; i++) { char k[16]; snprintf(k, 16, "game%d", i); copy(self, exes[i]); WritePrivateProfileStringA("games", k, path(exes[i]), b); }
-    text("unreal\\Galaxy.dll", ""); text("sam\\PAJAMA2.HE0", "");
+    for (int i = 0; i < (int)(sizeof(exes) / sizeof(*exes)); i++) { char k[16]; snprintf(k, 16, "game%d", i); copy(self, exes[i]); WritePrivateProfileStringA("games", k, path(exes[i]), b); }
+    text("unreal\\Galaxy.dll", ""); text("ut99\\Galaxy.dll", ""); text("sam\\PAJAMA2.HE0", "");
     text("app\\reAL\\reAL.ini", "[default]\r\nresampler=bright\r\n[game.exe]\r\nlatency=40\r\nlog=1\r\n");
     text("other\\reAL.ini", "[default]\r\nhrtf=off\r\nlog=2\r\n");
 
@@ -122,6 +122,21 @@ int main(int argc, char **argv)
     CHECK(IsWindowVisible(ctl(ID_KNOWN)), "Pajama Sam 2 is known by its data");
     press(ID_KNOWN);
     CHECK(SendMessageA(ctl(ID_WINMM), BM_GETCHECK, 0, 0) == BST_CHECKED, "and needs winmm.dll alone");
+    printf("  %s\n", shown(ID_STATUS));
+    game(6);
+    CHECK(IsWindowVisible(ctl(ID_KNOWN)), "Midnight Club 2 is known");
+    press(ID_KNOWN);
+    CHECK(SendMessageA(ctl(ID_WINMM), BM_GETCHECK, 0, 0) != BST_CHECKED, "and needs no winmm.dll");
+    printf("  %s\n", shown(ID_STATUS));
+    press(ID_SAVEGAME);
+    IS(key("mc2\\reAL.ini", "default", "redm"), "true", "saved, reDM");
+    IS(key("mc2\\reAL.ini", "default", "a3d"), "-", "and no A3D");
+    IS(key("mc2\\reAL.ini", "default", "resampler"), "-", "nor another resampler");
+    game(7);
+    CHECK(IsWindowVisible(ctl(ID_KNOWN)), "Unreal Tournament is known");
+    press(ID_KNOWN);
+    IS(shown(ID_GAME0 + G_A3D), "true", "filled in, A3D");
+    CHECK(SendMessageA(ctl(ID_WINMM), BM_GETCHECK, 0, 0) == BST_CHECKED, "filled in, winmm.dll");
     printf("  %s\n", shown(ID_STATUS));
 
     /* a section written by hand, for two games of one name */

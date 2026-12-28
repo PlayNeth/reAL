@@ -754,10 +754,12 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
   the user's file where the folder can't be written. A section goes by the exe's name, so it holds for every game whose
   exe has that name; the page says so when the list has another. Keys in the section that the page has no field for stay, and
   are shown read-only. An exe whose name reAL couldn't find as a section (letters outside the code page, a `]`) has its folder only.
-- "Fill in what it needs" shows for a game known to need something: `s_known` in `config/reALcfg.c`, only what was found with
-  the game itself. It fills in the fields and the `winmm.dll` box; nothing is written until Save and Install.
+- "Fill in what it needs" shows for a game known to need something: `s_known` in `config/reALcfg.c`, what was found with
+  the game itself but for the one marked. It fills in the fields and the `winmm.dll` box; nothing is written until Save and Install.
+  - Midnight Club 2 (`mc2.exe`): `redm=true`. Its EAX plays with the defaults, and it loads `dsound.dll` itself.
   - Nerf Arena Blast (`nerf.exe`): `a3d=true`, `resampler=linear`, `winmm.dll`.
   - Unreal (`Unreal.exe` with `Galaxy.dll` beside it): `a3d=true`, `winmm.dll`. Its A3D plays with `Use3dHardware=True`.
+  - Unreal Tournament (`UnrealTournament.exe` with `Galaxy.dll`): the same, as it takes A3D 2.0 through Galaxy too; not yet tried with reAL.
   - Pajama Sam 2 (`PAJAMA2.HE0` beside it, whatever the exe): `winmm.dll`.
 - `tests/cfgui.c` (`tests/cfgui.sh`, in the suite) uses the page through its buttons with made-up games.
 

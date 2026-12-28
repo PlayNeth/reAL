@@ -138,7 +138,7 @@ static struct gameset { const WCHAR *key, *label, *options; HWND ctl; } s_gset[]
 #define GROWS 6         /* the Games page's rows: three columns of them, the last place the save button's */
 _Static_assert(NGSET <= 3 * GROWS - 2, "the Games page has no room for another setting");    /* (and "Kept in") */
 
-/* games known to need something, each as it was found with the game itself.  Known by its exe's name, and by a file beside
+/* games known to need something, each as it was found with the game itself (but Unreal Tournament: not tried yet).  Known by its exe's name, and by a file beside
  * it where the name alone says too little (exe NULL: by the file alone) */
 static const struct known {
     const WCHAR *exe, *beside, *title;
@@ -146,10 +146,14 @@ static const struct known {
     int winmm;
     const WCHAR *note;
 } s_known[] = {
+    { L"mc2.exe", NULL, L"Midnight Club 2", L"redm\0true\0", 0,
+      L"its music and ambience, which are DirectMusic's; its EAX needs nothing set" },
     { L"nerf.exe", NULL, L"Nerf Arena Blast", L"a3d\0true\0resampler\0linear\0", 1,
       L"its A3D sound, and the treble its 11 kHz sounds lack with sinc" },
     { L"unreal.exe", L"Galaxy.dll", L"Unreal", L"a3d\0true\0", 1,
       L"its A3D sound, with Use3dHardware=True in Unreal.ini" },
+    { L"UnrealTournament.exe", L"Galaxy.dll", L"Unreal Tournament", L"a3d\0true\0", 1,       /* (taken to be as Unreal) */
+      L"its A3D sound, with Use3dHardware=True in UnrealTournament.ini" },
     { NULL, L"PAJAMA2.HE0", L"Pajama Sam 2", L"", 1, L"it plays through waveOut" },
 };
 
