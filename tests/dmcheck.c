@@ -1,6 +1,8 @@
 /* dmcheck - which of Microsoft's DirectMusic this Windows has: for each of its classes the DLL that is registered, whether
  * the file is there and its version, and whether an object can be made; then whether its audio starts and what is loaded by
- * then.  Shown, and written to dmcheck.txt beside it.  Not to be run beside reAL's dsound.dll: it says so if it is */
+ * then.  Shown, and written to dmcheck.txt beside it.  Not to be run beside reAL's dsound.dll: it says so if it is.
+ * A dmtrace.dll (dmtrace/) deleted without `regsvr32 /u` leaves its classes pointing at nothing, and no game's DirectMusic
+ * works: found, and undone if the user says so */
 #define COBJMACROS
 #define INITGUID
 #include <windows.h>
@@ -37,6 +39,62 @@ static void cls(const char *name, const GUID *g)
     P("  %-26s made %08lx   %s%s%s\n", name, hr, e ? "not registered" : there ? found : raw, e ? "" : there ? " " : "  <-- the file is not there", ver);
     if (u) IUnknown_Release(u);
 }
+/* the file a class is registered to is a dmtrace.dll that isn't there */
+static int is_left(HKEY classes, const char *name)
+{
+    char sub[128], val[MAX_PATH] = "";
+    DWORD n = sizeof(val) - 1, type = 0;
+    HKEY h;
+    snprintf(sub, sizeof(sub), "%s\\InprocServer32", name);
+    if (RegOpenKeyExA(classes, sub, 0, KEY_READ, &h)) return 0;
+    const LONG e = RegQueryValueExA(h, NULL, NULL, &type, (BYTE *)val, &n);
+    RegCloseKey(h);
+    const char *file = strrchr(val, '\\');
+    return !e && type == REG_SZ && file && !_stricmp(file + 1, "dmtrace.dll") && GetFileAttributesA(val) == INVALID_FILE_ATTRIBUTES;
+}
+/* dmtrace's classes, for this user (its own keys) and for the machine (their DLLs from its backup, for an administrator);
+ * how many there are, or with fix how many were undone */
+static int left(int fix)
+{
+    static char name[512][64];
+    int n = 0, done = 0;
+    HKEY c, bak;
+    if (!RegOpenKeyExA(HKEY_CURRENT_USER, "Software\\Classes\\CLSID", 0, KEY_READ | (fix ? KEY_WRITE : 0), &c)) {
+        for (DWORD i = 0; n < 512; i++) {
+            DWORD l = sizeof(name[0]);
+            const LONG e = RegEnumKeyExA(c, i, name[n], &l, NULL, NULL, NULL, NULL);
+            if (e == ERROR_MORE_DATA) continue;
+            if (e) break;
+            if (is_left(c, name[n])) n++;
+        }
+        for (int i = 0; fix && i < n; i++) {
+            char sub[128];
+            snprintf(sub, sizeof(sub), "%s\\InprocServer32", name[i]);
+            if (!RegDeleteKeyA(c, sub)) { RegDeleteKeyA(c, name[i]); done++; }     /* (the class's key only if nothing else is in it) */
+        }
+        RegCloseKey(c);
+    }
+    if (!RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\dmtrace\\Originals", 0, KEY_READ, &bak)) {
+        if (!RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\Classes\\CLSID", 0, KEY_READ, &c)) {
+            for (DWORD i = 0;; i++) {
+                char cls[64], val[MAX_PATH] = "", sub[128];
+                DWORD l = sizeof(cls), vl = sizeof(val) - 1;
+                HKEY h;
+                if (RegEnumValueA(bak, i, cls, &l, NULL, NULL, (BYTE *)val, &vl)) break;
+                if (!is_left(c, cls)) continue;
+                n++;
+                snprintf(sub, sizeof(sub), "%s\\InprocServer32", cls);
+                if (fix && !RegOpenKeyExA(c, sub, 0, KEY_WRITE, &h)) {
+                    if (!RegSetValueExA(h, NULL, 0, REG_SZ, (const BYTE *)val, (DWORD)strlen(val) + 1)) done++;
+                    RegCloseKey(h);
+                }
+            }
+            RegCloseKey(c);
+        }
+        RegCloseKey(bak);
+    }
+    return fix ? done : n;
+}
 int main(void)
 {
     static const char *const dll[] = { "dmusic", "dmsynth", "dmime", "dmstyle", "dmcompos", "dmband", "dmloader", "dmscript", "dswave", "dsdmo", "dsound" };
@@ -45,6 +103,15 @@ int main(void)
     f = fopen("dmcheck.txt", "w");
     CoInitialize(NULL);
     GetVersionExA(&os);
+    const int lost = left(0);
+    if (lost) {
+        printf("%d of DirectMusic's classes are registered to a dmtrace.dll (reAL's tracer) that is no longer there, so no\n"
+               "DirectMusic works on this PC without reAL. Undo that now? Type y and press Enter: ", lost);
+        const int y = getchar();
+        while (y != '\n' && y != EOF) { const int x = getchar(); if (x == '\n' || x == EOF) break; }
+        const int done = y == 'y' || y == 'Y' ? left(1) : 0;
+        P("dmtrace's leftovers: %d classes, %d undone%s\n", lost, done, done < lost && (y == 'y' || y == 'Y') ? " (run it as an administrator for the rest)" : "");
+    }
     P("Windows %lu.%lu.%lu %s\n", os.dwMajorVersion, os.dwMinorVersion, os.dwBuildNumber, os.szCSDVersion);
     P("classes:\n");
 #define C(x) cls(#x, &CLSID_DirectMusic##x)

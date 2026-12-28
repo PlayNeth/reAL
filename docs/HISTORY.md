@@ -2441,10 +2441,12 @@ two speakers (the kit's run10.bat, ALchemy 2.4.2.1 on Windows 11).
 - An HF filter that comes on while a voice plays goes on from what is heard; it used to start from where it last was, or from
   silence, a click of its own.
 
-The same run had Microsoft's DirectMusic play on that Windows 11 (10.0.26100). It can't there: CreatePort answers
-E_NOINTERFACE, and collections, scripts and containers can't be made (ERROR_MOD_NOT_FOUND), before any of reAL is in the
-folder. What needs no port answers as under Wine (the primary buffer, styles' and segments' objects), but for newer checks:
-a RIFF form with nothing in it, a segment with no header, and the primary buffer's volume, read back rounded (-590 for -600).
+The same run had Microsoft's DirectMusic play on that Windows 11 (10.0.26100), which it couldn't: CreatePort answered
+E_NOINTERFACE, and collections, scripts and containers couldn't be made (ERROR_MOD_NOT_FOUND). It was not Windows: `dmcheck`
+(3.3.0) found the synth, the collections and most tracks still registered to a `dmtrace.dll`, reAL's own tracer, whose
+folder had been deleted without `regsvr32 /u`. It undoes that when asked. What needs no port answered as under Wine (the
+primary buffer, styles' and segments' objects), but for newer checks: a RIFF form with nothing in it, a segment with no
+header, and the primary buffer's volume, read back rounded (-590 for -600).
 
 ### EAX as it is heard (3.2.2)
 
