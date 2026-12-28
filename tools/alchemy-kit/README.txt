@@ -59,6 +59,8 @@ More passes, if asked for them:
   left out (surround, the other reverb properties, which sounds reach the reverb, EAX changing as a sound plays). A part
   of it runs with reAL, whose reAL.ini has fixes=false and resampler=alchemy, and the last minute plays tones through
   waveOut in the formats this Windows has codecs for. About an hour and a half, results12.zip.
+- run13.bat: which banks Windows' MIDI synthesizer plays programs from (banktest.exe, recorded; banks.py reads it), and
+  dsprobe.exe's loudness and output rates again, which run12.bat's version didn't repeat exactly. 6 minutes, results13.zip.
 - runxp.bat is for a Windows XP PC, without ALchemy: reAL's comparison tests under XP's own DirectMusic and DirectSound,
   call by call, and its MIDI synthesizer and DirectMusic recorded from "Stereo Mix". The programs in its XP folder have to
   be marked for XP first (forxp.py), with the files of run10.bat's Microsoft folder and xp.mid and xpall.mid (xpmid.py), and

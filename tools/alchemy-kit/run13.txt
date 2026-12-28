@@ -1,0 +1,10 @@
+# kitrun's list for run13.bat: name | folder | seconds | needs | command (tests/kitrun.c)
+@
+@ Part 1 of 2: Windows' MIDI synthesizer and its banks, recorded (a minute; notes are heard)
+ms-banks | Windows | 90 | rec | banktest.exe
+@
+@ Part 2 of 2: loudness and other output rates under ALchemy (about 5 minutes, silent)
+al-ds-loud | ALchemy | 620 | dsound.dll | dsprobe.exe loud stereo
+al-ds-out-44100 | ALchemy | 620 | dsound.dll | dsprobe.exe out stereo 44100
+al-ds-out-96000 | ALchemy | 620 | dsound.dll | dsprobe.exe out stereo 96000
+al-ds-out-192000 | ALchemy | 620 | dsound.dll | dsprobe.exe out stereo 192000
