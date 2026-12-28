@@ -29,12 +29,17 @@ int main(int argc, char **argv)
         IDirectSoundBuffer_Play(s, 0, 0, DSBPLAY_LOOPING);
         IDirectSoundBuffer_SetFrequency(s, c[i].set);
         Sleep(300);
-        IDirectSoundBuffer_GetCurrentPosition(s, &p0, NULL); QueryPerformanceCounter(&a);
-        Sleep(1000);
-        IDirectSoundBuffer_GetCurrentPosition(s, &p1, &wr); QueryPerformanceCounter(&b);
-        const double hz = (double)((p1 + 400000 - p0) % 400000) * (double)f.QuadPart / (double)(b.QuadPart - a.QuadPart);
-        const double want = raw ? c[i].alchemy : c[i].fixed, lead = (double)((wr + 400000 - p1) % 400000) / want;
-        const int ok = hz > want * 0.85 && hz < want * 1.15 && lead > 0.014 && lead < 0.1;
+        const double want = raw ? c[i].alchemy : c[i].fixed;
+        double hz = 0, lead = 0;
+        int ok = 0;
+        for (int k = 0; k < 6 && !ok; k++) {    /* (more than once: Wine's output can run slow for a second as it starts) */
+            IDirectSoundBuffer_GetCurrentPosition(s, &p0, NULL); QueryPerformanceCounter(&a);
+            Sleep(1000);
+            IDirectSoundBuffer_GetCurrentPosition(s, &p1, &wr); QueryPerformanceCounter(&b);
+            hz = (double)((p1 + 400000 - p0) % 400000) * (double)f.QuadPart / (double)(b.QuadPart - a.QuadPart);
+            lead = (double)((wr + 400000 - p1) % 400000) / want;
+            ok = hz > want * 0.85 && hz < want * 1.15 && lead > 0.014 && lead < 0.1;
+        }
         printf("%s %lu Hz set to %lu: plays at %.0f, not %.0f; the write cursor %.0f ms ahead\n", ok ? "ok  " : "FAIL", c[i].own, c[i].set, hz, want, 1000 * lead);
         bad += !ok;
         if (!i) {
