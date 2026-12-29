@@ -316,6 +316,7 @@ src/        the DLL (C11, Win32 COM by hand)
   hrtf_builtin.c, hrtf_ku100_data.h     the built-in HRTF set (SADIE II's KU100)
   hrtf_sofa.c, sofa/                    SOFA files (libmysofa's reader, BSD licence)
   waveout.c, wavecore.c                 waveOut through reAL (with winmm/, the winmm.dll proxy)
+  midihook.c, midistream.c, midimci.c   `midi=true`: reDM's MIDI device in winmm's midiOut, MIDI streams, MCI
   fx.c, dsfx.c, i3dl2.c                 DirectSound effects (SetFX)
   a3d.c, a3dwalk.c, echo.c              Aureal A3D 2.0 over reAL's own buffers (`a3d=true`), and the echoes of its
                                         reflections

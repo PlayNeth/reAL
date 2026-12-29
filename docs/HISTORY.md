@@ -1047,10 +1047,10 @@ the start of a file no longer spoils its first line.
   different: Windows 11 has one handle on the device at a time (MMSYSERR_ALLOCATED), reAL lets several share the synth, and an
   opening beside another handle resets nothing.
 - A stream closed from a callback that midiStreamStop or midiOutReset sends gives the other buffers back
-  first, then MOM_CLOSE, and lasts until the call it was closed in is done (`stream_stop`, 3.3.0). It was freed under them: the
+  first, then MOM_CLOSE, and lasts until the call it was closed in is done (3.3.0). It was freed under them: the
   other buffers never came back, or the game could crash (`streamtest.exe stopped`).
 - Two threads at one MIDI handle (3.3.1; `streamtest.exe threads`). A call finds a handle and
-  holds it in one step (`out_hold`): a song that closed its stream from its own callback just as another thread stopped it
+  holds it in one step (`rl_midi_hold`): a song that closed its stream from its own callback just as another thread stopped it
   could have the memory freed under that call, and in 3.3.0 freed a second time. A midiOut handle closed by two threads at
   once was freed twice as well; the second is refused now. And when two threads stop a stream at once, neither returns while
   the other is still in a buffer's MOM_DONE (`back_finish`, 200 ms at most): 3.3.0 let the first one go early.
