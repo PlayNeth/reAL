@@ -68,6 +68,9 @@ elif [ "${UBSAN:-0}" = "1" ]; then
 else
     LDFLAGS="-Wl,--kill-at -static -s"
 fi
+# what is given out: without symbols, and with the checksum Windows' own files have in their header (lld's option)
+SHIP=
+case "$CC" in *clang) LDFLAGS="$LDFLAGS -Wl,-Xlink=-release"; [ "${UBSAN:-0}" = 1 ] || SHIP="-s -Wl,-Xlink=-release" ;; esac
 # the commit built, in the log's first line (so a report's log says which build it came from):
 # only config.c has it, or each commit would build everything again
 REAL_BUILD=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -169,8 +172,11 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
+      VALUE "CompanyName", "PlayNeth"
       VALUE "FileDescription", "$2"
       VALUE "FileVersion", "$VER"
+      VALUE "InternalName", "${1%.*}"
+      VALUE "LegalCopyright", "Copyright (c) 2026 Neth. MIT License, https://github.com/PlayNeth/reAL"
       VALUE "ProductName", "reAL"
       VALUE "ProductVersion", "$VER"
       VALUE "OriginalFilename", "$1"
@@ -204,7 +210,11 @@ res() {
     step "build/obj/$1.res.o" "$WINDRES --include-dir build/obj -i build/obj/$1.rc -o build/obj/$1.res.o"
     echo "build/obj/$1.res.o"
 }
+version_rc listen.exe "reAL: listen and compare HRTF sets" 1
+version_rc hrtfprobe.exe "reAL: measure a DirectSound implementation's HRTF" 1
 RES_DSOUND=$(res dsound.dll)
+RES_LISTEN=$(res listen.exe)
+RES_PROBE=$(res hrtfprobe.exe)
 RES_WINMM=$(res winmm.dll)
 RES_CFG=$(res reALcfg.exe)
 flush
@@ -233,10 +243,15 @@ cp dmtrace/test.mid build/dmtrace/
 LIBS="-ldsound -lole32 -loleaut32 -luuid -ldxguid -lwinmm -ladvapi32 -luser32 -lshlwapi -lmsacm32 -lversion -lm"
 # <file made> <source> [more flags] [what else it is made from]
 program() { DEPS="$2 $4"; step "$1" "$CC -O1 -Wno-format $3 -MMD -MF build/steps/$(echo "$1" | tr / _).d -o $1 $2 $LIBS"; }
-for t in $PROGRAMS; do program build/$t.exe tests/$t.c; done
+for t in $PROGRAMS; do
+    case $t in
+    hrtfprobe) program build/$t.exe "tests/$t.c $RES_PROBE" "$SHIP" "" ;;    # (in the release, as listen.exe is)
+    *) program build/$t.exe tests/$t.c ;;
+    esac
+done
 program build/dmplay_nods.exe tests/dmplay.c -DNO_DSOUND
 # to hear HRTF sets, builds or settings against each other (a window; it finds the DLLs in the folders beside it)
-program build/listen.exe tools/listen/listen.c "-mwindows -lcomdlg32 -lshell32"
+program build/listen.exe "tools/listen/listen.c $RES_LISTEN" "$SHIP -mwindows -lcomdlg32 -lshell32"
 # reference renders from Microsoft's DirectMusic (run under Wine, see tools/dmgt/dmgt.c)
 program build/dmgt/dmgt.exe tools/dmgt/dmgt.c
 program build/dmtrace/dmtest.exe dmtrace/dmtest.c
