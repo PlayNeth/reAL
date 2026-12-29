@@ -42,6 +42,7 @@ typedef struct {
     DWORD volume;
     BYTE running;               /* running status */
     rm_stream *st;              /* a midiStream handle */
+    volatile LONG refs;         /* a midiOut handle's: itself and the calls in progress, its opening too (a stream has owners) */
 } rm_midiout;
 
 static dm_host *s_host;
@@ -210,6 +211,8 @@ static void fill_caps(MIDIOUTCAPSW *w, MIDIOUTCAPSA *a)
 }
 
 #define TRACE(...) do { if (g_cfg.midi_trace) LOG_INFO(__VA_ARGS__); } while (0)
+static rm_midiout *out_hold(HMIDIOUT h);
+static void out_drop(rm_midiout *o);
 static void stream_stop(rm_stream *st, int reset);
 
 /* ------------------------------------------------------------------ midiOut */
@@ -269,12 +272,12 @@ static MMRESULT WINAPI h_open(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_PTR in
         r = MMSYSERR_NOMEM;
         rm_midiout *o = calloc(1, sizeof(*o));
         if (o && ph) {
-            o->cb = cb; o->inst = inst; o->flags = fl; o->volume = 0xffffffff;
+            o->cb = cb; o->inst = inst; o->flags = fl; o->volume = 0xffffffff; o->refs = 2;
             EnterCriticalSection(&s_mcs);
             for (int i = 0; i < 16; i++) if (!s_outs[i]) { s_outs[i] = o; r = 0; break; }
             if (!r) midi_opened(o);
             LeaveCriticalSection(&s_mcs);
-            if (!r) { *ph = (HMIDIOUT)o; callback(o, MOM_OPEN, 0); }
+            if (!r) { *ph = (HMIDIOUT)o; callback(o, MOM_OPEN, 0); out_drop(o); }     /* (closed meanwhile, maybe) */
             else free(o);
         } else { r = o ? MMSYSERR_INVALPARAM : MMSYSERR_NOMEM; free(o); }
         LOG_INFO("midi: midiOutOpen(%d) -> reDM GM Synth (%u)", (int)id, r);
@@ -301,16 +304,18 @@ static MMRESULT WINAPI h_close(HMIDIOUT h)
 {
     ENTER();
     MMRESULT r;
-    rm_midiout *o = ours(h);
-    if (o && o->st) r = MMSYSERR_INVALHANDLE;      /* (a stream's handle: midiStreamClose closes it) */
-    else if (o) {
-        all_off();
+    rm_midiout *o = out_hold(h);
+    if (o) {
+        r = MMSYSERR_INVALHANDLE;       /* (a stream's handle: midiStreamClose closes it; or another thread was first) */
         EnterCriticalSection(&s_mcs);
-        for (int i = 0; i < 16; i++) if (s_outs[i] == o) s_outs[i] = NULL;
+        if (!o->st && ours(h) == o) {
+            all_off();                  /* (before its place is free: not on what a device opened meanwhile plays) */
+            for (int i = 0; i < 16; i++) if (s_outs[i] == o) s_outs[i] = NULL;
+            r = 0;
+        }
         LeaveCriticalSection(&s_mcs);
-        callback(o, MOM_CLOSE, 0);
-        free(o);
-        r = 0;
+        if (!r) { callback(o, MOM_CLOSE, 0); out_drop(o); }
+        out_drop(o);
     } else r = o_close(h);
     LEAVE();
     TRACE("midi: %smidiOutClose(%p) -> %u", IND, (void *)h, r);
@@ -320,11 +325,11 @@ static MMRESULT WINAPI h_short(HMIDIOUT h, DWORD m)
 {
     ENTER();
     MMRESULT r = 0;
-    rm_midiout *o = ours(h);
+    rm_midiout *o = out_hold(h);
     if (o) {
         BYTE b[3] = { (BYTE)m, (BYTE)(m >> 8), (BYTE)(m >> 16) };
         if (b[0] < 0x80) {      /* running status */
-            if (!o->running) { LEAVE(); return MIDIERR_BADOPENMODE; }
+            if (!o->running) { out_drop(o); LEAVE(); return MIDIERR_BADOPENMODE; }
             b[2] = b[1]; b[1] = b[0]; b[0] = o->running;
         } else if (b[0] < 0xf0) o->running = b[0];
         if (b[0] < 0xf0) {
@@ -332,6 +337,7 @@ static MMRESULT WINAPI h_short(HMIDIOUT h, DWORD m)
             midi_send(b, len);
         }
     } else r = o_short(h, m);
+    out_drop(o);
     LEAVE();
     TRACE("midi: %sshort %p %02x %02x %02x%s", IND, (void *)h, (unsigned)(m & 0xff), (unsigned)((m >> 8) & 0xff),
           (unsigned)((m >> 16) & 0xff), r ? " FAILED" : "");
@@ -358,11 +364,12 @@ static void send_long(const BYTE *d, DWORD n, BYTE *running)
 static MMRESULT WINAPI h_long(HMIDIOUT h, LPMIDIHDR hd, UINT sz)
 {
     char x[200];
+    const unsigned long n = g_cfg.midi_trace && hd ? hd->dwBufferLength : 0;    /* (its MOM_DONE may free it) */
     x[0] = 0;
     if (g_cfg.midi_trace && hd && hd->lpData) hexs(x, sizeof(x), (const BYTE *)hd->lpData, hd->dwBufferLength);
     ENTER();
     MMRESULT r;
-    rm_midiout *o = ours(h);
+    rm_midiout *o = out_hold(h);
     if (o) {
         if (!hd || !hd->lpData) r = MMSYSERR_INVALPARAM;
         else if (!(hd->dwFlags & MHDR_PREPARED)) r = MIDIERR_UNPREPARED;
@@ -374,8 +381,9 @@ static MMRESULT WINAPI h_long(HMIDIOUT h, LPMIDIHDR hd, UINT sz)
             r = 0;
         }
     } else r = o_long(h, hd, sz);
+    out_drop(o);
     LEAVE();
-    TRACE("midi: %smidiOutLongMsg(%p, %lu bytes) -> %u: %s", IND, (void *)h, hd ? (unsigned long)hd->dwBufferLength : 0UL, r, x);
+    TRACE("midi: %smidiOutLongMsg(%p, %lu bytes) -> %u: %s", IND, (void *)h, n, r, x);
     return r;
 }
 static MMRESULT WINAPI h_prep(HMIDIOUT h, LPMIDIHDR hd, UINT sz)
@@ -407,10 +415,11 @@ static MMRESULT WINAPI h_reset(HMIDIOUT h)
 {
     ENTER();
     MMRESULT r;
-    rm_midiout *o = ours(h);
+    rm_midiout *o = out_hold(h);
     if (o && o->st) { stream_stop(o->st, 1); r = 0; }
     else if (o) { o->running = 0; all_off(); controllers_off(); r = 0; }
     else r = o_reset(h);
+    out_drop(o);
     LEAVE();
     TRACE("midi: %smidiOutReset(%p) -> %u", IND, (void *)h, r);
     return r;
@@ -426,7 +435,7 @@ static MMRESULT WINAPI h_setvol(HMIDIOUT h, DWORD v)
 {
     ENTER();
     MMRESULT r;
-    rm_midiout *o = ours(h);
+    rm_midiout *o = out_hold(h);
     if (o || is_rm_id((UINT_PTR)h)) {
         if (o) o->volume = v; else s_dev_volume = v;
         WORD l = LOWORD(v), rr = HIWORD(v);
@@ -440,6 +449,7 @@ static MMRESULT WINAPI h_setvol(HMIDIOUT h, DWORD v)
         }
         r = 0;
     } else r = o_setvol(h, v);
+    out_drop(o);
     LEAVE();
     TRACE("midi: %smidiOutSetVolume(%p, %08lx) -> %u", IND, (void *)h, (unsigned long)v, r);
     return r;
@@ -448,10 +458,11 @@ static MMRESULT WINAPI h_getvol(HMIDIOUT h, LPDWORD v)
 {
     ENTER();
     MMRESULT r;
-    rm_midiout *o = ours(h);
+    rm_midiout *o = out_hold(h);
     if (o) { if (v) *v = o->volume; r = v ? 0 : MMSYSERR_INVALPARAM; }
     else if (is_rm_id((UINT_PTR)h)) { if (v) *v = s_dev_volume; r = v ? 0 : MMSYSERR_INVALPARAM; }   /* (as SetVolume takes it) */
     else r = o_getvol(h, v);
+    out_drop(o);
     LEAVE();
     TRACE("midi: %smidiOutGetVolume(%p) -> %u %08lx", IND, (void *)h, r, v && !r ? (unsigned long)*v : 0UL);
     return r;
@@ -497,7 +508,10 @@ struct rm_stream {
     volatile LONG quit, closing;    /* (closing: midiStreamClose has begun, nothing more is taken) */
     pending_cb cbs[64]; int icb, ncb;   /* the callbacks the thread is sending: [icb, ncb) still to go (cs) */
     int sending;                    /* the thread is at them, or in the last one of them (cs) */
-    pending_cb back[128]; int iback, nback;     /* the MOM_DONEs of a Stop, Reset or Close: [iback, nback) still to go (cs) */
+    /* the MOM_DONEs of a Stop, Reset or Close: [iback, nback) still to go (cs).  (room for Stops in one another's
+     * callbacks, each with a full queue) */
+    pending_cb back[512]; int iback, nback;
+    DWORD at[8];                    /* the threads in one of those, or in one of the stream thread's sent for it (cs) */
     int running;
     DWORD timediv, tempo;           /* MIDIPROP values: ticks per quarter note (or SMPTE), microseconds per quarter */
     LPMIDIHDR q[64]; int nq;        /* queued buffers, oldest first */
@@ -508,7 +522,7 @@ struct rm_stream {
     LARGE_INTEGER run_start, qpf;
     double last_us;                 /* stream time of the last event played */
     DWORD ticks;                    /* tick position of that event */
-    volatile LONG owners;           /* the stream thread and the handle: the last one out frees */
+    volatile LONG owners;           /* the stream thread, the handle and the calls in progress: the last one out frees */
 };
 
 static void stream_free(rm_stream *st)
@@ -518,6 +532,32 @@ static void stream_free(rm_stream *st)
     DeleteCriticalSection(&st->cs);
     free(st->o);
     free(st);
+}
+static void stream_drop(rm_stream *st) { if (st && !InterlockedDecrement(&st->owners)) stream_free(st); }
+
+/* the handle's device, which lasts until out_drop, whichever thread closes it meanwhile.  (found and held together: a
+ * Close takes it off the list under this lock before it lets go of it) */
+static rm_midiout *out_hold(HMIDIOUT h)
+{
+    if (!ours(h)) return NULL;          /* (a call to a real device doesn't wait for a synth being made under the lock) */
+    EnterCriticalSection(&s_mcs);
+    rm_midiout *o = ours(h);
+    if (o) InterlockedIncrement(o->st ? &o->st->owners : &o->refs);
+    LeaveCriticalSection(&s_mcs);
+    return o;
+}
+static void out_drop(rm_midiout *o)
+{
+    if (!o) return;
+    if (o->st) stream_drop(o->st);
+    else if (!InterlockedDecrement(&o->refs)) free(o);
+}
+static rm_stream *stream_hold(HMIDISTRM h)
+{
+    rm_midiout *o = out_hold((HMIDIOUT)h);
+    if (o && o->st) return o->st;
+    out_drop(o);
+    return NULL;
 }
 
 static double tick_us(rm_stream *st)
@@ -611,9 +651,20 @@ static void cbs_send(rm_stream *st, int back)
         int *i = back ? &st->iback : &st->icb;
         const int more = *i < (back ? st->nback : st->ncb);
         const pending_cb c = more ? (back ? st->back : st->cbs)[(*i)++] : (pending_cb){ 0 };
+        int k = 0;
+        const int mark = more && (back || GetCurrentThreadId() != GetThreadId(st->thread));
+        if (mark) {
+            while (k < 8 && st->at[k]) k++;
+            if (k < 8) st->at[k] = GetCurrentThreadId();
+        }
         LeaveCriticalSection(&st->cs);
         if (!more) return;
         callback(st->o, c.msg, c.p1);
+        if (mark && k < 8) {
+            EnterCriticalSection(&st->cs);
+            st->at[k] = 0;
+            LeaveCriticalSection(&st->cs);
+        }
     }
 }
 
@@ -638,7 +689,7 @@ static DWORD WINAPI stream_thread(LPVOID p)
     }
     timeEndPeriod(1);
     /* closed from one of our own callbacks, or a callback outlived the close's wait: free it here */
-    if (!InterlockedDecrement(&st->owners)) stream_free(st);
+    stream_drop(st);
     return 0;
 }
 
@@ -661,6 +712,19 @@ static int batch_finish(rm_stream *st, DWORD ms)
     return !busy;
 }
 
+/* and those another thread's Stop is sending, of the same buffers: a fifth of a second at most */
+static void back_finish(rm_stream *st)
+{
+    for (const DWORD t0 = GetTickCount(); ; ) {
+        int busy = 0;
+        EnterCriticalSection(&st->cs);
+        for (int k = 0; k < 8; k++) busy |= st->at[k] && st->at[k] != GetCurrentThreadId();
+        LeaveCriticalSection(&st->cs);
+        if (!busy || GetTickCount() - t0 >= 200) return;
+        Sleep(1);
+    }
+}
+
 /* return every queued buffer (Stop / Reset / Close) and silence; for a Reset the controllers too, before the game hears of
  * it; position back to 0.  0: a callback is stuck (above) */
 static int stream_flush(rm_stream *st, DWORD ms, int reset)
@@ -674,29 +738,22 @@ static int stream_flush(rm_stream *st, DWORD ms, int reset)
     st->nback -= st->iback;
     memmove(st->back, st->back + st->iback, (size_t)st->nback * sizeof(*st->back));
     st->iback = 0;
-    for (int i = 0; i < ncb && st->nback < 128; i++) st->back[st->nback++] = cbs[i];
+    for (int i = 0; i < ncb && st->nback < 512; i++) st->back[st->nback++] = cbs[i];
     st->base_us = 0; st->due_us = 0; st->have_due = 0; st->ticks = 0; st->ofs = 0; st->last_us = 0;
     LeaveCriticalSection(&st->cs);
     all_off();
     if (reset) controllers_off();
     const int idle = batch_finish(st, ms);
     cbs_send(st, 1);
+    back_finish(st);
     return idle;
 }
 
-/* the same for a Stop or a Reset: one of the callbacks may close the stream, which must last until this is done with it */
+/* the same for a Stop or a Reset (the stream held: one of the callbacks may close it) */
 static void stream_stop(rm_stream *st, int reset)
 {
-    InterlockedIncrement(&st->owners);
     stream_flush(st, 200, reset);
     SetEvent(st->wake);
-    if (!InterlockedDecrement(&st->owners)) stream_free(st);
-}
-
-static rm_stream *our_stream(HMIDISTRM h)
-{
-    rm_midiout *o = ours((HMIDIOUT)h);
-    return o ? o->st : NULL;
 }
 
 static MMRESULT (WINAPI *s_open)(LPHMIDISTRM, LPUINT, DWORD, DWORD_PTR, DWORD_PTR, DWORD);
@@ -719,7 +776,7 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
         rm_stream *st = calloc(1, sizeof(*st));
         if (o && st && ph) {
             o->cb = cb; o->inst = inst; o->flags = fl; o->volume = 0xffffffff; o->st = st;
-            st->o = o; st->timediv = 96; st->tempo = 500000;
+            st->o = o; st->owners = 3; st->timediv = 96; st->tempo = 500000;
             InitializeCriticalSection(&st->cs);
             QueryPerformanceFrequency(&st->qpf);
             st->wake = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -730,7 +787,6 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
                 LeaveCriticalSection(&s_mcs);
             }
             if (!r) {
-                st->owners = 2;
                 st->thread = CreateThread(NULL, 0, stream_thread, st, 0, NULL);
                 if (!st->thread) {      /* (nothing would ever play, nor any buffer come back) */
                     LOG_INFO("midi: cannot start the stream thread (%lu)", (unsigned long)GetLastError());
@@ -745,6 +801,7 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
                 *ph = (HMIDISTRM)o;
                 *dev = real_devs();
                 callback(o, MOM_OPEN, 0);
+                stream_drop(st);
             }
         }
         if (r) {
@@ -763,10 +820,11 @@ static MMRESULT WINAPI hs_open(LPHMIDISTRM ph, LPUINT dev, DWORD n, DWORD_PTR cb
 static MMRESULT WINAPI hs_out(HMIDISTRM h, LPMIDIHDR hd, UINT sz)
 {
     char x[200];
+    const unsigned long n = g_cfg.midi_trace && hd ? hd->dwBytesRecorded : 0;   /* (its MOM_DONE may free it) */
     if (g_cfg.midi_trace && hd && hd->lpData) hexs(x, sizeof(x), (const BYTE *)hd->lpData, hd->dwBytesRecorded < 48 ? hd->dwBytesRecorded : 48); else x[0] = 0;
     ENTER();
     MMRESULT r;
-    rm_stream *st = our_stream(h);
+    rm_stream *st = stream_hold(h);
     if (st) {
         if (!hd || !hd->lpData || sz < offsetof(MIDIHDR, dwOffset) || hd->dwBytesRecorded > hd->dwBufferLength) r = MMSYSERR_INVALPARAM;
         else if (!(hd->dwFlags & MHDR_PREPARED)) r = MIDIERR_UNPREPARED;
@@ -783,21 +841,23 @@ static MMRESULT WINAPI hs_out(HMIDISTRM h, LPMIDIHDR hd, UINT sz)
             SetEvent(st->wake);
         }
     } else r = s_out(h, hd, sz);
+    stream_drop(st);
     LEAVE();
-    TRACE("midi: %smidiStreamOut(%p, %lu bytes) -> %u: %s", IND, (void *)h, hd ? (unsigned long)hd->dwBytesRecorded : 0UL, r, x);
+    TRACE("midi: %smidiStreamOut(%p, %lu bytes) -> %u: %s", IND, (void *)h, n, r, x);
     return r;
 }
 static MMRESULT WINAPI hs_restart(HMIDISTRM h)
 {
     ENTER();
     MMRESULT r = 0;
-    rm_stream *st = our_stream(h);
+    rm_stream *st = stream_hold(h);
     if (st) {
         EnterCriticalSection(&st->cs);
         if (!st->running) { QueryPerformanceCounter(&st->run_start); st->running = 1; }
         LeaveCriticalSection(&st->cs);
         SetEvent(st->wake);
     } else r = s_restart(h);
+    stream_drop(st);
     LEAVE();
     TRACE("midi: %smidiStreamRestart(%p) -> %u", IND, (void *)h, r);
     return r;
@@ -806,13 +866,14 @@ static MMRESULT WINAPI hs_pause(HMIDISTRM h)
 {
     ENTER();
     MMRESULT r = 0;
-    rm_stream *st = our_stream(h);
+    rm_stream *st = stream_hold(h);
     if (st) {
         EnterCriticalSection(&st->cs);
         if (st->running) { st->base_us = stream_now(st); st->running = 0; }
         LeaveCriticalSection(&st->cs);
         SetEvent(st->wake);
     } else r = s_pause(h);
+    stream_drop(st);
     LEAVE();
     TRACE("midi: %smidiStreamPause(%p) -> %u", IND, (void *)h, r);
     return r;
@@ -821,9 +882,10 @@ static MMRESULT WINAPI hs_stop(HMIDISTRM h)
 {
     ENTER();
     MMRESULT r = 0;
-    rm_stream *st = our_stream(h);
+    rm_stream *st = stream_hold(h);
     if (st) stream_stop(st, 0);
     else r = s_stop(h);
+    stream_drop(st);
     LEAVE();
     TRACE("midi: %smidiStreamStop(%p) -> %u", IND, (void *)h, r);
     return r;
@@ -839,19 +901,19 @@ static void stream_close(rm_midiout *o)
     for (int i = 0; i < 16; i++) if (s_outs[i] == o) s_outs[i] = NULL;
     LeaveCriticalSection(&s_mcs);
     callback(o, MOM_CLOSE, 0);
-    /* the thread may still be running (closed from its callback, or stuck in one): it frees on its way out */
-    if (!InterlockedDecrement(&st->owners)) stream_free(st);
+    stream_drop(st);    /* (the thread may still be running, closed from its callback or stuck in one: then it frees) */
 }
 static MMRESULT WINAPI hs_close(HMIDISTRM h)
 {
     ENTER();
     MMRESULT r = 0;
-    rm_midiout *o = ours((HMIDIOUT)h);
-    if (o && o->st) {       /* (closed again from a callback of its close: that one is at it) */
-        if (InterlockedExchange(&o->st->closing, 1)) r = MMSYSERR_INVALHANDLE;
-        else stream_close(o);
+    rm_stream *st = stream_hold(h);
+    if (st) {               /* (closed again from a callback of its close: that one is at it) */
+        if (InterlockedExchange(&st->closing, 1)) r = MMSYSERR_INVALHANDLE;
+        else stream_close(st->o);
     }
     else r = s_close(h);
+    stream_drop(st);
     LEAVE();
     TRACE("midi: %smidiStreamClose(%p) -> %u", IND, (void *)h, r);
     return r;
@@ -860,7 +922,7 @@ static MMRESULT WINAPI hs_prop(HMIDISTRM h, LPBYTE p, DWORD fl)
 {
     ENTER();
     MMRESULT r;
-    rm_stream *st = our_stream(h);
+    rm_stream *st = stream_hold(h);
     if (st) {
         DWORD what = fl & ~(MIDIPROP_GET | MIDIPROP_SET);
         if (!p || !(fl & (MIDIPROP_GET | MIDIPROP_SET)) || (fl & MIDIPROP_GET && fl & MIDIPROP_SET)) r = MMSYSERR_INVALPARAM;
@@ -876,6 +938,7 @@ static MMRESULT WINAPI hs_prop(HMIDISTRM h, LPBYTE p, DWORD fl)
             LeaveCriticalSection(&st->cs);
         }
     } else r = s_prop(h, p, fl);
+    stream_drop(st);
     LEAVE();
     unsigned long v = p ? (unsigned long)((DWORD *)p)[1] : 0;
     TRACE("midi: %smidiStreamProperty(%p, flags %lx) -> %u value %lu", IND, (void *)h, (unsigned long)fl, r, v);
@@ -885,7 +948,7 @@ static MMRESULT WINAPI hs_pos(HMIDISTRM h, LPMMTIME t, UINT sz)
 {
     ENTER();
     MMRESULT r;
-    rm_stream *st = our_stream(h);
+    rm_stream *st = stream_hold(h);
     if (st) {
         if (!t || sz < sizeof(MMTIME)) r = MMSYSERR_INVALPARAM;
         else {
@@ -900,6 +963,7 @@ static MMRESULT WINAPI hs_pos(HMIDISTRM h, LPMMTIME t, UINT sz)
             r = 0;
         }
     } else r = s_pos(h, t, sz);
+    stream_drop(st);
     LEAVE();
     if (g_cfg.log_level >= 3) TRACE("midi: %smidiStreamPosition(%p) -> %u", IND, (void *)h, r);
     return r;

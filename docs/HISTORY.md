@@ -1049,6 +1049,11 @@ the start of a file no longer spoils its first line.
 - A stream closed from a callback that midiStreamStop or midiOutReset sends gives the other buffers back
   first, then MOM_CLOSE, and lasts until the call it was closed in is done (`stream_stop`, 3.3.0). It was freed under them: the
   other buffers never came back, or the game could crash (`streamtest.exe stopped`).
+- Two threads at one MIDI handle (3.3.1; `streamtest.exe threads`). A call finds a handle and
+  holds it in one step (`out_hold`): a song that closed its stream from its own callback just as another thread stopped it
+  could have the memory freed under that call, and in 3.3.0 freed a second time. A midiOut handle closed by two threads at
+  once was freed twice as well; the second is refused now. And when two threads stop a stream at once, neither returns while
+  the other is still in a buffer's MOM_DONE (`back_finish`, 200 ms at most): 3.3.0 let the first one go early.
 - The GM synth has no reverb unless `midireverb=true`: Microsoft's GS synth has none (Vista's and later's opens without
   effects, XP's swmidi.sys has none at all). Until 2.2.0 it defaulted to DirectMusic's, on.
 - The GM synth has Microsoft's GS synth's voices: 32 and 8 spare (Vista's and later's GS device opens its DLS synth
@@ -1067,9 +1072,10 @@ the start of a file no longer spoils its first line.
 
 - midiStream's callbacks (3.2.0): the stream's thread sends those that fall due together one after the other. A stream
   closed from the first of them had the rest sent after MOM_CLOSE, with what the game had freed; they go out before it now.
-  midiStreamStop and midiOutReset return once the callbacks already begun are through (0.2 s at most, the close 2 s),
-  as a game may free its buffers then. A buffer queued again from a MOM_DONE of the close is refused, where it never came
-  back. A stream whose thread cannot be started is not opened. `streamtest.exe close`.
+  midiStreamStop and midiOutReset return once the callbacks already begun are through (0.2 s at most, the close 2 s;
+  since 3.3.1 0.2 s more for those another thread's Stop sends), as a game may free its buffers then. A buffer queued again
+  from a MOM_DONE of the close is refused, where it never came back. A stream whose thread cannot be started is not
+  opened. `streamtest.exe close`.
 - The jump into a hooked function's start goes in whole (3.2.0, `rl_hotpatch`): it was written in two pieces, and a
   thread that called the function in between jumped somewhere else. With `dsound.dll` loaded late, music may be playing.
 

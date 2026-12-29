@@ -25,6 +25,7 @@ wave,waveout=on,midi=on,midireverb=on,cmss=on | voltest.exe                   | 
 midi=on | streamtest.exe                                                      | callbacks: open 1 done 2 positioncb 1 close 1
 midi=on | streamtest.exe close                                                | close 0, done 2, after the close 0, queued meanwhile 5, closed again 5, still queued 0
 midi=on | streamtest.exe stopped                                              | closed as it is stopped: 0 wrong
+midi=on | streamtest.exe threads                                              | two threads: closed under a Stop 0 wrong, closed as it ends 0, stopped by both 0, closed by both 0, as it opens 0
 music | scrtest.exe . lockup | lockup ok
 fixes=false | spkprobe.exe 51 eax | 2 ch, 3D off, occlusion -40 dB               FL  -28.1  -29.1  -47.1 FR  -28.1  -29.1  -47.1 FC  -28.1  -29.1  -47.1 LF  -28.1  -29.1  -47.1
 resampler=sinc | spkprobe.exe 51 | 3D azimuth 0                                 FL  -33.5

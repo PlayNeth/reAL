@@ -191,7 +191,7 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
   [compressed formats](HISTORY.md#compressed-formats). `wotest.exe exit` (with `exitclose.dll` too) leaves closing its stream
   to a DLL as the process ends.
 - `streamtest.exe` (`midi=on`): a midiStream's events, tempo, positions and callbacks; `close` closes it from a callback,
-  `stopped` from one that a Stop or a Reset sends.
+  `stopped` from one that a Stop or a Reset sends, `threads` while another thread is at it.
 - `voltest.exe`: the primary's status, the MIDI volume's sides and the mixer calls, with `cmss=on`, `midi=on`,
   `midireverb=on` and `waveout=on` in `reAL.ini`.
 - `WINEPREFIX=... sh tests/a3d.sh`: A3D. It needs a sound output and a display; the echoes as recorded are checked
