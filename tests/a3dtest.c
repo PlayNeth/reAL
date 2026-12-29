@@ -9,6 +9,12 @@
  *   a3dtest.exe reflect                        walls that send a sound back (reAL's only: they are read in reAL.log, log=3)
  *   a3dtest.exe echo                           a click in a room, over and over: what an echo sounds like, to be recorded
  *   a3dtest.exe beside                         the game's own DirectSound, and a second A3D object, next to A3D (reAL's only)
+ *   a3dtest.exe about                          which Windows and which of Aureal's DLLs this is
+ *   a3dtest.exe quick                          a noise from the right three ways, the first two by the card's own 3D
+ *   a3dtest.exe record                         sounds to be recorded, a minute (tools/a3d-kit)
+ *   a3dtest.exe echoes | echoes2               whether there are any, and clicks with some, to be recorded as well:
+ *                                              with the a3dapi.dll beside this, with the one registered
+ *   a3dtest.exe angles                        echoes from all round, of several walls, coming and going: to be recorded too
  *   a3dtest.exe play [seconds]                 a sound around the listener, as Unreal's Galaxy sets its own up
  *
  * What is not a return value or a getter is read through GetAudibility, a quarter of each ear's gain and half the
@@ -75,56 +81,7 @@ enum { MAT_QueryInterface, MAT_AddRef, MAT_Release, MAT_Load, MAT_Save, MAT_UnSe
 
 enum { LIST_Begin = 3, LIST_End, LIST_Call, LIST_EnableBoundingVol };
 
-/* every argument of A3D's is four bytes */
-typedef union { DWORD d; float f; void *p; } arg;
-#define F(x) ((arg){ .f = (x) })
-#define D(x) ((arg){ .d = (DWORD)(x) })
-#define P(x) ((arg){ .p = (void *)(x) })
-static DWORD call_raw(void *o, int m, int n, const arg *a)
-{
-    void *f = (*(void ***)o)[m];
-#define A(k) a[k].d
-    switch (n) {
-    case 0: return ((DWORD (WINAPI *)(void *))f)(o);
-    case 1: return ((DWORD (WINAPI *)(void *, DWORD))f)(o, A(0));
-    case 2: return ((DWORD (WINAPI *)(void *, DWORD, DWORD))f)(o, A(0), A(1));
-    case 3: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2));
-    case 4: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2), A(3));
-    case 5: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2), A(3), A(4));
-    case 6: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2), A(3), A(4), A(5));
-    default: return ((DWORD (WINAPI *)(void *, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD, DWORD))f)(o, A(0), A(1), A(2), A(3), A(4), A(5), A(6));
-    }
-}
-/* a fault inside is an answer as well (Aureal's reads a NULL of its own in GetOutputMode before Init) */
-static void *s_jb[5];
-static volatile int s_in;
-static DWORD s_main;
-static DWORD WINAPI watchdog(void *ms)
-{
-    Sleep((DWORD)(ULONG_PTR)ms);
-    printf("\nhung: stopped after %lu s\n", (DWORD)(ULONG_PTR)ms / 1000);
-    fflush(stdout);
-    TerminateProcess(GetCurrentProcess(), 3);
-    return 0;
-}
-static LONG WINAPI fault(EXCEPTION_POINTERS *e)
-{
-    const DWORD c = e->ExceptionRecord->ExceptionCode;
-    if (!s_in || GetCurrentThreadId() != s_main || (c != EXCEPTION_ACCESS_VIOLATION && c != EXCEPTION_ILLEGAL_INSTRUCTION &&
-        c != EXCEPTION_PRIV_INSTRUCTION && c != EXCEPTION_INT_DIVIDE_BY_ZERO)) return EXCEPTION_CONTINUE_SEARCH;
-    s_in = 0;
-    __builtin_longjmp(s_jb, 1);
-}
-static __attribute__((noinline)) DWORD calln(void *o, int m, int n, const arg *a)
-{
-    if (__builtin_setjmp(s_jb)) return 0xc0000005;
-    s_in = 1;
-    const DWORD r = call_raw(o, m, n, a);
-    s_in = 0;
-    return r;
-}
-#define CALL(o, m, ...) calln(o, m, sizeof((arg[]){ D(0), ##__VA_ARGS__ }) / sizeof(arg) - 1, (arg[]){ D(0), ##__VA_ARGS__ } + 1)
-#define T(o, m, ...) do { printf("%s: ", #m " " #__VA_ARGS__); fflush(stdout); printf("%08lx\n", CALL(o, m, ##__VA_ARGS__)); fflush(stdout); } while (0)
+#include "a3dcall.h"
 
 static void floats(void *o, int m, const char *name, int n)
 {
@@ -145,25 +102,24 @@ static void dw(void *o, int m, const char *name)
 #define DW(o, m) dw(o, m, #m)
 
 static void *g_root, *g_lst, *g_geom;
-static HWND g_w;
 static BOOL g_nocoop;
 static const char *g_dll;
-/* the window, on a thread of its own that answers its messages, as a game's does (Aureal's 3.02 did not come back
- * from SetCooperativeLevel on Windows 11 with one that did not) */
-static DWORD WINAPI window(void *ready)
-{
-    MSG m;
-    g_w = CreateWindowA("STATIC", "a3dtest", WS_POPUP, 0, 0, 10, 10, NULL, NULL, NULL, NULL);
-    if (!g_w) printf("no window (%lu)\n", GetLastError());
-    SetEvent(ready);
-    while (GetMessageA(&m, NULL, 0, 0) > 0) DispatchMessageA(&m);
-    return 0;
-}
 static WAVEFORMATEX g_f = { WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0 };
 
+static BOOL g_system;                   /* the one registered, whatever is beside this */
 static HRESULT open_a3d(const char *dll, REFIID iid, void **out)
 {
-    if (!dll) return CoCreateInstance(&C_A3dApi, NULL, CLSCTX_INPROC_SERVER, iid, out);
+    if (!dll) {
+        /* the one beside this, as a game has it (tools/a3d-kit), before the one registered */
+        if (g_system || GetFileAttributesA("a3dapi.dll") == INVALID_FILE_ATTRIBUTES)
+            return CoCreateInstance(&C_A3dApi, NULL, CLSCTX_INPROC_SERVER, iid, out);
+        dll = "a3dapi.dll";
+        static BOOL told;
+        char path[MAX_PATH] = "";
+        GetModuleFileNameA(LoadLibraryA(dll), path, MAX_PATH);
+        if (!told) printf("with %s\n", path);
+        told = TRUE;
+    }
     HMODULE h = LoadLibraryA(dll);
     HRESULT (WINAPI *get)(REFCLSID, REFIID, void **) = h ? (void *)GetProcAddress(h, "DllGetClassObject") : NULL;
     IClassFactory *cf = NULL;
@@ -426,9 +382,10 @@ static void through(void *s, const char *what)
     fflush(stdout);
 }
 /* g_root's listener and geometry, looking along z (left-handed) or against it */
+static DWORD g_features = 0xc2;
 static BOOL walls_on(DWORD left)
 {
-    CALL(g_root, ROOT_Init, P(NULL), D(0xc2), D(0));
+    CALL(g_root, ROOT_Init, P(NULL), D(g_features), D(0));
     if (!g_nocoop) CALL(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
     CALL(g_root, ROOT_SetCoordinateSystem, D(left));
     CALL(g_root, 0, P(&I_Listener), P(&g_lst));
@@ -764,6 +721,358 @@ static void play(int secs)
     CALL(s, 2);
 }
 
+/* ---- to be recorded: tools/a3d-kit/look.py knows this order */
+static short *lock_all(void *s, DWORD *n)
+{
+    void *p = NULL;
+    *n = 0;
+    return SUCCEEDED((HRESULT)CALL(s, SRC_Lock, D(0), D(0), P(&p), P(n), P(NULL), P(NULL), D(2))) ? p : NULL;
+}
+/* 48000 Hz mono, `ms` long: 0 a click 10 ms in, 1 noise (the same each time) */
+static void *sound(int noise, int ms)       /* noise (1), a click (0) or one every 50 ms (2) */
+{
+    static WAVEFORMATEX f = { WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0 };
+    void *s = NULL;
+    DWORD n, x = 1;
+    if (FAILED((HRESULT)CALL(g_root, ROOT_NewSource, D(0), P(&s))) || !s) return NULL;
+    CALL(s, SRC_SetWaveFormat, P(&f)); CALL(s, SRC_AllocateWaveData, D(ms * 96));
+    short *p = lock_all(s, &n);
+    if (!p) { CALL(s, 2); return NULL; }
+    for (DWORD k = 0; k < n / 2; k++) {
+        x = x * 1664525u + 1013904223u;
+        p[k] = noise == 2 ? (k % 2400 == 480 ? 30000 : 0) : noise ? (short)((int)(x >> 16) - 32768) / 4 : k == (ms > 1000 ? 28800 : 480) ? 30000 : 0;
+    }
+    CALL(s, SRC_Unlock, P(p), D(n), P(NULL), D(0));
+    return s;
+}
+/* started now, left to end and a quiet moment after it */
+static void once(void *s, int ms, const char *what)
+{
+    printf("%6lu %s\n", GetTickCount(), what); fflush(stdout);
+    CALL(s, SRC_Rewind); CALL(s, SRC_Play, D(0));
+    const DWORD t0 = GetTickCount();
+    do { CALL(g_root, ROOT_Flush); Sleep(20); } while (GetTickCount() - t0 < (DWORD)ms);
+    CALL(s, SRC_Stop); CALL(g_root, ROOT_Flush);
+}
+/* noise from the right, three ways: on the card in 3D, so again but muted in the background, and in software */
+static void three_ways(IDirectSound *ds)
+{
+    WAVEFORMATEX f = { WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0 };
+    DSBUFFERDESC d = { .dwSize = sizeof(DSBUFFERDESC1), .dwBufferBytes = 96000, .lpwfxFormat = &f };
+    IDirectSoundBuffer *b;
+    HRESULT hr;
+    static const DWORD kind[][2] = { { 0, DSBCAPS_CTRL3D | DSBCAPS_GLOBALFOCUS }, { 0, DSBCAPS_CTRL3D }, { 0, DSBCAPS_CTRL3D | DSBCAPS_LOCSOFTWARE | DSBCAPS_GLOBALFOCUS } };
+    for (int k = 0; k < 3; k++) {             /* (which of these is silent says where the sound is lost) */
+        IDirectSound3DBuffer *b3 = NULL;
+        void *p; DWORD n, x = 1, at = 0;
+        DSBCAPS c = { .dwSize = sizeof(c) };
+        b = NULL; d.dwFlags = kind[k][1];
+        hr = IDirectSound_CreateSoundBuffer(ds, &d, &b, NULL);
+        if (FAILED(hr) || !b) { printf("DirectSound3D, flags %lx: %08lx\n", d.dwFlags, hr); continue; }
+        if (SUCCEEDED(IDirectSoundBuffer_Lock(b, 0, 0, &p, &n, NULL, NULL, DSBLOCK_ENTIREBUFFER))) {
+            for (DWORD j = 0; j < n / 2; j++) { x = x * 1664525u + 1013904223u; ((short *)p)[j] = (short)((int)(x >> 16) - 32768) / 4; }
+            IDirectSoundBuffer_Unlock(b, p, n, NULL, 0);
+        }
+        IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSound3DBuffer, (void **)&b3);
+        if (b3) { IDirectSound3DBuffer_SetPosition(b3, 1, 0, 0, DS3D_IMMEDIATE); IDirectSound3DBuffer_Release(b3); }
+        IDirectSoundBuffer_GetCaps(b, &c);
+        printf("%6lu DirectSound3D right, flags %lx\n", GetTickCount(), c.dwFlags); fflush(stdout);
+        IDirectSoundBuffer_Play(b, 0, 0, 0); Sleep(500); IDirectSoundBuffer_GetCurrentPosition(b, &at, NULL);
+        printf("  at byte %lu after 0.5 s\n", at); fflush(stdout);
+        Sleep(1000); IDirectSoundBuffer_Release(b);
+    }
+}
+static void quick(void)
+{
+    IDirectSound *ds = NULL;
+    HRESULT (WINAPI *create)(GUID *, IDirectSound **, IUnknown *) = (void *)GetProcAddress(LoadLibraryA("dsound.dll"), "DirectSoundCreate");
+    if (!create || FAILED(create(NULL, &ds, NULL))) { printf("no DirectSound\n"); return; }
+    IDirectSound_SetCooperativeLevel(ds, g_w, DSSCL_PRIORITY);
+    three_ways(ds);
+    IDirectSound_Release(ds);
+}
+static void record(void)
+{
+    /* DirectSound alone: 10 s of 1000 Hz with nothing missing in it says that the recording is whole */
+    IDirectSound *ds = NULL;
+    IDirectSoundBuffer *b = NULL;
+    WAVEFORMATEX f = { WAVE_FORMAT_PCM, 2, 48000, 192000, 4, 16, 0 };
+    DSBUFFERDESC d = { .dwSize = sizeof(DSBUFFERDESC1), .dwFlags = DSBCAPS_GLOBALFOCUS, .dwBufferBytes = 192000, .lpwfxFormat = &f };
+    /* (by name: with dsound.dll among its imports this program would have it loaded from the start, see `galaxy`) */
+    HRESULT (WINAPI *create)(GUID *, IDirectSound **, IUnknown *) = (void *)GetProcAddress(LoadLibraryA("dsound.dll"), "DirectSoundCreate");
+    HRESULT hr = create ? create(NULL, &ds, NULL) : E_FAIL;
+    if (SUCCEEDED(hr)) IDirectSound_SetCooperativeLevel(ds, g_w, DSSCL_PRIORITY);
+    if (SUCCEEDED(hr)) hr = IDirectSound_CreateSoundBuffer(ds, &d, &b, NULL);
+    printf("DirectSound %08lx\n", hr);
+    if (SUCCEEDED(hr)) {
+        void *p; DWORD n;
+        if (SUCCEEDED(IDirectSoundBuffer_Lock(b, 0, 0, &p, &n, NULL, NULL, DSBLOCK_ENTIREBUFFER))) {
+            for (DWORD k = 0; k < n / 4; k++)
+                ((short *)p)[2 * k] = ((short *)p)[2 * k + 1] = (short)(8000 * sin(k * 6.283185307 / 48));
+            IDirectSoundBuffer_Unlock(b, p, n, NULL, 0);
+        }
+        printf("%6lu tone\n", GetTickCount()); fflush(stdout);
+        IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING);
+        Sleep(10000);
+        IDirectSoundBuffer_Stop(b); IDirectSoundBuffer_Release(b);
+    }
+    Sleep(1000);
+    if (ds) three_ways(ds);
+    if (ds) IDirectSound_Release(ds);
+    Sleep(500);
+
+    g_features = 0x4c2;                             /* (0x400: not muted either while another program is in front) */
+    if (!walls_on(1)) return;
+    CALL(g_geom, GEOM_Enable, D(2));
+    CALL(g_root, ROOT_SetMaxReflectionDelayTime, F(2));
+    /* headphones, whatever the control panel has (and that again at the end) */
+    DWORD om[3] = { 0, 0, 0 };
+    CALL(g_root, ROOT_GetOutputMode, P(&om[0]), P(&om[1]), P(&om[2]));
+    printf("output mode %lu %lu %lu, to headphones %08lx\n", om[0], om[1], om[2], CALL(g_root, ROOT_SetOutputMode, D(1), D(1), D(1)));
+    void *q = source(8000, 1);                      /* 22050 Hz, over and over */
+    if (q) {
+        DWORD at = 0;
+        CALL(q, SRC_SetPosition3f, F(1), F(0), F(0)); CALL(q, SRC_Play, D(1));
+        printf("%6lu loop, right\n", GetTickCount()); fflush(stdout);
+        for (int k = 0; k < 75; k++) { CALL(g_root, ROOT_Flush); Sleep(20); }
+        CALL(q, SRC_GetWavePosition, P(&at));
+        printf("  heard %.4f, at byte %lu, the window %s\n", audible(q), at, in_front() ? "in front" : "NOT in front"); fflush(stdout);
+        CALL(q, SRC_Stop); CALL(q, 2); Sleep(300);
+    }
+    void *c = sound(0, 100), *s = sound(1, 1000);
+    if (!c || !s) { printf("no source\n"); return; }
+    CALL(c, SRC_SetDistanceModelScale, F(0));
+    at(c, 0, 0, 1);
+    for (int k = 0; k < 6; k++) once(c, 500, "click ahead");
+    static const struct { const char *n; float x, y, z; } to[] = { { "ahead", 0, 0, 1 }, { "right", 1, 0, 0 }, { "behind", 0, 0, -1 }, { "left", -1, 0, 0 },
+        { "above", 0, 1, 0 }, { "right ahead", 0.7071f, 0, 0.7071f } };
+    for (int k = 0; k < 6; k++) { at(s, to[k].x, to[k].y, to[k].z); once(s, 1500, to[k].n); }
+    for (int k = 2; k <= 32; k *= 4) { char t[24]; sprintf(t, "%d away", k); at(s, 0, 0, k); once(s, 1500, t); }
+    /* through a wall, and off one: 102.15 further, 0.3 s */
+    void *w = material(0.2f, 0.75f);
+    CALL(s, SRC_SetDistanceModelScale, F(0));
+    at(s, 0.3f, 0.2f, 10); once(s, 1500, "10 away, no distance");
+    CALL(g_geom, GEOM_BindMaterial, P(w)); square(5, 4, 4); once(s, 1500, "through a wall"); CALL(g_root, ROOT_Clear);
+    panel(51.573f, 0, 0, 0, 200, 4);
+    for (int k = 0; k < 4; k++) once(c, 1000, "click, a wall on the right");
+    CALL(g_root, ROOT_Clear); panel(-51.573f, 0, 0, 0, 200, 4);
+    for (int k = 0; k < 4; k++) once(c, 1000, "click, a wall on the left");
+    CALL(g_root, ROOT_Clear);
+    for (int k = 0; k < 3; k++) once(c, 500, "click ahead");
+    CALL(w, 2); CALL(c, 2); CALL(s, 2);
+    CALL(g_root, ROOT_SetOutputMode, D(om[0]), D(om[1]), D(om[2]));
+}
+/* ---- what the echoes need: whether there are any, by DLL and by what Init is asked for, then the echoes themselves */
+static void close_a3d(void)
+{
+    if (g_geom) CALL(g_geom, 2);
+    if (g_lst) CALL(g_lst, 2);
+    if (g_root) CALL(g_root, 2);
+    g_geom = g_lst = g_root = NULL;
+}
+static void features(void)
+{
+    static const DWORD ask[] = { 2, 0x42, 0xc2, 0x482, 0x4c2 };
+    for (int k = 0; k < 5; k++) {
+        DWORD c[16] = { 36 };
+        HRESULT hr = open_a3d(NULL, &I_A3d4, &g_root);
+        if (!k) {                       /* (one of the two per run: a second DLL of the same name could be the first again) */
+            char path[MAX_PATH] = "none";
+            HMODULE h = GetModuleHandleA("a3dapi.dll");
+            if (h) GetModuleFileNameA(h, path, MAX_PATH);
+            printf("%s: %s\n", g_system ? "registered" : "beside", path);
+        }
+        printf("asked for %lx: made %08lx", ask[k], hr);
+        if (SUCCEEDED(hr) && g_root) {
+            hr = CALL(g_root, ROOT_Init, P(NULL), D(ask[k]), D(0));
+            CALL(g_root, ROOT_SetCooperativeLevel, P(g_w), D(1));
+            printf(", Init %08lx, reflections %ld, occlusions %ld, caps", hr, CALL(g_root, ROOT_IsFeatureAvailable, D(2)), CALL(g_root, ROOT_IsFeatureAvailable, D(0x40)));
+            CALL(g_root, ROOT_GetHardwareCaps, P(c));
+            for (int j = 0; j < 9; j++) printf(" %lx", c[j]);
+        }
+        printf("\n"); fflush(stdout);
+        close_a3d();
+    }
+}
+/* a click 600 ms into 1.2 s of silence: an echo's own voice fades in, and has to be there before it */
+static void *g_mat;
+static void back(void *c, const char *what) { char t[80]; sprintf(t, "echo, %s", what); once(c, 1500, t); }
+static void wall(float x, float y, float z, int across)
+{
+    CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(g_mat)); panel(x, y, z, across, 200, 4);
+}
+static void echoes(void)
+{
+    static const float eq[] = { 1, 0.98f, 0.95f, 0.9f, 0.85f, 0.8f, 0.75f, 0.7f, 0.6f, 0.5f, 0.4f, 0.3f, 0.2f, 0.1f, 0 },
+        far_[] = { 1, 1.25f, 1.5f, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 99 };
+    static const float refl[][2] = { { 1, 1 }, { 0.5f, 0.5f }, { 1, 0.75f }, { 1, 0.5f }, { 1, 0.25f }, { 1, 0.1f }, { 1, 0 } };
+    static const struct { float x, y, z; int across; const char *n; } to[] = { { -5, 0, 0, 0, "left" }, { 0, 0, -5, 2, "behind" },
+        { 0, 0, 5, 2, "ahead" }, { 0, 5, 0, 1, "above" }, { 2, 0, 0, 0, "right, 2" }, { 10, 0, 0, 0, "right, 10" }, { 30, 0, 0, 0, "right, 30" }, { 51.573f, 0, 0, 0, "right, 51.573" } };
+    char t[64];
+    g_features = 0x4c2;
+    if (FAILED(open_a3d(NULL, &I_A3d4, &g_root)) || !g_root || !walls_on(1)) { printf("not made\n"); close_a3d(); return; }
+    const DWORD there = CALL(g_root, ROOT_IsFeatureAvailable, D(2));
+    printf("reflections %ld\n", there); fflush(stdout);
+    CALL(g_root, ROOT_SetOutputMode, D(1), D(1), D(1));
+    CALL(g_geom, GEOM_Enable, D(2)); CALL(g_root, ROOT_SetMaxReflectionDelayTime, F(2));
+    void *c = sound(0, 1200), *s = sound(1, 500);
+    if (!c || !s) { printf("no source\n"); close_a3d(); return; }
+    /* the tone by Eq and by distance, which walls set as well */
+    CALL(s, SRC_SetDistanceModelScale, F(0)); at(s, 0, 0, 1);
+    for (int k = 0; k < 15; k++) { CALL(s, SRC_SetEq, F(eq[k])); sprintf(t, "Eq %.2f", eq[k]); once(s, 800, t); }
+    CALL(s, SRC_SetEq, F(1)); CALL(s, SRC_SetDistanceModelScale, F(1));
+    for (int k = 0; k < 15; k++) { at(s, 0, 0, far_[k]); sprintf(t, "%g ahead", far_[k]); once(s, 800, t); }
+    if (there) {
+        at(c, 0, 0, 1);
+        CALL(g_geom, GEOM_NewMaterial, P(&g_mat)); CALL(g_mat, MAT_SetTransmittance, F(0), F(0));
+        for (int k = 0; k < 7; k++) {
+            CALL(g_mat, MAT_SetReflectance, F(refl[k][0]), F(refl[k][1])); wall(5, 0, 0, 0);
+            sprintf(t, "a wall 5 to the right that gives back %g %g", refl[k][0], refl[k][1]); back(c, t);
+        }
+        CALL(g_mat, MAT_SetReflectance, F(1), F(1));
+        for (int k = 0; k < 8; k++) { wall(to[k].x, to[k].y, to[k].z, to[k].across); back(c, to[k].n); }
+        wall(5, 0, 0, 0);
+        at(c, 0, 0, 4); back(c, "right, 5, the sound 4 ahead"); at(c, 4, 0, 0); back(c, "right, 5, the sound 4 to the right");
+        at(c, -4, 0, 0); back(c, "right, 5, the sound 4 to the left"); at(c, 0, 0, 1);
+        CALL(g_geom, GEOM_SetReflectionGainScale, F(0.5f)); back(c, "right, 5, half as loud"); CALL(g_geom, GEOM_SetReflectionGainScale, F(1));
+        CALL(g_geom, GEOM_SetReflectionDelayScale, F(2)); back(c, "right, 5, twice as late"); CALL(g_geom, GEOM_SetReflectionDelayScale, F(1));
+        CALL(c, SRC_SetEq, F(0.5f)); back(c, "right, 5, Eq 0.5"); CALL(c, SRC_SetEq, F(1));
+        CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(g_mat)); panel(5, 0, 0, 0, 200, 4); panel(-8, 0, 0, 0, 200, 4); panel(0, 0, -12, 2, 200, 4);
+        back(c, "right 5, left 8, behind 12");
+        CALL(g_mat, 2);
+    }
+    CALL(c, 2); CALL(s, 2); close_a3d();
+}
+/* a wall that puts the echo of the sound at 0 0 1 `az` round (0 ahead, 90 right), `el` up and `far_` away */
+static void wall_for(float az, float el, float far_)
+{
+    const float d = 0.017453293f, i[3] = { far_ * cosf(el * d) * sinf(az * d), far_ * sinf(el * d), far_ * cosf(el * d) * cosf(az * d) };
+    float n[3] = { i[0], i[1], i[2] - 1 }, u[3], v[3];
+    const float l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    for (int k = 0; k < 3; k++) n[k] /= l;
+    if (fabsf(n[1]) < 0.9f) { u[0] = n[2]; u[1] = 0; u[2] = -n[0]; } else { u[0] = 1; u[1] = u[2] = 0; }
+    const float un = u[0] * n[0] + u[1] * n[1] + u[2] * n[2];
+    for (int k = 0; k < 3; k++) u[k] -= un * n[k];
+    const float ul = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+    for (int k = 0; k < 3; k++) u[k] /= ul;
+    v[0] = n[1] * u[2] - n[2] * u[1]; v[1] = n[2] * u[0] - n[0] * u[2]; v[2] = n[0] * u[1] - n[1] * u[0];
+    CALL(g_geom, GEOM_Begin, D(4));
+    for (int k = 0; k < 4; k++) {
+        const float a = k == 1 || k == 2 ? 100 : -100, b = k > 1 ? 100 : -100;
+        CALL(g_geom, GEOM_Vertex3f, F(i[0] / 2 + a * u[0] + b * v[0]), F(i[1] / 2 + a * u[1] + b * v[1]), F((i[2] + 1) / 2 + a * u[2] + b * v[2]));
+    }
+    CALL(g_geom, GEOM_End);
+}
+/* a click every 50 ms, and what changes meanwhile at 500, 1200 and 1900 ms */
+static void fade(void *c, const char *what, void (*set)(int step))
+{
+    static const DWORD when[] = { 500, 1200, 1900 };
+    int step = 0;
+    set(0);
+    for (DWORD t0 = GetTickCount(); GetTickCount() - t0 < 300;) { CALL(g_root, ROOT_Flush); Sleep(20); }
+    printf("%6lu fade, %s\n", GetTickCount(), what); fflush(stdout);
+    CALL(c, SRC_Rewind); CALL(c, SRC_Play, D(1));
+    const DWORD t0 = GetTickCount();
+    while (GetTickCount() - t0 < 2700) {
+        if (step < 3 && GetTickCount() - t0 >= when[step]) set(++step);
+        CALL(g_root, ROOT_Flush); Sleep(10);
+    }
+    CALL(c, SRC_Stop); CALL(g_root, ROOT_Flush); Sleep(400);
+}
+static void clear_wall(void) { CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(g_mat)); }
+static void one_wall(int step) { clear_wall(); if (step == 1 || step == 2) wall_for(step == 1 ? 90 : -90, 0, 6); }      /* comes, goes over to the left, goes */
+static void same_wall(int step) { clear_wall(); CALL(g_geom, GEOM_Tag, D(7)); if (step == 1 || step == 2) wall_for(step == 1 ? 90 : -90, 0, 6); }
+static void treble(int step) { CALL(g_mat, MAT_SetReflectance, F(1), F(step == 1 ? 0.25f : 1)); clear_wall(); wall_for(90, 0, 6); }
+static void between(int step) { clear_wall(); if (step & 1) panel(0, 0, 0.5f, 2, 50, 4); }                             /* the sound itself */
+static void angles(void)
+{
+    static const float way[][3] = { { 0, 0, 3 }, { 15, 0, 3 }, { 30, 0, 3 }, { 45, 0, 3 }, { 60, 0, 3 }, { 75, 0, 3 }, { 90, 0, 3 }, { 105, 0, 3 }, { 120, 0, 3 },
+        { 135, 0, 3 }, { 150, 0, 3 }, { 165, 0, 3 }, { 180, 0, 3 }, { -45, 0, 3 }, { -90, 0, 3 }, { -135, 0, 3 }, { 0, 45, 3 }, { 0, 80, 3 }, { 0, -45, 3 },
+        { 90, 30, 3 }, { 90, 60, 3 }, { 90, -45, 3 }, { 90, 0, 1.75f }, { 90, 0, 6 }, { 90, 0, 12 }, { 90, 0, 24 }, { 0, 0, 12 }, { 0, 0, 24 } };
+    char t[64];
+    g_features = 0x4c2;
+    if (FAILED(open_a3d(NULL, &I_A3d4, &g_root)) || !g_root || !walls_on(1)) { printf("not made\n"); close_a3d(); return; }
+    printf("reflections %ld\n", CALL(g_root, ROOT_IsFeatureAvailable, D(2))); fflush(stdout);
+    CALL(g_root, ROOT_SetOutputMode, D(1), D(1), D(1));
+    CALL(g_geom, GEOM_Enable, D(2)); CALL(g_root, ROOT_SetMaxReflectionDelayTime, F(2));
+    void *c = sound(0, 1200), *m = sound(2, 1000);
+    if (!c || !m) { printf("no source\n"); close_a3d(); return; }
+    CALL(g_geom, GEOM_NewMaterial, P(&g_mat));
+    CALL(g_mat, MAT_SetReflectance, F(1), F(1)); CALL(g_mat, MAT_SetTransmittance, F(0), F(0));
+    at(c, 0, 0, 1); at(m, 0, 0, 1);
+    clear_wall(); back(c, "none");
+    for (int k = 0; k < (int)(sizeof(way) / sizeof(way[0])); k++) {
+        clear_wall(); wall_for(way[k][0], way[k][1], way[k][2]);
+        sprintf(t, "%g round, %g up, %g away", way[k][0], way[k][1], way[k][2]); back(c, t);
+    }
+    for (int k = 0; k < 2; k++) {                   /* three walls, told apart by a Tag or not */
+        clear_wall();
+        for (int j = 0; j < 3; j++) { CALL(g_geom, GEOM_Tag, D(k ? 11 + j : 0)); wall_for(j ? j == 1 ? -90 : 180 : 90, 0, 3 + 2 * j); }
+        CALL(g_geom, GEOM_Tag, D(0));
+        back(c, k ? "three walls with a Tag" : "three walls without");
+    }
+    fade(m, "a wall comes right, goes left, goes", one_wall);
+    fade(m, "the same with a Tag", same_wall);
+    CALL(g_geom, GEOM_Tag, D(0));
+    fade(m, "a wall's treble less, back", treble);
+    CALL(g_mat, MAT_SetReflectance, F(0), F(0)); CALL(g_mat, MAT_SetTransmittance, F(0.2f), F(0.75f));
+    fade(m, "a wall between, none, one", between);
+    CALL(g_mat, 2); CALL(c, 2); CALL(m, 2); close_a3d();
+}
+static void about(void)
+{
+    static const char *const names[] = { "a3d.dll", "a3dapi.dll", "dsound.dll", "ddraw.dll", "a3dapi.dll" };
+    OSVERSIONINFOA v = { .dwOSVersionInfoSize = sizeof(v) };
+    SYSTEM_INFO si;
+    char dir[MAX_PATH], path[MAX_PATH + 16];
+    GetVersionExA(&v); GetSystemInfo(&si); GetSystemDirectoryA(dir, MAX_PATH);
+    printf("Windows %lu.%lu.%lu %s, platform %lu, processor %lu level %u revision %x\n", v.dwMajorVersion, v.dwMinorVersion,
+           v.dwBuildNumber & 0xffff, v.szCSDVersion, v.dwPlatformId, si.dwProcessorType, si.wProcessorLevel, si.wProcessorRevision);
+    for (int k = 0; k < 5; k++) {              /* (the last: the one here) */
+        VS_FIXEDFILEINFO *fi = NULL; UINT len = 0; DWORD h;
+        sprintf(path, "%s\\%s", k == 4 ? "." : dir, names[k]);
+        const DWORD n = GetFileVersionInfoSizeA(path, &h);
+        void *m = n ? malloc(n) : NULL;
+        if (m && GetFileVersionInfoA(path, 0, n, m) && VerQueryValueA(m, "\\", (void **)&fi, &len) && fi)
+            printf("%s %u.%u.%u.%u\n", path, HIWORD(fi->dwFileVersionMS), LOWORD(fi->dwFileVersionMS), HIWORD(fi->dwFileVersionLS), LOWORD(fi->dwFileVersionLS));
+        else printf("%s: none (%lu)\n", path, GetLastError());
+        free(m);
+    }
+    static const char *const cls[] = { "CLSID\\{D8F1EEE0-F634-11cf-8700-00A0245D918B}\\InprocServer32", "CLSID\\{92FA2C24-253C-11D2-90FB-006008A1F441}\\InprocServer32" };
+    for (int k = 0; k < 2; k++) {
+        LONG n = sizeof(path);
+        printf("registered for A3D %d: %s\n", k + 1, RegQueryValueA(HKEY_CLASSES_ROOT, cls[k], path, &n) ? "nothing" : path);
+    }
+    for (int k = 0; k < 32; k++) {              /* Windows 98's sound drivers */
+        static const char *const what[] = { "DriverDesc", "ProviderName", "DriverVersion", "DriverDate", "InfPath", "Driver" };
+        HKEY h1;
+        sprintf(path, "System\\CurrentControlSet\\Services\\Class\\MEDIA\\%04d", k);
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &h1)) continue;
+        printf("driver %04d:", k);
+        for (int j = 0; j < 6; j++) {
+            char v[200] = ""; DWORD n = sizeof(v) - 1, type = 0;
+            if (!RegQueryValueExA(h1, what[j], NULL, &type, (BYTE *)v, &n) && type == REG_SZ) printf(" %s %s;", what[j], v);
+        }
+        printf("\n");
+        RegCloseKey(h1);
+    }
+    WIN32_FIND_DATAA fd;
+    sprintf(path, "%s\\au*.*", dir);
+    HANDLE ff = FindFirstFileA(path, &fd);
+    if (ff != INVALID_HANDLE_VALUE) {
+        do {
+            SYSTEMTIME t;
+            FileTimeToSystemTime(&fd.ftLastWriteTime, &t);
+            printf("  %s %lu bytes, %04u-%02u-%02u\n", fd.cFileName, fd.nFileSizeLow, t.wYear, t.wMonth, t.wDay);
+        } while (FindNextFileA(ff, &fd));
+        FindClose(ff);
+    }
+    for (UINT k = 0; k < waveOutGetNumDevs(); k++) {
+        WAVEOUTCAPSA c;
+        if (!waveOutGetDevCapsA(k, &c, sizeof(c))) printf("wave output %u: %s, %u.%u\n", k, c.szPname, HIBYTE(c.vDriverVersion), LOBYTE(c.vDriverVersion));
+    }
+}
+
 /* angles into vectors and back, in one of the two coordinate systems */
 static void orient(const char *dll, DWORD hand)
 {
@@ -917,7 +1226,7 @@ static DWORD WINAPI releaser(void *x)
 }
 static void stress(int rounds)
 {
-    HANDLE t[2] = { CreateThread(NULL, 0, releaser, NULL, 0, NULL), CreateThread(NULL, 0, releaser, NULL, 0, NULL) };
+    HANDLE t[2] = { thread(releaser, NULL), thread(releaser, NULL) };
     int made = 0, behind = 0;
     for (int k = 0; k < rounds; k++) {
         void *r = NULL, *s, *g = NULL, *l[4] = { NULL, NULL, NULL, NULL };
@@ -969,34 +1278,40 @@ static void stress(int rounds)
 
 int main(int argc, char **argv)
 {
+    argc = output_to(argc, argv);
     const BOOL gal = argc > 1 && !strcmp(argv[1], "galaxy");
     const BOOL sing = argc > 1 && !strcmp(argv[1], "play");
     g_nocoop = argc > 1 && !strcmp(argv[argc - 1], "nocoop");
     const BOOL refl = argc > 1 && !strcmp(argv[1], "reflect"), click = argc > 1 && !strcmp(argv[1], "echo");
-    const BOOL two = argc > 1 && !strcmp(argv[1], "beside");
+    const BOOL two = argc > 1 && !strcmp(argv[1], "beside"), echo2 = argc > 1 && !strncmp(argv[1], "echoes", 6), echo3 = argc > 1 && !strcmp(argv[1], "angles"), rec = echo2 || echo3 || (argc > 1 && !strcmp(argv[1], "record"));
+    if (argc > 1 && !strcmp(argv[1], "about")) { about(); return 0; }
+    if (argc > 1 && !strcmp(argv[1], "quick")) { s_seen = TRUE; open_window(); come_to_front(); quick(); fflush(stdout); ExitProcess(0); }
     BOOL walls = FALSE;
     for (int k = 1; k < argc; k++) walls |= !strcmp(argv[k], "occlude");
-    const char *dll = argc > 1 + g_nocoop + walls && !sing && !refl && !click && !two ? argv[1] : NULL;
+    const char *dll = argc > 1 + g_nocoop + walls && !sing && !refl && !click && !two && !rec ? argv[1] : NULL;
     g_dll = dll;
     CoInitialize(NULL);
-    s_main = GetCurrentThreadId();
-    AddVectoredExceptionHandler(1, fault);
-    CloseHandle(CreateThread(NULL, 0, watchdog, (void *)(ULONG_PTR)60000, 0, NULL));
+    CloseHandle(thread(watchdog, (void *)(ULONG_PTR)(rec ? 300000 : 60000)));
     if (gal) timeGetTime();                     /* (winmm.dll imported, as the game's) */
     else if (!dll) LoadLibraryA("dsound.dll");
-    HANDLE ready = CreateEventA(NULL, TRUE, FALSE, NULL);
-    CloseHandle(CreateThread(NULL, 0, window, ready, 0, NULL));
-    if (WaitForSingleObject(ready, 30000)) printf("the window took too long\n");
+    s_seen = rec;
+    open_window();
+    if (rec) come_to_front();
+    if (echo3) { angles(); printf("done\n"); fflush(stdout); ExitProcess(0); }
+    if (echo2) {
+        g_system = argv[1][6] != 0;
+        if (!g_system && GetFileAttributesA("a3dapi.dll") == INVALID_FILE_ATTRIBUTES) { printf("no a3dapi.dll beside this\n"); fflush(stdout); ExitProcess(0); }
+        features(); echoes(); printf("done\n"); fflush(stdout); ExitProcess(0); }
     if (gal) galaxy();
     if (argc > 1 && !strcmp(argv[1], "stress")) stress(argc > 2 ? atoi(argv[2]) : 300);
     HRESULT hr = open_a3d(dll, &I_A3d4, &g_root);
     printf("made %08lx\n", hr);
-    if (FAILED(hr) || !g_root) return 1;
-    if (sing) play(argc > 2 ? atoi(argv[2]) : 8); else if (walls) occlude(); else if (refl) reflect(); else if (click) echo(); else if (two) beside(); else compare();
+    if (FAILED(hr) || !g_root) { fflush(stdout); ExitProcess(1); }     /* (a plain return never ended on Windows 98) */
+    if (sing) play(argc > 2 ? atoi(argv[2]) : 8); else if (walls) occlude(); else if (refl) reflect(); else if (click) echo(); else if (two) beside(); else if (rec) record(); else compare();
     if (g_geom) CALL(g_geom, 2);
     if (g_lst) CALL(g_lst, 2);
     printf("released %ld\n", CALL(g_root, 2));
-    if (!sing && !walls && !refl && !click && !two) { orient(dll, 0); orient(dll, 1); }
+    if (!sing && !walls && !refl && !click && !two && !rec) { orient(dll, 0); orient(dll, 1); }
     printf("done\n");
     fflush(stdout);
     ExitProcess(0);

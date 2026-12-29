@@ -1,5 +1,6 @@
 /* kitrun - runs the lines of tools/alchemy-kit's list one after another on Windows, without anyone having to look after it
  *   kitrun.exe <list> <results folder>
+ *   kitrun.exe rec <file.wav>          only records what the default output plays, until Enter is pressed
  * A line: name | folder | seconds | needs | command.  The command runs in the folder, its output goes to <results>\<name>.txt
  * and it is ended after that many seconds; no crash dialogue comes up.  "rec" in needs: what the default output plays
  * meanwhile is recorded to <results>\<name>.wav (WASAPI loopback, 16-bit stereo at the output's rate; on Windows XP, which
@@ -217,8 +218,26 @@ static DWORD run(const char *folder, const char *cmd, const char *out, DWORD sec
     return code;
 }
 
+static DWORD WINAPI enter(void *done) { (void)getchar(); SetEvent(done); return 0; }
+static int only_record(const char *file)
+{
+    HANDLE done = CreateEventA(NULL, TRUE, FALSE, NULL);
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    const char *why = rec_open(file);
+    if (why) { printf("no recording: %s\n", why); return 1; }
+    printf("Recording what this PC plays (%lu Hz) into %s.  Press Enter to stop.\n", r.wf->nSamplesPerSec, file);
+    fflush(stdout);
+    CloseHandle(CreateThread(NULL, 0, enter, done, 0, NULL));
+    while (WaitForSingleObject(done, 50) == WAIT_TIMEOUT) rec_step();
+    const DWORD secs = r.frames / r.wf->nSamplesPerSec;
+    rec_close();
+    printf("%lu seconds recorded\n", secs);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "rec")) return only_record(argv[2]);
     static char lines[256][512];
     int n = 0, total = 0, k = 0;
     FILE *f = argc > 2 ? fopen(argv[1], "r") : NULL;
