@@ -61,6 +61,7 @@ int main(int argc, char **argv)
     static const char *const exes[] = { "nerf\\NERF.EXE", "unreal\\Unreal.exe", "ut\\Unreal.exe", "plain\\game.exe", "other\\game.exe", "sam\\anything.exe", "mc2\\mc2.exe", "ut99\\UnrealTournament.exe" };
     snprintf(b, sizeof(b), "%s", path("app\\reAL\\reALcfg.ini"));
     DeleteFileA(b);
+    WritePrivateProfileStringA("reALcfg", "language", "en", b);         /* (the texts below are the English ones) */
     for (int i = 0; i < (int)(sizeof(exes) / sizeof(*exes)); i++) { char k[16]; snprintf(k, 16, "game%d", i); copy(self, exes[i]); WritePrivateProfileStringA("games", k, path(exes[i]), b); }
     text("unreal\\Galaxy.dll", ""); text("ut99\\Galaxy.dll", ""); text("sam\\PAJAMA2.HE0", "");
     text("app\\reAL\\reAL.ini", "[default]\r\nresampler=bright\r\n[game.exe]\r\nlatency=40\r\nlog=1\r\n");

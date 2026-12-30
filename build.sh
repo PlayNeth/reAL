@@ -46,7 +46,7 @@ SOFA_SRCS="src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhe
 PROGRAMS="dstest movetest surround hrtfprobe eaxtest streamtest wotest a3dtest a3d1test voltest wocomp dmplay waveloop segtest playtest
     rmidtest edgetest clocktest notiftest aptest dopptest comtest tooltest fxtest cfgtest porttest acttest dx6test primtest dsfuzz
     alprobe applyprobe levelprobe spkprobe eaxprobe dsprobe kitrun cfgui dmcheck banktest speedtest vertest dx7test theorytest styletest stylecom cmapcom comptest trktest scrtest ldfuzz
-    lockstress lockorder multiperf miditest dsreload alblock unloadtest mc2sim"
+    lockstress lockorder multiperf miditest dsreload alblock unloadtest mc2sim cfgcheck"
 CFLAGS_BASE="-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -msse2 -mfpmath=sse"
 UBSAN_FLAGS=""
 if [ "${UBSAN:-0}" = "1" ]; then
@@ -248,6 +248,7 @@ program() { DEPS="$2 $4"; step "$1" "$CC -O1 -Wno-format $3 -MMD -MF build/steps
 for t in $PROGRAMS; do
     case $t in
     hrtfprobe) program build/$t.exe "tests/$t.c $RES_PROBE" "$SHIP" "" ;;    # (in the release, as listen.exe is)
+    cfgcheck) program build/$t.exe tests/$t.c "-lcomctl32 -lcomdlg32 -lshell32 -lgdi32 -luxtheme" "" ;;     # (reALcfg.c itself, in a test)
     *) program build/$t.exe tests/$t.c ;;
     esac
 done

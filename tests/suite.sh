@@ -7,6 +7,7 @@
 #   tests/dsreg.sh    DirectSound, DirectMusic, waveOut and MIDI under Wine          2
 #   tests/move.sh     following the default output device, under Wine                 1
 #   tests/cfgui.sh    the configurator's Games page, under Wine                      1
+#   tests/cfgcheck.sh the configurator's texts, settings and pages in every language  2
 #   tests/regress.sh  against Microsoft's DLLs (left out with "quick")               45
 #   tests/dlsacm.sh   compressed DLS waves, against Microsoft's (the same)            1
 #
@@ -53,6 +54,7 @@ if command -v wine >/dev/null && [ -d "$REAL_PREFIX/drive_c" ]; then
     run dsreg env OUT="$OUT/dsreg" bash "$here/dsreg.sh"
     run move bash "$here/move.sh"
     run cfgui bash "$here/cfgui.sh"
+    run cfgcheck sh "$here/cfgcheck.sh"
     [ "$1" = quick ] || run regress env OUT="$OUT/regress" bash "$here/regress.sh"
     [ "$1" = quick ] || run dlsacm sh "$here/dlsacm.sh"
 else echo "FAIL  a3d, dsreg, move, cfgui, regress and dlsacm not run: no Wine, or no prefix (tests/mkprefix.sh)"; bad=1; fi

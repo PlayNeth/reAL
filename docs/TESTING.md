@@ -29,6 +29,7 @@ with Microsoft's DLLs. Its parts can be run by themselves:
 | `tests/dlsacm.sh` | compressed waves in DLS collections | Microsoft's dmusic.dll |
 | `tests/dsreg.sh` | DirectSound, DirectMusic, waveOut, MIDI and threads, under Wine | what a good run prints (`tests/expected/dsreg.txt`) |
 | `tests/cfgui.sh` | the configurator's Games page, used through its buttons, under Wine | the files it leaves |
+| `tests/cfgcheck.sh` | the configurator's texts, settings and pages: each page in each language for eight screens and fonts, every field saved and read again | reAL's own keys, limits and defaults; what fits |
 | `tests/move.sh` | the output following the default device, under Wine with PulseAudio | the moves in reAL's log |
 | `tests/regress.sh` | every line of `comcmp.sh` below | Microsoft's DLLs (`tests/expected/regress.txt`: what has to match, and why the others don't) |
 

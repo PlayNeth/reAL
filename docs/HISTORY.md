@@ -864,9 +864,27 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
   typed values refused and saved on both kinds of page (out of range, not a number, spaces round, a field
   emptied), the page of a refused field brought up, the sections shown, the XP notes.
 
+#### Languages, and a window that fits them (3.4.0)
+
+- Twelve: English, Brazilian Portuguese, Spanish, French, German, Italian, Polish, Russian, Japanese, Simplified and Traditional
+  Chinese, Arabic. Windows' own to begin with (Taiwan's, Hong Kong's and Macau's Chinese is the Traditional), another by the box at
+  the top, kept as `language=` in `reALcfg.ini`. Picking one makes the window again at once, with what was changed and not saved.
+- The texts are in `config/lang.h`, found by the English one. Whole sentences only: until then some were put together from
+  pieces, which another language orders in another way. Values (`auto`, `true`) are reAL's words and stay.
+- The layout was drawn for English. Now each column, button and the window itself take the width their texts need (800 to about
+  890 at 96 dpi, by language), and a page's two columns share theirs by need.
+- Arabic mirrors the window (WS_EX_LAYOUTRTL); the wordmark is not turned round. Paths and Latin words carry marks that keep them in
+  order. Wine mirrors the window and still writes from left to right, so there the direction is told in the text itself.
+- Japanese and Chinese take a font of their own where Windows is in another language, as the one Windows falls back on may draw
+  some letters as the other language does. Wine falls back on none: a font that has the letters is looked for there.
+- The box around the two COM registrations said "for this Windows user"; reDM's is the machine's. It says "Registered with Windows".
+- `tests/cfgcheck.sh` looks for what went wrong before: "(all games)" cut short in a larger font (2.3.0), a column off the window's
+  edge (2.2.4), a key or a limit of reAL's that the configurator had not or had otherwise, a value that did not come back. Its
+  first run found `midirate=` missing from `reAL.ini.example`.
+
 #### Not in the configurator yet
 
-- Not yet: keys outside sections (the Games page shows those it finds, read-only), translations.
+- Not yet: keys outside sections (the Games page shows those it finds, read-only).
 
 ### The user's own ini
 
@@ -2657,6 +2675,8 @@ set its sends up with the same lines again; 3.2.2 fixed two mistakes there. It i
 - Some scanners took 3.3.1 for a virus (issue #8), by its looks alone: the released zip was the same as a build of its tag.
   A release's files now carry their maker, description and checksum in the header and no symbols, the configurator starts nothing out of
   sight, and `tools/release.sh` packs the zip and writes `SHA256SUMS.txt` beside it.
+- Microsoft Defender finds nothing in 3.3.1's files nor in the new ones (30 December 2026, live and cloud protection on, scanned and
+  downloaded). `tools/defender-check` asks it, and where it does find something, which bytes of the file it is.
 - Two copies of reAL in one program (`dsound.dll` and a registered `reDM.dll`) wrote over each other's lines in `reAL.log`: each write
   now goes to the file's end.
 - miditrace had no line for a message in running status that is refused.

@@ -11,6 +11,10 @@
  * COM registrations, both of the DLLs beside this program (DirectSound made through COM pointed at reAL; reDM as
  * DirectMusic's server).
  *
+ * Languages: Windows' own, or the one picked at the top (kept in reALcfg.ini).  The texts here are English; lang.h has the
+ * others, by the English one.  Whole sentences, never pieces put together: other languages order them differently.  The
+ * window is as wide as the longest texts need.
+ *
  * Colours are the system's throughout (a dark scheme under Wine is followed; the visual styles, which would draw
  * light controls on it, are then left off), the widths come from the system's font, and every size is scaled to
  * the screen's dots per inch as the program starts (a second screen of another scale is Windows' to stretch). */
@@ -28,18 +32,20 @@
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+#include "lang.h"
 
 #define MAXGAMES 64
 /* the wordmark's marine blue, and the lighter one that reads on a dark ground */
 #define BLUE       RGB(0x0B, 0x5C, 0x8E)
 #define BLUE_LIGHT RGB(0x4F, 0xA8, 0xDB)
 enum { ID_LIST = 100, ID_ADD, ID_REMOVE, ID_INSTALL, ID_UNINSTALL, ID_WINMM, ID_REG, ID_UNREG, ID_COM, ID_UNCOM, ID_SAVE, ID_SAVEGAME,
-       ID_LISTEN, ID_STATUS, ID_GROUP, ID_TAB, ID_WHERE, ID_KNOWN, ID_SET0 = 200, ID_BROWSE0 = 300, ID_GAME0 = 400 };
+       ID_LISTEN, ID_STATUS, ID_GROUP, ID_TAB, ID_WHERE, ID_KNOWN, ID_LANG, ID_SET0 = 200, ID_BROWSE0 = 300, ID_GAME0 = 400 };
+#define WM_RELANG (WM_APP + 1)          /* another language was picked: everything made again */
 enum { PAGE_GAMES = 1, PAGE_SOUND, PAGE_REDM, PAGE_REAL, NPAGES = PAGE_REAL };
 
 static HINSTANCE s_inst;
-static HWND s_wnd, s_list, s_status, s_gamebox, s_tab, s_focus, s_xpnote, s_gnotes, s_where, s_knownb;
-static WCHAR s_gxp[64], s_gelse[1100];   /* the Games page's two notes, shown together in s_gnotes (two lines) */
+static HWND s_wnd, s_list, s_status, s_gamebox, s_tab, s_focus, s_xpnote, s_gnotes, s_where, s_knownb, s_langbox;
+static WCHAR s_gxp[128], s_gelse[1100];   /* the Games page's two notes, shown together in s_gnotes (two lines) */
 /* every control: the page it is on (0: all) and when it shows (0: always; 1: with a game picked; 2: with none) */
 static struct { HWND h; int page, when; } s_ctl[256];
 static int s_nctl, s_page = PAGE_GAMES, s_mk_page, s_mk_when;
@@ -47,6 +53,25 @@ static int s_dpi = 96;                  /* the screen's dots per inch: sizes bel
 static int s_sysdpi = 96;               /* (what the system's font is made for: the screen's dots per inch, or more where the
                                          * font is larger than the layout was drawn for; s_dpi is less where the screen is small) */
 #define S(v) MulDiv((v), s_dpi, 96)
+#define WIDE 800                        /* the window's width in those sizes, for English; more where the texts are longer */
+#define HIGH 564
+static int s_wide = WIDE;
+static int s_wine;
+static int s_lang;                      /* lang.h's LANG_ */
+static const WCHAR *tr(const WCHAR *en)
+{
+    if (s_lang == LANG_EN) return en;
+    int i = 0;
+    while (i < NTEXT && wcscmp(s_text[i][LANG_EN], en)) i++;
+    if (i == NTEXT) return en;          /* (values, names and paths come by here too) */
+    if (!s_wine || !s_langs[s_lang].rtl) return s_text[i][s_lang];
+    /* (Windows writes from right to left in a mirrored window; Wine mirrors it and writes from left to right: told in the text) */
+    static WCHAR b[8][400];
+    static int k;
+    k = (k + 1) & 7;
+    _snwprintf(b[k], 399, L"\x202b%ls\x202c", s_text[i][s_lang]);
+    return b[k];
+}
 static int s_dark;                      /* the system's colours are light on dark (a dark scheme, under Wine as a rule) */
 static HFONT s_font, s_logo;
 static WCHAR s_dir[MAX_PATH];           /* where the configurator is, and the DLLs it installs */
@@ -57,7 +82,6 @@ static WCHAR s_version[32];             /* the configurator's own */
 static WCHAR s_here[32];                /* the reAL beside it, which Install puts in ("" not known) */
 static WCHAR s_games[MAXGAMES][MAX_PATH];
 static int s_ngames;
-static int s_wine;
 static int s_cut;                       /* a path did not fit (fmt) since this was last cleared */
 static int s_homeless;                  /* no %APPDATA% to keep the user's files in */
 
@@ -167,12 +191,12 @@ static void fmt(WCHAR *out, size_t n, const WCHAR *f, ...)
     if (len < 0 || (size_t)len >= n) s_cut = 1;
     out[n - 1] = 0;
 }
-static void status(const WCHAR *f, ...)
+static void status(const WCHAR *f, ...)      /* (f: English) */
 {
     WCHAR b[600];
     va_list ap;
     va_start(ap, f);
-    _vsnwprintf(b, 600, f, ap);
+    _vsnwprintf(b, 600, tr(f), ap);
     va_end(ap);
     b[599] = 0;
     SetWindowTextW(s_status, b);
@@ -181,9 +205,9 @@ static void status(const WCHAR *f, ...)
 static const WCHAR *why(DWORD e)
 {
     static WCHAR b[160];
-    if (e == ERROR_ACCESS_DENIED) return L"access denied: is the game running, or does its folder need the configurator run as administrator?";
-    if (e == ERROR_SHARING_VIOLATION) return L"the file is in use: is the game running?";
-    fmt(b, 160, L"error %lu", e);
+    if (e == ERROR_ACCESS_DENIED) return tr(L"access denied: is the game running, or does its folder need the configurator run as administrator?");
+    if (e == ERROR_SHARING_VIOLATION) return tr(L"the file is in use: is the game running?");
+    fmt(b, 160, tr(L"error %lu"), e);
     return b;
 }
 
@@ -316,21 +340,22 @@ static void games_save(void)
 }
 static const WCHAR *state_of(const WCHAR *exe)
 {
-    static WCHAR b[96];
+    static WCHAR b[128];
     WCHAR dir[MAX_PATH], ds[MAX_PATH], mm[MAX_PATH], v[32];
     folder_of(exe, dir);
     fmt(ds, MAX_PATH, L"%ls\\dsound.dll", dir);
     fmt(mm, MAX_PATH, L"%ls\\winmm.dll", dir);
-    if (!exists(exe)) return L"game not found";
+    if (!exists(exe)) return tr(L"game not found");
     if (real_info(ds, v, 32)) {
-        if (!v[0]) lstrcpyW(v, L"before 2.0");
+        if (!v[0]) lstrcpynW(v, tr(L"before 2.0"), 32);
         /* (another than the one beside the configurator: Install puts that one in) */
         const int other = s_here[0] && lstrcmpW(v, s_here);
-        fmt(b, 96, L"reAL %ls%ls%ls%ls%ls", v, is_real(mm) ? L", with winmm.dll" : L"", other ? L" (here: " : L"", other ? s_here : L"",
-            other ? L")" : L"");
+        WCHAR here[64] = L"";
+        if (other) fmt(here, 64, tr(L" (here: %ls)"), s_here);
+        fmt(b, 128, L"reAL %ls%ls%ls", v, is_real(mm) ? tr(L", with winmm.dll") : L"", here);
         return b;
     }
-    return exists(ds) ? L"another dsound.dll" : L"not installed";
+    return tr(exists(ds) ? L"another dsound.dll" : L"not installed");
 }
 static void list_fill(int select)
 {
@@ -374,9 +399,9 @@ static void show_page(int g)
         ShowWindow(s_ctl[i].h, on && (s_ctl[i].h != s_knownb || known_as(g) >= 0) ? SW_SHOW : SW_HIDE);
     }
 }
-static void fill(HWND combo, const WCHAR *options)
+static void fill(HWND combo, const WCHAR *options)       /* (values stay as they are; WHERES are words) */
 {
-    for (const WCHAR *o = options; *o; o += lstrlenW(o) + 1) SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)o);
+    for (const WCHAR *o = options; *o; o += lstrlenW(o) + 1) SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)tr(o));
 }
 static int truth(const WCHAR *v) { return !lstrcmpiW(v, L"true") || !lstrcmpiW(v, L"1") || !lstrcmpiW(v, L"yes") || !lstrcmpiW(v, L"on"); }
 /* a value into a combo: its entry picked, or (not one of the list's) typed in or added */
@@ -449,18 +474,21 @@ static void combo_pick(HWND combo, WCHAR *v, int n)
 static void gnotes_show(void)
 {
     WCHAR b[1200];
-    fmt(b, 1200, L"%ls%ls%ls", s_gxp, s_gxp[0] && s_gelse[0] ? L". " : L"", s_gelse);
+    const WCHAR *stop = s_lang == LANG_JA || s_lang == LANG_ZH_CN || s_lang == LANG_ZH_TW ? L"\x3002" : L". ";
+    fmt(b, 1200, L"%ls%ls%ls", s_gxp, s_gxp[0] && s_gelse[0] ? stop : L"", s_gelse);
     if (s_gnotes) SetWindowTextW(s_gnotes, b);
 }
 /* both notes: the game's "(all games)" is what the reDM page has */
 static void xpnote_update(void)
 {
     WCHAR all[16], game[16];
+    HWND const own = s_gset[gset_index(L"midisynth")].ctl;
     combo_pick(s_set[set_index(L"midisynth")].ctl, all, 16);
-    combo_pick(s_gset[gset_index(L"midisynth")].ctl, game, 16);
-    static const WCHAR note[] = L"MIDI in XP mode always uses Microsoft's gm.dls";
+    combo_pick(own, game, 16);
+    if (SendMessageW(own, CB_GETCURSEL, 0, 0) <= 0) lstrcpyW(game, all);
+    const WCHAR *const note = tr(L"MIDI in XP mode always uses Microsoft's gm.dls");
     if (s_xpnote) SetWindowTextW(s_xpnote, !lstrcmpiW(all, L"xp") ? note : L"");
-    lstrcpyW(s_gxp, !lstrcmpiW(!lstrcmpW(game, AS_ALL) || !game[0] ? all : game, L"xp") ? note : L"");
+    lstrcpynW(s_gxp, !lstrcmpiW(game, L"xp") ? note : L"", 128);
     gnotes_show();
 }
 static void settings_load(void)
@@ -496,12 +524,13 @@ static const WCHAR *bad_value(const WCHAR *key, const WCHAR *v)
         for (; *d; d++) if (*d < L'0' || *d > L'9') ok = 0;
         const long n = ok && lstrlenW(v) < 9 ? wcstol(v, NULL, 10) : 0;
         if (ok && lstrlenW(v) < 9 && n >= s_range[r].lo && n <= s_range[r].hi) return NULL;
-        WCHAR words[48] = L"";      /* ("device, game or ") */
+        WCHAR words[48] = L"";      /* ("device, game") */
         for (const WCHAR *w = s_range[r].words; w && *w; w += lstrlenW(w) + 1) {
+            if (words[0]) lstrcatW(words, L", ");
             lstrcatW(words, w);
-            lstrcatW(words, w[lstrlenW(w) + 1] ? L", " : L" or ");
         }
-        fmt(b, 160, L"%lsa whole number from %d to %d", words, s_range[r].lo, s_range[r].hi);
+        if (words[0]) fmt(b, 160, tr(L"%ls or a whole number from %d to %d"), words, s_range[r].lo, s_range[r].hi);
+        else fmt(b, 160, tr(L"a whole number from %d to %d"), s_range[r].lo, s_range[r].hi);
         return b;
     }
     return NULL;
@@ -545,7 +574,7 @@ static void settings_save(void)
         if (why_not) {
             go_page(s->page);
             SetFocus(s->ctl);
-            status(L"%ls: \"%ls\" is not %ls: nothing saved", s->label, v, why_not);
+            status(L"%ls: \"%ls\" is not %ls: nothing saved", tr(s->label), v, why_not);
             return;
         }
     }
@@ -563,12 +592,26 @@ static void settings_save(void)
     else status(L"Saved for every game: %ls", s_ini);
     settings_load();        /* (an emptied field shows what holds now) */
 }
+/* a file dialog's filter, "what\0*.x\0..." with each "what" in the language */
+static const WCHAR *filter_in(const WCHAR *f)
+{
+    static WCHAR b[300];
+    size_t at = 0;
+    for (int k = 0; *f; f += lstrlenW(f) + 1, k++) {
+        const WCHAR *t = k & 1 ? f : tr(f);
+        if (at + (size_t)lstrlenW(t) + 2 > 300) break;
+        lstrcpyW(b + at, t);
+        at += (size_t)lstrlenW(t) + 1;
+    }
+    b[at] = 0;
+    return b;
+}
 static void browse(int i)
 {
     setting *s = &s_set[i];
     WCHAR file[MAX_PATH] = L"";
-    OPENFILENAMEW o = { .lStructSize = sizeof(o), .hwndOwner = s_wnd, .lpstrFilter = s->filter, .lpstrFile = file, .nMaxFile = MAX_PATH,
-                        .lpstrTitle = s->label, .Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR };
+    OPENFILENAMEW o = { .lStructSize = sizeof(o), .hwndOwner = s_wnd, .lpstrFilter = filter_in(s->filter), .lpstrFile = file, .nMaxFile = MAX_PATH,
+                        .lpstrTitle = tr(s->label), .Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR };
     if (!GetOpenFileNameW(&o)) return;
     SetWindowTextW(s->ctl, file);
     if (!plain(file)) status(L"That path has letters this Windows' code page cannot write: reAL would not find the file. Move or rename it.");
@@ -685,7 +728,7 @@ static void ini_keys(const WCHAR *path, const WCHAR *exe, int which, WCHAR *out,
  * which reAL reads beside its own DLL: keys outside sections, [default] and [game.exe]).  "" for nothing */
 static void game_elsewhere(int g)
 {
-    WCHAR dir[MAX_PATH], gini[MAX_PATH], dsini[MAX_PATH], ds[MAX_PATH], where[MAX_PATH + 40], out[1024] = L"", keys[600];
+    WCHAR dir[MAX_PATH], gini[MAX_PATH], dsini[MAX_PATH], ds[MAX_PATH], where[MAX_PATH + 80], out[1024] = L"", keys[600];
     s_gelse[0] = 0;
     if (g < 0) { gnotes_show(); return; }
     const WCHAR *exe = name_of(s_games[g]);
@@ -700,13 +743,13 @@ static void game_elsewhere(int g)
         if (!exists(file) || (k == 3 && !is_real(ds))) continue;
         ini_keys(file, exe, which[k], keys, 600);
         if (!keys[0]) continue;
-        if (k < 2) fmt(where, MAX_PATH + 40, L"[%ls] in %ls reAL.ini", exe, k ? L"your" : L"Windows'");
-        else lstrcpyW(where, k == 2 ? L"its reAL.ini, outside [default]" : L"dsound.ini");
-        WCHAR part[MAX_PATH + 660];
-        fmt(part, MAX_PATH + 660, L"%ls%ls (%ls)", at ? L"; " : L"", keys, where);
+        if (k < 2) fmt(where, MAX_PATH + 80, tr(k ? L"[%ls] in your reAL.ini" : L"[%ls] in Windows' reAL.ini"), exe);
+        else lstrcpynW(where, k == 2 ? tr(L"its reAL.ini, outside [default]") : L"dsound.ini", MAX_PATH + 80);
+        WCHAR part[MAX_PATH + 700];
+        fmt(part, MAX_PATH + 700, L"%ls%ls (%ls)", at ? L"; " : L"", keys, where);
         if (at + (size_t)lstrlenW(part) < 1024) { lstrcatW(out, part); at += (size_t)lstrlenW(part); }
     }
-    if (out[0]) fmt(s_gelse, 1100, L"Also for this game: %ls", out);
+    if (out[0]) fmt(s_gelse, 1100, tr(L"Also for this game: %ls"), out);
     gnotes_show();
 }
 /* where a game's settings are: the [default] section of the reAL.ini in its folder, or the [game.exe] section of the
@@ -738,20 +781,20 @@ static int can_write_in(const WCHAR *dir)
  * dsound.ini beside its DLL, and the folder's reAL.ini outside [default], after the user's.)  "k=v (where)" or "" */
 static void folder_wins(int g, WCHAR *out, size_t n)
 {
-    WCHAR dir[MAX_PATH], file[MAX_PATH], ds[MAX_PATH];
+    WCHAR dir[MAX_PATH], file[MAX_PATH], ds[MAX_PATH], keys[160] = L"", one[240] = L"", two[240] = L"";
     const WCHAR *exe = name_of(s_games[g]);
     folder_of(s_games[g], dir);
-    out[0] = 0;
     s_cut = 0;
     fmt(file, MAX_PATH, L"%ls\\reAL.ini", dir);
-    if (!s_cut) ini_keys(file, exe, KEYS_FLAT | KEYS_EXE | KEYS_FILLED, out, 160);
-    if (out[0]) lstrcatW(out, L" in its reAL.ini");
+    if (!s_cut) ini_keys(file, exe, KEYS_FLAT | KEYS_EXE | KEYS_FILLED, keys, 160);
+    if (keys[0]) fmt(one, 240, tr(L"%ls in its reAL.ini"), keys);
     fmt(file, MAX_PATH, L"%ls\\dsound.ini", dir);
     fmt(ds, MAX_PATH, L"%ls\\dsound.dll", dir);
-    WCHAR more[160] = L"";
-    if (!s_cut) ini_keys(file, exe, KEYS_FLAT | KEYS_DEFAULT | KEYS_EXE | KEYS_FILLED, more, 160);
-    const size_t at = (size_t)lstrlenW(out);
-    if (more[0]) fmt(out + at, n - at, L"%ls%ls in its dsound.ini%ls", at ? L" and " : L"", more, is_real(ds) ? L"" : L" (once reAL is installed there)");
+    keys[0] = 0;
+    if (!s_cut) ini_keys(file, exe, KEYS_FLAT | KEYS_DEFAULT | KEYS_EXE | KEYS_FILLED, keys, 160);
+    if (keys[0]) fmt(two, 240, tr(is_real(ds) ? L"%ls in its dsound.ini" : L"%ls in its dsound.ini (once reAL is installed there)"), keys);
+    if (one[0] && two[0]) fmt(out, n, tr(L"%ls and %ls"), one, two);
+    else fmt(out, n, L"%ls", one[0] ? one : two);
 }
 /* what a known game needs put into the page's fields (saved and installed as anything else is) */
 static void known_fill(int g)
@@ -767,17 +810,18 @@ static void known_fill(int g)
     }
     if (s_known[k].winmm) CheckDlgButton(s_wnd, ID_WINMM, BST_CHECKED);
     xpnote_update();
-    status(L"Filled in for %ls (%ls). Now%ls Install reAL%ls.", s_known[k].title, s_known[k].note, s_known[k].set[0] ? L" Save for this game, and" : L"",
-           s_known[k].winmm ? L", with winmm.dll" : L"");
+    status(!s_known[k].set[0] ? L"Filled in for %ls (%ls). Now Install reAL, with winmm.dll." :
+           s_known[k].winmm ? L"Filled in for %ls (%ls). Now Save for this game, and Install reAL, with winmm.dll."
+                            : L"Filled in for %ls (%ls). Now Save for this game, and Install reAL.", s_known[k].title, tr(s_known[k].note));
 }
 static void game_load(int g)
 {
-    WCHAR fini[MAX_PATH], v[MAX_PATH], title[MAX_PATH + 60], dir[MAX_PATH];
+    WCHAR fini[MAX_PATH], v[MAX_PATH], title[MAX_PATH + 100], dir[MAX_PATH];
     const WCHAR *fs, *us = g < 0 ? NULL : name_of(s_games[g]);
     show_page(g);
-    if (g < 0) { SetWindowTextW(s_gamebox, L"What a game needs otherwise than the rest"); return; }
+    if (g < 0) { SetWindowTextW(s_gamebox, tr(L"What a game needs otherwise than the rest")); return; }
     game_place(g, IN_FOLDER, fini, &fs);
-    fmt(title, MAX_PATH + 60, L"What %ls needs otherwise than the rest", name_of(s_games[g]));
+    fmt(title, MAX_PATH + 100, tr(L"What %ls needs otherwise than the rest"), name_of(s_games[g]));
     SetWindowTextW(s_gamebox, title);
     int in_folder = 0, in_user = 0;
     for (int i = 0; i < NGSET; i++) {
@@ -786,7 +830,7 @@ static void game_load(int g)
         if (!has) in_user |= has = ini_get_old_in(s_ini, us, s_gset[i].key, v) && v[0];
         if (!s_gset[i].options) { SetWindowTextW(s_gset[i].ctl, has ? v : L""); continue; }
         SendMessageW(s_gset[i].ctl, CB_RESETCONTENT, 0, 0);
-        SendMessageW(s_gset[i].ctl, CB_ADDSTRING, 0, (LPARAM)AS_ALL);
+        SendMessageW(s_gset[i].ctl, CB_ADDSTRING, 0, (LPARAM)tr(AS_ALL));
         fill(s_gset[i].ctl, s_gset[i].options);
         if (has) combo_set(s_gset[i].ctl, v, 0); else SendMessageW(s_gset[i].ctl, CB_SETCURSEL, 0, 0);
     }
@@ -817,7 +861,7 @@ static void game_save(int g)
         const WCHAR *why_not = v[0] && lstrcmpiW(v, had) ? bad_value(s_gset[i].key, v) : NULL;
         if (why_not) {
             SetFocus(s_gset[i].ctl);
-            status(L"%ls: \"%ls\" is not %ls: nothing saved", s_gset[i].label, v, why_not);
+            status(L"%ls: \"%ls\" is not %ls: nothing saved", tr(s_gset[i].label), v, why_not);
             return;
         }
     }
@@ -844,13 +888,15 @@ static void game_save(int g)
     for (int i = 0; i < NGSET && same && where == IN_FOLDER; i++) shared |= ini_get_old_in(other, osection, s_gset[i].key, had);
     for (int i = 0; i < NGSET && !err && !left && !shared; i++)
         if (ini_get_old_in(other, osection, s_gset[i].key, had) && !ini_put_in(other, osection, s_gset[i].key, NULL)) left = GetLastError() ? GetLastError() : ERROR_WRITE_FAULT;
-    WCHAR wins[420] = L"";
-    if (any && where == IN_USER) folder_wins(g, wins, 420);
-    if (err) status(L"Could not write %ls (%ls)%ls", ini, why(err), where == IN_FOLDER && IsWindowEnabled(s_where) ? L" Or keep them in your settings." : L"");
-    else if (left) status(L"Saved, but the old ones could not be taken out%ls (%ls): %ls", where == IN_USER ? L", and go before these" : L"", why(left), other);
-    else if (shared) status(L"Saved %ls. What [%ls] has in your settings is left, as another game of the list has that name: it holds where this game has \"" AS_ALL L"\".", ini, osection);
-    else if (wins[0]) status(L"Saved in your settings%ls, but %ls goes before them: take it out there, or keep these in its folder",
-                             same ? L" (for every game of the list with this exe name)" : L"", wins);
+    WCHAR wins[520] = L"";
+    if (any && where == IN_USER) folder_wins(g, wins, 520);
+    if (err) status(where == IN_FOLDER && IsWindowEnabled(s_where) ? L"Could not write %ls (%ls). Or keep them in your settings." : L"Could not write %ls (%ls)", ini, why(err));
+    else if (left) status(where == IN_USER ? L"Saved, but the old ones could not be taken out, and go before these (%ls): %ls"
+                                           : L"Saved, but the old ones could not be taken out (%ls): %ls", why(left), other);
+    else if (shared) status(L"Saved %ls. What [%ls] has in your settings is left, as another game of the list has that name: it holds where this game has \"%ls\".",
+                            ini, osection, tr(AS_ALL));
+    else if (wins[0]) status(same ? L"Saved in your settings (for every game of the list with this exe name), but %ls goes before them: take it out there, or keep these in its folder"
+                                  : L"Saved in your settings, but %ls goes before them: take it out there, or keep these in its folder", wins);
     else if (any && where == IN_USER && same) status(L"Saved %ls, for every game of the list whose exe has this name", ini);
     else if (where == IN_USER && same) status(L"None of these is set for [%ls] in your settings now, for every game of the list with this exe name", name_of(s_games[g]));
     else if (any) status(L"Saved %ls", ini);
@@ -972,7 +1018,7 @@ static void install(int g, int with_winmm)
         if (wine_override(g, s_dll[d], 1, was)) blocked = d + 1;
     }
     if (blocked) status(L"Installed in %ls, but Wine has %ls=%ls set for %ls already: left as it is, and reAL may not load", dir, s_dll[blocked - 1], was, name_of(s_games[g]));
-    else status(L"Installed in %ls%ls", dir, s_wine ? L" (with Wine's overrides for the game)" : L"");
+    else status(s_wine ? L"Installed in %ls (with Wine's overrides for the game)" : L"Installed in %ls", dir);
 }
 
 static void uninstall(int g)
@@ -999,7 +1045,7 @@ static void uninstall(int g)
         }
     }
     if (!removed && !back) status(L"reAL is not installed in %ls", dir);
-    else status(L"Removed from %ls (its settings are left)%ls", dir, back ? L"; the game's own DLL is back" : L"");
+    else status(back ? L"Removed from %ls (its settings are left); the game's own DLL is back" : L"Removed from %ls (its settings are left)", dir);
 }
 
 /* reDM as DirectMusic's server, for a game that creates DirectMusic before it loads dsound.dll: a copy of
@@ -1041,7 +1087,7 @@ static void redm_register(int on)
     SetForegroundWindow(s_wnd);
     GetExitCodeProcess(x.hProcess, &code);
     CloseHandle(x.hProcess);
-    if (code) status(L"regsvr32 could not %ls reDM.dll (it gave %lu)", on ? L"register" : L"unregister", code);
+    if (code) status(on ? L"regsvr32 could not register reDM.dll (it gave %lu)" : L"regsvr32 could not unregister reDM.dll (it gave %lu)", code);
     else status(on ? L"%ls is DirectMusic's server now (register again after putting a newer reAL here)"
                    : L"DirectMusic's server is what it was before %ls", redm);
 }
@@ -1075,7 +1121,7 @@ static void com_redirect(int on)
             const int full = !got && now[0] && now[1] == L':' && now[2] == L'\\';
             if (!(full && (is_real(now) || !exists(now)))) {
                 left = 1;
-                lstrcpynW(kept, got ? L"something that cannot be read" : now, MAX_PATH);
+                lstrcpynW(kept, got ? tr(L"something that cannot be read") : now, MAX_PATH);
                 continue;
             }
             const LONG e = RegDeleteTreeW(HKEY_CURRENT_USER, key);
@@ -1098,7 +1144,8 @@ static void com_redirect(int on)
         if (e) err = e;
     }
     if (err) status(L"The registry would not have it (error %ld)", err);
-    else if (left) status(L"DirectSound through COM points at %ls, which is not reAL's: left alone%ls", kept, gone ? L" (the other class was reAL's and is undone)" : L"");
+    else if (left) status(gone ? L"DirectSound through COM points at %ls, which is not reAL's: left alone (the other class was reAL's and is undone)"
+                               : L"DirectSound through COM points at %ls, which is not reAL's: left alone", kept);
     else if (on) status(L"DirectSound through COM now comes from %ls, for this Windows user (undo it before moving or removing that folder)", dll);
     else status(L"DirectSound through COM is Windows' own again");
 }
@@ -1106,8 +1153,8 @@ static void com_redirect(int on)
 static void add_game(void)
 {
     WCHAR file[MAX_PATH] = L"";
-    OPENFILENAMEW o = { .lStructSize = sizeof(o), .hwndOwner = s_wnd, .lpstrFilter = L"Games (*.exe)\0*.exe\0All files\0*.*\0",
-                        .lpstrFile = file, .nMaxFile = MAX_PATH, .lpstrTitle = L"Pick the game's exe",
+    OPENFILENAMEW o = { .lStructSize = sizeof(o), .hwndOwner = s_wnd, .lpstrFilter = filter_in(L"Games (*.exe)\0*.exe\0All files\0*.*\0"),
+                        .lpstrFile = file, .nMaxFile = MAX_PATH, .lpstrTitle = tr(L"Pick the game's exe"),
                         .Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR };
     if (!GetOpenFileNameW(&o)) return;
     for (int i = 0; i < s_ngames; i++) if (!lstrcmpiW(s_games[i], file)) { list_fill(i); return; }
@@ -1119,19 +1166,21 @@ static void add_game(void)
 }
 
 /* ------------------------------------------------------------------ the window */
+/* (text: English) */
 static HWND make(const WCHAR *cls, const WCHAR *text, DWORD style, int x, int y, int w, int h, int id)
 {
     const int edged = !lstrcmpW(cls, WC_LISTVIEWW) || !lstrcmpW(cls, L"EDIT");
-    HWND c = CreateWindowExW(edged ? WS_EX_CLIENTEDGE : 0, cls, text, WS_CHILD | WS_VISIBLE | style, S(x), S(y), S(w), S(h),
+    HWND c = CreateWindowExW(edged ? WS_EX_CLIENTEDGE : 0, cls, tr(text), WS_CHILD | WS_VISIBLE | style, S(x), S(y), S(w), S(h),
                              s_wnd, (HMENU)(INT_PTR)id, s_inst, NULL);
     SendMessageW(c, WM_SETFONT, (WPARAM)s_font, TRUE);
     if (s_dark) SetWindowTheme(c, L"", L"");        /* (see wWinMain) */
     if (s_nctl < (int)(sizeof(s_ctl) / sizeof(*s_ctl))) { s_ctl[s_nctl].h = c; s_ctl[s_nctl].page = s_mk_page; s_ctl[s_nctl++].when = s_mk_when; }
     return c;
 }
-/* (in the layout's units, as make() takes them) */
+/* of an English text, in the language and in the layout's units, as make() takes them */
 static int text_width(const WCHAR *t)
 {
+    t = tr(t);
     HDC dc = GetDC(s_wnd);
     HFONT old = SelectObject(dc, s_font);
     SIZE z = { 0, 0 };
@@ -1140,69 +1189,201 @@ static int text_width(const WCHAR *t)
     ReleaseDC(s_wnd, dc);
     return MulDiv(z.cx, 96, s_dpi) + 1;
 }
+static int larger(int a, int b) { return a > b ? a : b; }
+static int button_width(const WCHAR *t, int least) { return larger(text_width(t) + 24, least); }
+static int widest(const WCHAR *options)
+{
+    int w = 0;
+    for (const WCHAR *o = options; o && *o; o += lstrlenW(o) + 1) w = larger(w, text_width(o));
+    return w;
+}
 
 #define TOP 114         /* where a page starts, under the tabs */
 #define ROW 30
 
-static void create(void)
+/* what is said at the foot of the pages of settings, and above the reAL page's */
+#define EVERY_GAME L"These settings are for every game. What one game needs otherwise is on the Games page."
+#define SELDOM L"Seldom touched. Without the fixes reAL behaves as ALchemy and Microsoft's DirectSound do, which is for comparing with them."
+#define COM_DS L"DirectSound made through COM, from the reAL beside this program:"
+#define COM_DM L"DirectMusic made before dsound.dll is loaded (reDM.dll):"
+#define WINDOWS_ONLY L"(Windows only)"
+#define WITH_WINMM L"with winmm.dll (waveOut, MIDI and A3D games)"
+#define SAVE_GAME L"Save for this game"
+#define LISTEN L"Listen and compare..."
+#define CHECKBOX 26                     /* (the box and the gap after it) */
+#define ARROW 34                        /* a drop-down's, and its margins */
+static const struct { const WCHAR *t; int id, least, gap; } s_gbutton[4] = {     /* the row under the list */
+    { L"Add game...", ID_ADD, 96, 6 }, { L"Remove from list", ID_REMOVE, 120, 22 }, { L"Install reAL", ID_INSTALL, 100, 6 }, { L"Uninstall", ID_UNINSTALL, 84, 12 } };
+
+/* the Games page's columns: each as wide as its labels and its widest choice need in the system's font (one wider than
+ * Segoe UI, as Tahoma or Wine's, still shows "(all games)" whole).  Their widths together */
+enum { GCOLS = (NGSET + GROWS - 1) / GROWS, GGAP = 12 };
+static int game_columns(int *lw, int *fw)
+{
+    int used = GGAP * (GCOLS - 1);
+    for (int c = 0; c < GCOLS; c++) lw[c] = fw[c] = 0;
+    for (int i = 0; i < NGSET; i++) {
+        const int c = i / GROWS;
+        lw[c] = larger(lw[c], text_width(s_gset[i].label) + 10);
+        fw[c] = larger(fw[c], text_width(AS_ALL) + (s_gset[i].options ? ARROW : 14));
+        if (s_gset[i].options) fw[c] = larger(fw[c], widest(s_gset[i].options) + ARROW);
+    }
+    lw[GCOLS - 1] = larger(lw[GCOLS - 1], text_width(L"Kept in") + 10);
+    fw[GCOLS - 1] = larger(fw[GCOLS - 1], widest(WHERES) + ARROW);
+    for (int c = 0; c < GCOLS; c++) used += lw[c] + fw[c];
+    return used;
+}
+/* a page of settings: rows in each of its two columns (the checkboxes after the rest), its labels' width in each (one long
+ * label leaves the other column's fields alone), and how wide each has to be */
+static void page_columns(int page, int *rows, int labelw[2], int need[2])
+{
+    int n = page == PAGE_SOUND, k = 0, field[2] = { 0, 0 };     /* (the button under HRTF has a row) */
+    for (int i = 0; i < NSET; i++) n += s_set[i].page == page;
+    *rows = (n + 1) / 2;
+    labelw[0] = labelw[1] = need[0] = need[1] = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < NSET; i++) {
+            const setting *t = &s_set[i];
+            if (t->page != page || (t->type == T_CHECK) != pass) continue;
+            const int c = k++ / *rows & 1;
+            if (pass) { need[c] = larger(need[c], text_width(t->label) + CHECKBOX); continue; }
+            labelw[c] = larger(labelw[c], text_width(t->label) + 10);
+            int f = t->options ? widest(t->options) + ARROW : 80;
+            if (t->cue) f = larger(f, text_width(t->cue) + 14);
+            f += t->filter ? 34 : 0;
+            if (!lstrcmpW(t->key, L"hrtf")) { f = larger(f, button_width(LISTEN, 0)); k++; }
+            field[c] = larger(field[c], f);
+        }
+    for (int c = 0; c < 2; c++) need[c] = larger(need[c], labelw[c] + field[c]);
+}
+static const WCHAR *running(void) { return s_wine ? L"Running under Wine: installing also sets the game's DLL overrides" : L"Running on Windows"; }
+#define PGAP 16                         /* between a page's two columns */
+static int langbox_width(void) { int w = 0; for (int i = 0; i < NLANG; i++) w = larger(w, text_width(s_langs[i].name)); return w + ARROW; }
+/* the window's width, for the longest texts there are in the language */
+static int width_needed(void)
+{
+    int w = WIDE, row = 24 + text_width(WITH_WINMM) + CHECKBOX, lw[GCOLS], fw[GCOLS], labelw[2], need[2], rows;
+    for (int i = 0; i < 4; i++) row += button_width(s_gbutton[i].t, s_gbutton[i].least) + s_gbutton[i].gap;
+    w = larger(w, row);
+    w = larger(w, game_columns(lw, fw) + 56);
+    for (int page = PAGE_SOUND; page <= PAGE_REAL; page++) {
+        page_columns(page, &rows, labelw, need);
+        w = larger(w, need[0] + need[1] + PGAP + 56);
+    }
+    w = larger(w, text_width(EVERY_GAME) + 24);
+    w = larger(w, text_width(SELDOM) + 56);
+    const int com = larger(button_width(L"Redirect", 84), button_width(L"Register", 84)) + larger(button_width(L"Undo", 84), button_width(L"Unregister", 84)) + 6;
+    w = larger(w, larger(text_width(COM_DS) + (s_wine ? text_width(WINDOWS_ONLY) + 10 : 0), text_width(COM_DM)) + 12 + com + 56);
+    return larger(w, 150 + text_width(running()) + langbox_width() + 24);
+}
+
+/* the language Windows is in, of those there are, or English */
+static int windows_lang(void)
+{
+    const LANGID own = GetUserDefaultUILanguage();
+    const int sub = SUBLANGID(own);
+    if (PRIMARYLANGID(own) == LANG_CHINESE)
+        return sub == SUBLANG_CHINESE_TRADITIONAL || sub == SUBLANG_CHINESE_HONGKONG || sub == SUBLANG_CHINESE_MACAU ? LANG_ZH_TW : LANG_ZH_CN;
+    for (int i = 0; i < NLANG; i++) if (PRIMARYLANGID(own) == s_langs[i].id) return i;
+    return LANG_EN;
+}
+/* the font of the language's own letters where the system's has them only from a font it falls back on (another East Asian
+ * one, perhaps, which draws some of them differently) */
+static int CALLBACK font_there(const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM p) { (void)lf; (void)tm; (void)type; *(int *)p = 1; return 0; }
+static void font_for_language(LOGFONTW *lf)
+{
+    const WCHAR *const own = s_wine ? s_langs[s_lang].wine : windows_lang() == s_lang ? NULL : s_langs[s_lang].fonts;
+    if (!own) return;
+    HDC dc = GetDC(NULL);
+    for (const WCHAR *f = own; *f; f += lstrlenW(f) + 1) {
+        LOGFONTW q = { .lfCharSet = DEFAULT_CHARSET };
+        int there = 0;
+        lstrcpynW(q.lfFaceName, f, LF_FACESIZE);
+        EnumFontFamiliesExW(dc, &q, font_there, (LPARAM)&there, 0);
+        if (there) { lstrcpynW(lf->lfFaceName, f, LF_FACESIZE); lf->lfCharSet = DEFAULT_CHARSET; break; }
+    }
+    ReleaseDC(NULL, dc);
+}
+static void make_fonts(void)
 {
     NONCLIENTMETRICSW m = { .cbSize = sizeof(m) };
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(m), &m, 0);
-    m.lfMessageFont.lfHeight = MulDiv(m.lfMessageFont.lfHeight, s_dpi, s_sysdpi);
-    s_font = CreateFontIndirectW(&m.lfMessageFont);
     LOGFONTW lf = m.lfMessageFont;
-    lf.lfHeight = -S(44); lf.lfWeight = FW_BOLD;
-    s_logo = CreateFontIndirectW(&lf);
+    lf.lfHeight = MulDiv(lf.lfHeight, s_dpi, s_sysdpi);
+    LOGFONTW logo = lf;
+    font_for_language(&lf);
+    if (s_font) DeleteObject(s_font);
+    s_font = CreateFontIndirectW(&lf);
+    logo.lfHeight = -S(44); logo.lfWeight = FW_BOLD;
+    if (s_logo) DeleteObject(s_logo);
+    s_logo = CreateFontIndirectW(&logo);
+}
+/* the window as large as its contents need.  (It cannot be resized: on a screen too small for it at this scale, a smaller
+ * scale that fits) */
+static void size_window(void)
+{
+    RECT area = { 0, 0, 0, 0 }, r, now;
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    for (s_dpi = s_sysdpi; ; s_dpi = s_dpi - 12 < 96 ? 96 : s_dpi - 12) {
+        make_fonts();
+        s_wide = width_needed();
+        r = (RECT){ 0, 0, S(s_wide), S(HIGH) };
+        AdjustWindowRectEx(&r, (DWORD)GetWindowLongW(s_wnd, GWL_STYLE), FALSE, (DWORD)GetWindowLongW(s_wnd, GWL_EXSTYLE));
+        if (s_dpi <= 96 || area.bottom <= area.top || (r.bottom - r.top <= area.bottom - area.top && r.right - r.left <= area.right - area.left)) break;
+    }
+    /* (where it is, but whole on the screen where it grew) */
+    GetWindowRect(s_wnd, &now);
+    const int w = r.right - r.left, h = r.bottom - r.top;
+    if (area.right > area.left && now.left < area.right && now.left + w > area.right) now.left = larger(area.right - w, area.left);
+    if (area.bottom > area.top && now.top < area.bottom && now.top + h > area.bottom) now.top = larger(area.bottom - h, area.top);
+    SetWindowPos(s_wnd, NULL, now.left, now.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void create(void)
+{
+    size_window();
+    const int inner = s_wide - 24, boxed = s_wide - 56;         /* a page's width; that within its group box */
 
     /* the tabs are a strip; each page's controls lie under it */
     s_mk_page = 0; s_mk_when = 0;
-    s_tab = make(WC_TABCONTROLW, L"", WS_TABSTOP | TCS_FOCUSNEVER, 12, 80, 776, 24, ID_TAB);
+    s_tab = make(WC_TABCONTROLW, L"", WS_TABSTOP | TCS_FOCUSNEVER, 12, 80, inner, 24, ID_TAB);
     static const WCHAR *const tabs[NPAGES] = { L"Games", L"Sound", L"reDM", L"reAL" };
     for (int i = 0; i < NPAGES; i++) {
-        TCITEMW t = { .mask = TCIF_TEXT, .pszText = (WCHAR *)tabs[i] };
+        TCITEMW t = { .mask = TCIF_TEXT, .pszText = (WCHAR *)tr(tabs[i]) };
         SendMessageW(s_tab, TCM_INSERTITEMW, i, (LPARAM)&t);
     }
 
     /* Games: the list, installing, and the picked game's own settings */
     s_mk_page = PAGE_GAMES;
-    s_list = make(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 12, TOP, 776, 102, ID_LIST);
-    ListView_SetExtendedListViewStyle(s_list, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER);
-    static const struct { const WCHAR *t; int w; } col[3] = { { L"Game", 150 }, { L"reAL", 270 }, { L"Folder", 326 } };
+    s_list = make(WC_LISTVIEWW, L"", LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_TABSTOP, 12, TOP, inner, 102, ID_LIST);
+    /* (Wine's second buffer is not mirrored with the window: its letters come out turned round) */
+    ListView_SetExtendedListViewStyle(s_list, LVS_EX_FULLROWSELECT | (s_wine && s_langs[s_lang].rtl ? 0 : LVS_EX_DOUBLEBUFFER));
+    WCHAR longest[128];
+    fmt(longest, 128, tr(L" (here: %ls)"), L"10.10.10");
+    const int state = larger(270, text_width(L"reAL ") + text_width(L"before 2.0") + text_width(L", with winmm.dll") + text_width(longest) + 16);
+    const struct { const WCHAR *t; int w; } col[3] = { { L"Game", 150 }, { L"reAL", state }, { L"Folder", inner - 180 - state } };
     for (int i = 0; i < 3; i++) {
-        LVCOLUMNW c = { .mask = LVCF_TEXT | LVCF_WIDTH, .pszText = (WCHAR *)col[i].t, .cx = S(col[i].w) };
+        LVCOLUMNW c = { .mask = LVCF_TEXT | LVCF_WIDTH, .pszText = (WCHAR *)tr(col[i].t), .cx = S(col[i].w) };
         ListView_InsertColumn(s_list, i, &c);
     }
-    make(L"BUTTON", L"Add game...", WS_TABSTOP, 12, 224, 96, 28, ID_ADD);
-    make(L"BUTTON", L"Remove from list", WS_TABSTOP, 114, 224, 120, 28, ID_REMOVE);
-    make(L"BUTTON", L"Install reAL", WS_TABSTOP, 256, 224, 100, 28, ID_INSTALL);
-    make(L"BUTTON", L"Uninstall", WS_TABSTOP, 362, 224, 84, 28, ID_UNINSTALL);
+    int bx = 12;
+    for (int i = 0; i < 4; i++) {
+        const int w = button_width(s_gbutton[i].t, s_gbutton[i].least);
+        make(L"BUTTON", s_gbutton[i].t, WS_TABSTOP, bx, 224, w, 28, s_gbutton[i].id);
+        bx += w + s_gbutton[i].gap;
+    }
     /* (reAL's winmm.dll also brings reAL into a MIDI game that never loads dsound.dll: its first winmm call does) */
-    static const WCHAR winmm_label[] = L"with winmm.dll (waveOut, MIDI and A3D games)";
-    make(L"BUTTON", winmm_label, WS_TABSTOP | BS_AUTOCHECKBOX, 458, 228, text_width(winmm_label) + 28, 20, ID_WINMM);
-    s_gamebox = make(L"BUTTON", L"", BS_GROUPBOX, 12, 262, 776, 252, ID_GROUP);
+    make(L"BUTTON", WITH_WINMM, WS_TABSTOP | BS_AUTOCHECKBOX, bx, 228, text_width(WITH_WINMM) + CHECKBOX, 20, ID_WINMM);
+    s_gamebox = make(L"BUTTON", L"", BS_GROUPBOX, 12, 262, inner, 252, ID_GROUP);
     s_mk_when = 2;
     make(L"STATIC", L"Add a game and pick it in the list. What it needs otherwise than the other games shows here; the settings for "
-         L"all games are on the other pages.", SS_LEFT, 28, 288, 744, 36, -1);
+         L"all games are on the other pages.", SS_LEFT, 28, 288, boxed, 36, -1);
     s_mk_when = 1;
     {
-        /* (each column as wide as its labels and its widest choice need in the system's font, what is left over shared
-         * among the fields: a font wider than Segoe UI's, Tahoma's or Wine's, still shows "(all games)" whole) */
-        enum { GCOLS = (NGSET + GROWS - 1) / GROWS, GGAP = 12 };
-        int lw[GCOLS] = { 0 }, fw[GCOLS] = { 0 }, used = GGAP * (GCOLS - 1);
-        for (int i = 0; i < NGSET; i++) {
-            const int c = i / GROWS, l = text_width(s_gset[i].label) + 10;
-            int f = text_width(AS_ALL) + (s_gset[i].options ? 34 : 14);       /* (a drop-down's arrow, an edit's margins) */
-            for (const WCHAR *o = s_gset[i].options; o && *o; o += lstrlenW(o) + 1)
-                if (text_width(o) + 34 > f) f = text_width(o) + 34;
-            for (const WCHAR *o = WHERES; c == GCOLS - 1 && *o; o += lstrlenW(o) + 1) if (text_width(o) + 34 > f) f = text_width(o) + 34;
-            if (l > lw[c]) lw[c] = l;
-            if (f > fw[c]) fw[c] = f;
-        }
-        for (int c = 0; c < GCOLS; c++) used += lw[c] + fw[c];
-        int gx[GCOLS];
+        int lw[GCOLS], fw[GCOLS], gx[GCOLS];
+        const int used = game_columns(lw, fw);
         for (int c = 0, x = 28; c < GCOLS; c++) {
-            fw[c] += (744 - used) / GCOLS;       /* (less than nothing in a very large font: the fields give it up) */
-            if (fw[c] < 40) fw[c] = 40;
+            fw[c] += (boxed - used) / GCOLS;        /* (what is left over is shared among the fields) */
             gx[c] = x;
             x += lw[c] + fw[c] + GGAP;
         }
@@ -1212,11 +1393,11 @@ static void create(void)
             make(L"STATIC", s_gset[i].label, SS_LEFT, x, y + 4, lw[c], 18, -1);
             if (!s_gset[i].options) {
                 s_gset[i].ctl = make(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, x + lw[c], y, fw[c], 23, ID_GAME0 + i);
-                SendMessageW(s_gset[i].ctl, EM_SETCUEBANNER, TRUE, (LPARAM)AS_ALL);
+                SendMessageW(s_gset[i].ctl, EM_SETCUEBANNER, TRUE, (LPARAM)tr(AS_ALL));
                 continue;
             }
             s_gset[i].ctl = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, x + lw[c], y, fw[c], 200, ID_GAME0 + i);
-            SendMessageW(s_gset[i].ctl, CB_ADDSTRING, 0, (LPARAM)AS_ALL);
+            SendMessageW(s_gset[i].ctl, CB_ADDSTRING, 0, (LPARAM)tr(AS_ALL));
             fill(s_gset[i].ctl, s_gset[i].options);
         }
         /* (above the save button, in the last column) */
@@ -1224,51 +1405,40 @@ static void create(void)
         make(L"STATIC", L"Kept in", SS_LEFT, gx[wc], wy + 4, lw[wc], 18, -1);
         s_where = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, gx[wc] + lw[wc], wy, fw[wc], 200, ID_WHERE);
         fill(s_where, WHERES);
-        const int sw = text_width(L"Save for this game") + 24 > 130 ? text_width(L"Save for this game") + 24 : 130;
-        make(L"BUTTON", L"Save for this game", WS_TABSTOP, 776 - sw, 286 + (GROWS - 1) * ROW - 2, sw, 28, ID_SAVEGAME);
+        const int sw = button_width(SAVE_GAME, 130), kw = button_width(KNOWN_LABEL, 0), right = s_wide - 24;
+        make(L"BUTTON", SAVE_GAME, WS_TABSTOP, right - sw, 286 + (GROWS - 1) * ROW - 2, sw, 28, ID_SAVEGAME);
         /* (and under it, for a game known to need something) */
-        const int kw = text_width(KNOWN_LABEL) + 24;
-        s_gnotes = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 286 + GROWS * ROW + 4, 736 - kw, 36, -1);
-        s_knownb = make(L"BUTTON", KNOWN_LABEL, WS_TABSTOP, 776 - kw, 286 + GROWS * ROW + 6, kw, 28, ID_KNOWN);
+        s_gnotes = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, 286 + GROWS * ROW + 4, right - 40 - kw, 36, -1);
+        s_knownb = make(L"BUTTON", KNOWN_LABEL, WS_TABSTOP, right - kw, 286 + GROWS * ROW + 6, kw, 28, ID_KNOWN);
     }
 
-    /* Sound, reDM, reAL: the settings for every game, a row each in two columns (the checkboxes after the rest), as
-     * wide as the labels are in the system's font */
+    /* Sound, reDM, reAL: the settings for every game, a row each in two columns, as wide as the labels are */
     s_mk_when = 0;
     for (int page = PAGE_SOUND; page <= PAGE_REAL; page++) {
         s_mk_page = page;
-        int n = 0, top = TOP + 26;
-        for (int i = 0; i < NSET; i++) n += s_set[i].page == page;
-        n += page == PAGE_SOUND;                    /* (the button under HRTF has a row) */
-        const int rows = (n + 1) / 2, height = 26 + rows * ROW + 46 + (page == PAGE_REAL ? 22 : 0);
-        /* (each column's labels as wide as its own longest: one long label leaves the other column's fields alone) */
-        int labelw[2] = { 0, 0 }, k = 0;
-        for (int pass = 0; pass < 2; pass++)
-            for (int i = 0; i < NSET; i++) {
-                if (s_set[i].page != page || (s_set[i].type == T_CHECK) != pass) continue;
-                const int c = k++ / rows, w = text_width(s_set[i].label) + 10;
-                if (!pass && c < 2 && w > labelw[c]) labelw[c] = w;
-                k += !lstrcmpW(s_set[i].key, L"hrtf");
-            }
-        make(L"BUTTON", L"", BS_GROUPBOX, 12, TOP, 776, height, -1);
+        int rows, labelw[2], width[2], k = 0, top = TOP + 26;
+        page_columns(page, &rows, labelw, width);
+        /* (halves, or as much more for the one that needs it) */
+        const int height = 26 + rows * ROW + 46 + (page == PAGE_REAL ? 22 : 0), half = (boxed - PGAP) / 2;
+        if (width[0] <= half && width[1] <= half) width[0] = half;
+        else if (width[1] > half) width[0] = boxed - PGAP - width[1];
+        width[1] = boxed - PGAP - width[0];
+        make(L"BUTTON", L"", BS_GROUPBOX, 12, TOP, inner, height, -1);
         /* (said once, at the foot of each of these pages, and not in every box) */
-        make(L"STATIC", L"These settings are for every game. What one game needs otherwise is on the Games page.", SS_LEFT, 12, 496, 776, 18, -1);
+        make(L"STATIC", EVERY_GAME, SS_LEFT, 12, 496, inner, 18, -1);
         if (page == PAGE_REAL) {
-            make(L"STATIC", L"Seldom touched. Without the fixes reAL behaves as ALchemy and Microsoft's DirectSound do, which is for "
-                 L"comparing with them.", SS_LEFT, 28, top - 2, 744, 18, -1);
+            make(L"STATIC", SELDOM, SS_LEFT, 28, top - 2, boxed, 18, -1);
             top += 22;
         }
-        k = 0;
         for (int pass = 0; pass < 2; pass++)
             for (int i = 0; i < NSET; i++) {
                 setting *s = &s_set[i];
                 if (s->page != page || (s->type == T_CHECK) != pass) continue;
-                const int col = k / rows, lw = labelw[col & 1];
-                const int x = 28 + col * 372, y = top + (k % rows) * ROW, room = 356 - lw - (s->filter ? 34 : 0);
-                const int cw = room < 80 ? 80 : room;       /* (a long label in a large font: the field still usable) */
+                const int c = k / rows & 1, lw = labelw[c], x = c ? 28 + width[0] + PGAP : 28, y = top + (k % rows) * ROW,
+                          cw = width[c] - lw - (s->filter ? 34 : 0);
                 k++;
                 if (s->type == T_CHECK) {
-                    s->ctl = make(L"BUTTON", s->label, WS_TABSTOP | BS_AUTOCHECKBOX, x, y + 2, 356, 20, ID_SET0 + i);
+                    s->ctl = make(L"BUTTON", s->label, WS_TABSTOP | BS_AUTOCHECKBOX, x, y + 2, width[c], 20, ID_SET0 + i);
                     continue;
                 }
                 make(L"STATIC", s->label, SS_LEFT, x, y + 4, lw, 18, -1);
@@ -1278,33 +1448,38 @@ static void create(void)
                     fill(s->ctl, s->options);
                 } else {
                     s->ctl = make(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, x + lw, y, cw, 23, ID_SET0 + i);
-                    if (s->cue) SendMessageW(s->ctl, EM_SETCUEBANNER, TRUE, (LPARAM)s->cue);
+                    if (s->cue) SendMessageW(s->ctl, EM_SETCUEBANNER, TRUE, (LPARAM)tr(s->cue));
                 }
                 if (s->filter) make(L"BUTTON", L"...", WS_TABSTOP, x + lw + cw + 4, y - 1, 30, 25, ID_BROWSE0 + i);
                 if (!lstrcmpW(s->key, L"hrtf")) {
-                    make(L"BUTTON", L"Listen and compare...", WS_TABSTOP, x + lw, y + ROW - 1, cw + 34, 25, ID_LISTEN);
+                    make(L"BUTTON", LISTEN, WS_TABSTOP, x + lw, y + ROW - 1, cw + 34, 25, ID_LISTEN);
                     k++;
                 }
             }
-        make(L"BUTTON", L"Save", WS_TABSTOP, 676, TOP + height - 40, 100, 28, ID_SAVE);
-        if (page == PAGE_REDM) s_xpnote = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, TOP + height - 34, 620, 18, -1);
+        const int sw = button_width(L"Save", 100);
+        make(L"BUTTON", L"Save", WS_TABSTOP, s_wide - 24 - sw, TOP + height - 40, sw, 28, ID_SAVE);
+        if (page == PAGE_REDM) s_xpnote = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 28, TOP + height - 34, boxed - sw - 8, 18, -1);
 
         if (page != PAGE_REAL) continue;
         /* the two COM registrations (the user's, whichever the game), their buttons after the longer of the labels */
-        static const WCHAR *const l1 = L"DirectSound made through COM, from the reAL beside this program:",
-                           *const l2 = L"DirectMusic made before dsound.dll is loaded (reDM.dll):";
-        const int lw = (text_width(l1) > text_width(l2) ? text_width(l1) : text_width(l2)) + 12, y = TOP + height + 8;
-        make(L"BUTTON", L"Registered for this Windows user", BS_GROUPBOX, 12, y, 776, 96, -1);
-        make(L"STATIC", l1, SS_LEFT, 28, y + 28, lw, 18, -1);
-        EnableWindow(make(L"BUTTON", L"Redirect", WS_TABSTOP, 28 + lw, y + 22, 84, 28, ID_COM), !s_wine);
-        EnableWindow(make(L"BUTTON", L"Undo", WS_TABSTOP, 118 + lw, y + 22, 84, 28, ID_UNCOM), !s_wine);
-        if (s_wine) make(L"STATIC", L"(Windows only)", SS_LEFT, 212 + lw, y + 28, 120, 18, -1);
-        make(L"STATIC", l2, SS_LEFT, 28, y + 60, lw, 18, -1);
-        make(L"BUTTON", L"Register", WS_TABSTOP, 28 + lw, y + 54, 84, 28, ID_REG);
-        make(L"BUTTON", L"Unregister", WS_TABSTOP, 118 + lw, y + 54, 84, 28, ID_UNREG);
+        const int lw = larger(text_width(COM_DS), text_width(COM_DM)) + 12, y = TOP + height + 8,
+                  b1 = larger(button_width(L"Redirect", 84), button_width(L"Register", 84)), b2 = larger(button_width(L"Undo", 84), button_width(L"Unregister", 84));
+        make(L"BUTTON", L"Registered with Windows", BS_GROUPBOX, 12, y, inner, 96, -1);
+        make(L"STATIC", COM_DS, SS_LEFT, 28, y + 28, lw, 18, -1);
+        EnableWindow(make(L"BUTTON", L"Redirect", WS_TABSTOP, 28 + lw, y + 22, b1, 28, ID_COM), !s_wine);
+        EnableWindow(make(L"BUTTON", L"Undo", WS_TABSTOP, 34 + lw + b1, y + 22, b2, 28, ID_UNCOM), !s_wine);
+        if (s_wine) make(L"STATIC", WINDOWS_ONLY, SS_LEFT, 44 + lw + b1 + b2, y + 28, text_width(WINDOWS_ONLY) + 2, 18, -1);
+        make(L"STATIC", COM_DM, SS_LEFT, 28, y + 60, lw, 18, -1);
+        make(L"BUTTON", L"Register", WS_TABSTOP, 28 + lw, y + 54, b1, 28, ID_REG);
+        make(L"BUTTON", L"Unregister", WS_TABSTOP, 34 + lw + b1, y + 54, b2, 28, ID_UNREG);
     }
     s_mk_page = 0;
-    s_status = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 12, 520, 776, 36, ID_STATUS);    /* (two lines) */
+    s_status = make(L"STATIC", L"", SS_LEFT | SS_NOPREFIX, 12, 520, inner, 36, ID_STATUS);    /* (two lines) */
+    /* the languages, each by its own name: at the top of every page, to be found by someone who cannot read this one */
+    const int box = langbox_width();
+    s_langbox = make(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, s_wide - 12 - box, 24, box, 300, ID_LANG);
+    for (int i = 0; i < NLANG; i++) SendMessageW(s_langbox, CB_ADDSTRING, 0, (LPARAM)s_langs[i].name);
+    SendMessageW(s_langbox, CB_SETCURSEL, (WPARAM)s_lang, 0);
 
     SendMessageW(s_tab, TCM_SETCURSEL, (WPARAM)(s_page - 1), 0);
     WCHAR here[MAX_PATH];
@@ -1317,34 +1492,84 @@ static void create(void)
     status(L"The DLLs installed are the ones beside this program: %ls", s_dir);
 }
 
+/* ------------------------------------------------------------------ languages */
+static void lang_load(void)
+{
+    WCHAR ini[MAX_PATH], v[16];
+    ini_path(ini);
+    GetPrivateProfileStringW(L"reALcfg", L"language", L"", v, 16, ini);
+    s_lang = windows_lang();
+    for (int i = 0; i < NLANG; i++) if (!lstrcmpiW(v, s_langs[i].code)) s_lang = i;
+}
+/* everything made again in another language, as it was: the page, the game picked, and what was changed and not saved */
+static void relang(int lang)
+{
+    static WCHAR kept[NSET + NGSET][MAX_PATH];
+    WCHAR ini[MAX_PATH];
+    if (lang < 0 || lang >= NLANG || lang == s_lang) return;
+    const int g = selected(), winmm = IsDlgButtonChecked(s_wnd, ID_WINMM), where = (int)SendMessageW(s_where, CB_GETCURSEL, 0, 0);
+    LRESULT pick[NSET + NGSET];
+    for (int i = 0; i < NSET + NGSET; i++) {
+        HWND c = i < NSET ? s_set[i].ctl : s_gset[i - NSET].ctl;
+        const WCHAR *o = i < NSET ? s_set[i].options : s_gset[i - NSET].options;
+        pick[i] = i < NSET && s_set[i].type == T_CHECK ? SendMessageW(c, BM_GETCHECK, 0, 0) : o ? SendMessageW(c, CB_GETCURSEL, 0, 0) : CB_ERR;
+        GetWindowTextW(c, kept[i], MAX_PATH);
+    }
+    /* (Windows' own language: nothing kept, so that it goes on being followed) */
+    ini_path(ini);
+    WritePrivateProfileStringW(L"reALcfg", L"language", lang == windows_lang() ? NULL : s_langs[lang].code, ini);
+    s_lang = lang;
+    SendMessageW(s_wnd, WM_SETREDRAW, FALSE, 0);
+    while (s_nctl) DestroyWindow(s_ctl[--s_nctl].h);
+    s_focus = NULL;
+    const LONG ex = GetWindowLongW(s_wnd, GWL_EXSTYLE);
+    SetWindowLongW(s_wnd, GWL_EXSTYLE, s_langs[lang].rtl ? ex | WS_EX_LAYOUTRTL : ex & ~WS_EX_LAYOUTRTL);
+    SetWindowTextW(s_wnd, tr(L"reAL Configurator"));
+    create();
+    if (g > 0) ListView_SetItemState(s_list, g, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+    for (int i = 0; i < NSET + (g >= 0 ? NGSET : 0); i++) {
+        HWND c = i < NSET ? s_set[i].ctl : s_gset[i - NSET].ctl;
+        if (i < NSET && s_set[i].type == T_CHECK) SendMessageW(c, BM_SETCHECK, (WPARAM)pick[i], 0);
+        else if (i >= NSET && pick[i] == 0) SendMessageW(c, CB_SETCURSEL, 0, 0);        /* ("(all games)", whatever it is called) */
+        else if (pick[i] != CB_ERR) combo_set(c, kept[i], 0);
+        else SetWindowTextW(c, kept[i]);
+    }
+    if (g >= 0) { CheckDlgButton(s_wnd, ID_WINMM, (UINT)winmm); SendMessageW(s_where, CB_SETCURSEL, (WPARAM)where, 0); }
+    xpnote_update();
+    SendMessageW(s_wnd, WM_SETREDRAW, TRUE, 0);
+    RedrawWindow(s_wnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    SetFocus(s_langbox);
+}
+
 /* the header: the wordmark (re in ink, AL in marine blue, a bar under it) and what this is */
 static void paint(HWND w)
 {
     PAINTSTRUCT ps;
     HDC dc = BeginPaint(w, &ps);
-    RECT band = { 0, 0, S(800), S(72) };
+    RECT band = { 0, 0, S(s_wide), S(72) };
     const COLORREF ink = GetSysColor(COLOR_WINDOWTEXT), accent = s_dark ? BLUE_LIGHT : BLUE;
     HBRUSH blue = CreateSolidBrush(accent);
     FillRect(dc, &band, GetSysColorBrush(COLOR_WINDOW));
     SetBkMode(dc, TRANSPARENT);
     HFONT old = SelectObject(dc, s_logo);
-    SIZE re;
+    SIZE re, al;
     GetTextExtentPoint32W(dc, L"re", 2, &re);
-    SIZE al;
     GetTextExtentPoint32W(dc, L"AL", 2, &al);
+    /* (in a mirrored window the wordmark is on the right, but itself not turned round: "re" is measured from the right) */
+    const int rtl = s_langs[s_lang].rtl, x = S(16), end = x + re.cx + al.cx;
     SetTextColor(dc, ink);
-    TextOutW(dc, S(16), S(4), L"re", 2);
+    TextOutW(dc, rtl ? x + al.cx : x, S(4), L"re", 2);
     SetTextColor(dc, accent);
-    TextOutW(dc, S(16) + re.cx, S(4), L"AL", 2);
-    RECT bar = { S(16), S(60), S(16) + re.cx + al.cx, S(64) };
+    TextOutW(dc, rtl ? x : x + re.cx, S(4), L"AL", 2);
+    RECT bar = { x, S(60), end, S(64) };
     FillRect(dc, &bar, blue);
     SelectObject(dc, s_font);
     SetTextColor(dc, ink);
-    WCHAR what[64];
-    fmt(what, 64, L"Configurator %ls", s_version);
-    TextOutW(dc, S(40) + re.cx + al.cx, S(20), what, lstrlenW(what));
-    const WCHAR *where = s_wine ? L"Running under Wine: installing also sets the game's DLL overrides" : L"Running on Windows";
-    TextOutW(dc, S(40) + re.cx + al.cx, S(40), where, lstrlenW(where));
+    WCHAR what[96];
+    fmt(what, 96, tr(L"Configurator %ls"), s_version);
+    const WCHAR *where = tr(running());
+    TextOutW(dc, end + S(24), S(20), what, lstrlenW(what));
+    TextOutW(dc, end + S(24), S(40), where, lstrlenW(where));
     SelectObject(dc, old);
     DeleteObject(blue);
     EndPaint(w, &ps);
@@ -1355,6 +1580,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_CREATE: s_wnd = w; create(); return 0;
     case WM_PAINT: paint(w); return 0;
+    case WM_RELANG: relang((int)wp); return 0;
     case WM_NOTIFY:
         if (((NMHDR *)lp)->idFrom == ID_TAB && ((NMHDR *)lp)->code == TCN_SELCHANGE) {
             s_page = (int)SendMessageW(s_tab, TCM_GETCURSEL, 0, 0) + 1;
@@ -1367,6 +1593,10 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_COMMAND: {
         const int g = selected(), id = LOWORD(wp);
+        if (id == ID_LANG) {            /* (posted: the box that says so goes too) */
+            if (HIWORD(wp) == CBN_SELENDOK) PostMessageW(w, WM_RELANG, (WPARAM)SendMessageW(s_langbox, CB_GETCURSEL, 0, 0), 0);
+            return 0;
+        }
         if (id >= ID_BROWSE0 && id < ID_BROWSE0 + NSET) { browse(id - ID_BROWSE0); return 0; }
         if (HIWORD(wp) == CBN_SELCHANGE && (id == ID_SET0 + set_index(L"midisynth") || id == ID_GAME0 + gset_index(L"midisynth"))) {
             xpnote_update();
@@ -1427,13 +1657,9 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(w, msg, wp, lp);
 }
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
+/* where things are, what this runs on, the screen's scale and the language */
+static void find_out(HINSTANCE inst)
 {
-    (void)prev;
-    /* (/sound, /redm, /real: to open on that page) */
-    if (cmd && !lstrcmpiW(cmd, L"/sound")) s_page = PAGE_SOUND;
-    else if (cmd && !lstrcmpiW(cmd, L"/redm")) s_page = PAGE_REDM;
-    else if (cmd && !lstrcmpiW(cmd, L"/real")) s_page = PAGE_REAL;
     s_inst = inst;
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_LISTVIEW_CLASSES | ICC_STANDARD_CLASSES | ICC_TAB_CLASSES };
     InitCommonControlsEx(&icc);
@@ -1476,20 +1702,27 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
         if (h > MulDiv(11, s_dpi, 96)) s_dpi = MulDiv(h, 96, 11);
     }
     s_sysdpi = s_dpi;
-    /* (the window cannot be resized: on a screen too small for it at this scale, a smaller scale that fits) */
-    RECT area = { 0, 0, 0, 0 };
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-    while (s_dpi > 96 && area.bottom > area.top &&
-           (S(564) + S(40) > area.bottom - area.top || S(800) + S(16) > area.right - area.left)) s_dpi = s_dpi - 12 < 96 ? 96 : s_dpi - 12;
-    WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = inst, .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW),
-                     .hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1)),
+    lang_load();
+}
+static HWND open_window(void)
+{
+    WNDCLASSW wc = { .lpfnWndProc = proc, .hInstance = s_inst, .hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW),
+                     .hIcon = LoadIconW(s_inst, MAKEINTRESOURCEW(1)),
                      .hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1), .lpszClassName = L"reALcfg" };
     RegisterClassW(&wc);
-    RECT r = { 0, 0, S(800), S(564) };
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    AdjustWindowRect(&r, style, FALSE);
-    HWND w = CreateWindowW(L"reALcfg", L"reAL Configurator", style, CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top,
-                           NULL, NULL, inst, NULL);
+    return CreateWindowExW(s_langs[s_lang].rtl ? WS_EX_LAYOUTRTL : 0, L"reALcfg", tr(L"reAL Configurator"),
+                           WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, CW_USEDEFAULT, CW_USEDEFAULT, S(WIDE), S(HIGH), NULL, NULL, s_inst, NULL);
+}
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, LPWSTR cmd, int show)
+{
+    (void)prev;
+    /* (/sound, /redm, /real: to open on that page) */
+    if (cmd && !lstrcmpiW(cmd, L"/sound")) s_page = PAGE_SOUND;
+    else if (cmd && !lstrcmpiW(cmd, L"/redm")) s_page = PAGE_REDM;
+    else if (cmd && !lstrcmpiW(cmd, L"/real")) s_page = PAGE_REAL;
+    find_out(inst);
+    HWND w = open_window();
     if (!w) return 1;
     ShowWindow(w, show);
     MSG m;

@@ -116,6 +116,7 @@ logeax=false
 ;midi=true
 ;midisynth=xp
 ;midireverb=true
+;midirate=22050
 ;miditrace=true
 ; waveOut (with reAL's winmm.dll next to the game): the game's waveOut sound plays through reAL, mixed with the
 ; rest, about 30 ms behind the game. A game that resets its sound to write its mix again (Pajama Sam 2) plays on

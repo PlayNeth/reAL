@@ -135,5 +135,6 @@ open:
     [refuse it](HISTORY.md#scripts-and-the-loaders-lock-initaudio-wave-files-described-322).
   - Two cases of tracks played on their own call rand() in
     [another order](HISTORY.md#track-objects-on-their-own) than dmstyle.
-- The configurator is in English only; [the games it knows](HISTORY.md#where-a-games-settings-are-kept-and-known-games-330)
+- The configurator is in [twelve languages](HISTORY.md#languages-and-a-window-that-fits-them-340), the
+  translations not yet read by native speakers; [the games it knows](HISTORY.md#where-a-games-settings-are-kept-and-known-games-330)
   are five.
