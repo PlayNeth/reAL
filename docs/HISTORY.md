@@ -711,7 +711,7 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
   source that starts or stops commit what the game has deferred. The metre for four or more speakers is A3D's
   (SetUnitsPerMeter). DSSCL_WRITEPRIMARY does not lose A3D's buffers, which have no Restore. A velocity that is not
   finite gives no Doppler shift (it gave 100 Hz).
-- SetHFAbsorbFactor is kept and read back, and changes nothing: the 2.0 manual leaves it out, the 3.0 one calls it unsupported.
+- SetHFAbsorbFactor answers "unimplemented", as Aureal's own DLL does: the 2.0 manual leaves it out, the 3.0 one calls it unsupported.
 - `a3dreflections=` scales their level. "Not to reflect" holds for the rest of a Begin block, with the fixes too: Nerf
   Arena Blast gives a wall as one block, small triangles not to reflect first, and with all walls reflecting its weapons
   had far too much echo. Unreal gives each triangle its own block.
@@ -765,8 +765,8 @@ it is reAL's own, its 3D buffers placed by A3D's rules.
   Aureal's driver and gives plain DirectSound when there is none, so reAL makes its A3dCreate jump to its own, as the DLL
   is loaded (`LdrRegisterDllNotification`). Where the game has none and wants one, reAL's `dsound.dll` copied as `a3d.dll` is one.
 - **The rules**, as recorded (`tests/test_a3dlaw.c`): the level is distance to the power 0.5 + R/2 up to a rolloff R of 1 and
-  1 + (R - 1) / 18 above, none at 0; the treble as above with 17 / SetHFAbsorbFactor (to 0.001) times the minimum distance for a
-  game that has said its version (RegisterVersion, 10 or 12) and once for one that has not, which SetRolloffFactor and
+  1 + (R - 1) / 18 above, none at 0; the treble as above with 17 / SetHFAbsorbFactor, times the minimum distance for a
+  game that has said its version (RegisterVersion, 10 or 12; to 0.003) and as it is for one that has not (to 0.001), which SetRolloffFactor and
   SetDopplerFactor set back to R; the cone in steps of 0.4 dB, each ear by its own angle (with an HRTF their mean); Doppler at 340.5 m/s, an octave
   at most; within 2.5 cm no direction.
 - **The answers** are Aureal's (`tests/a3d1test_aureal.txt`) but for the caps. No EAX on its buffers, as there.
@@ -775,9 +775,9 @@ it is reAL's own, its 3D buffers placed by A3D's rules.
   position never, so that a minimum of 1 set with a factor of 2 is one of 2 from then on.
 - DSBCAPS_MUTE3DATMAXDISTANCE, which came after A3D 1.x and which Aureal's ignores, is kept with the fixes.
 - A buffer with its 3D off is 2 dB louder than one a metre ahead, as 2.0's mono. SetPan of a 3D buffer is refused while its 3D is on (off: not
-  asked, and taken here). So is Play once the game writes the primary buffer.
-- Heard with `fixes=false` against Aureal's driver (`tests/a3d1_manual.py`: 23 sounds by distance, rolloff and version): levels to 0.03 dB,
-  the low-pass to 0.004.
+  asked, and taken here). So is Play once the game writes the primary buffer (asked once, after the card had been filled).
+- Heard with `fixes=false` against Aureal's driver (`tests/a3d1_manual.py`: 26 sounds by distance, rolloff and version): levels to 0.03 dB,
+  the low-pass to 0.003.
 - Not copied: the splash screen; that the card has 76 3D buffers and what is refused beyond them; that a buffer in software (DSBCAPS_LOCSOFTWARE) is
   only ever at the left or the right; that a buffer without 3D plays 1.7 dB louder than one with its 3D off (3.5 here, as reAL's 3D is softer).
 
