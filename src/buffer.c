@@ -306,11 +306,10 @@ static void update_gains(rl_buffer *b)
     }
     if (b->is_a3d) {            /* (A3D's cards run at 48 kHz: the same cut-off at the output's rate) */
         const float rate = dev->out_rate ? (float)dev->out_rate : 48000.0f;
-        p.lp_a = b->a3d_alpha > 0.0f ? 1.0f - powf(b->a3d_alpha, 48000.0f / rate) : 1.0f;
+        p.lp_a = b->a3d_pole >= 1.0f ? RL_LP_SHUT : b->a3d_pole > 0.0f ? 1.0f - powf(b->a3d_pole, 48000.0f / rate) : 1.0f;
     }
     if (everywhere) p.direct = 1.0f;
     b->voice.lp_a = p.lp_a;
-    b->voice.lp_once = b->is_a3d;
     if (!p.eax4) {
         b->voice.send_lp_a[0] = p.send_lp_a;
         b->voice.send_gain[0] = p.send;

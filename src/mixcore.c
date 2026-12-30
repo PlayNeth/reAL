@@ -1173,7 +1173,7 @@ static void send_mix(send_run *s, const float *m, uint32_t ramp, uint32_t i0, ui
 }
 
 /* the direct path's filter over left and right; `gliding`: this chunk is in the ramp and the coefficient was `was` */
-static void direct_filter(float *L, float *R, uint32_t n, uint32_t i0, uint32_t ramp, int gliding, float was, float a, int once, float s[4])
+static void direct_filter(float *L, float *R, uint32_t n, uint32_t i0, uint32_t ramp, int gliding, float was, float a, float s[4])
 {
     float z0 = s[0], z1 = s[1], w0 = s[2], w1 = s[3];
     if (gliding) {
@@ -1182,8 +1182,6 @@ static void direct_filter(float *L, float *R, uint32_t n, uint32_t i0, uint32_t 
     } else if (a < 0.0f) {
         memset(L, 0, n * sizeof(float)); memset(R, 0, n * sizeof(float));
         z0 = z1 = w0 = w1 = 0.0f;
-    } else if (a < 1.0f && once) {
-        for (uint32_t i = 0; i < n; i++) { z0 += a * (L[i] - z0); z1 += a * (R[i] - z1); L[i] = z0; R[i] = z1; }
     } else if (a < 1.0f) {
         for (uint32_t i = 0; i < n; i++) {
             z0 += a * (L[i] - z0); z1 += a * (R[i] - z1);
@@ -1263,7 +1261,7 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
     const int ns = sends_begin(v, sends, ramp, resume, s);
     const float la = lp_of(v->lp_a);
     /* (one that comes on takes its own at once) */
-    const float lw = resume || v->lp_once || v->lp_was == 0.0f || (gl == 0.0f && (mono || gr == 0.0f)) ? la : v->lp_was;
+    const float lw = resume || v->lp_was == 0.0f || (gl == 0.0f && (mono || gr == 0.0f)) ? la : v->lp_was;
     if (resume) resume_filter(v, kt, step, end, nframes, la, v->lp_z);
 
     /* declick a position jump: crossfade from the old position over ~5 ms */
@@ -1292,7 +1290,7 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
         int joint = 0;                  /* the sends filtered with the direct path */
 #ifdef MIX_SSE2
 #define STEADY(j) (s[j].a > 0.0f && s[j].a < 1.0f && !(in_ramp && s[j].was != s[j].a))
-        if (la > 0.0f && la < 1.0f && !gliding && ns && STEADY(0) && !v->lp_once) {
+        if (la > 0.0f && la < 1.0f && !gliding && ns && STEADY(0)) {
             float f[2][MIXCHUNK], *z = v->lp_z;
             const int two = ns > 1 && STEADY(1);
             float st[8] = { z[0], z[1], s[0].z, two ? s[1].z : 0.0f, z[2], z[3], s[0].w, two ? s[1].w : 0.0f };
@@ -1308,7 +1306,7 @@ static int mix_inner(rl_voice *v, float *out, uint32_t ostride, float *mono, flo
 #undef STEADY
 #endif
         for (int j = joint; j < ns; j++) send_mix(&s[j], M, ramp, i0, n, X, G);
-        if (!joint) direct_filter(L, R, n, i0, ramp, gliding, lw, la, v->lp_once, v->lp_z);
+        if (!joint) direct_filter(L, R, n, i0, ramp, gliding, lw, la, v->lp_z);
 
         float cl, cr;
         const float *vl = gain_of(G, &gl, dl, tl, ramp, i0, n, &cl), *vr = gain_of(G2, &gr, dr, tr, ramp, i0, n, &cr);

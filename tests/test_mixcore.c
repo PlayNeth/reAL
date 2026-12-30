@@ -691,7 +691,7 @@ static void test_eax_way(void)
     }
 }
 
-/* A3D's damping is one pole (lp_once); a source of more than two channels that isn't positioned has each of them damped;
+/* a source of more than two channels that isn't positioned has each of them damped;
  * and one played in mono plays the mean of them, or (mono3d 2: ALchemy) the first */
 static void test_damping_kinds(void)
 {
@@ -712,18 +712,19 @@ static void test_damping_kinds(void)
         for (int i = 0; i < N; i++) { z += 0.2f * (src[4 * i + c] - z); w += 0.2f * (z - w); worst = fmax(worst, fabs(out[4 * i + c] - w)); }
     }
     CHECK(worst < 1e-6);
-    v.mc_on = 0; v.lp_once = 1;
+    v.mc_on = 0;
     for (int k = 0; k < 2; k++) {
         v.mono3d = 1 + k; v.pos = 0; v.playing = 0;
         rl_voice_start(&v);
         memset(got[k], 0, sizeof(got[k]));
         rl_voice_mix(&v, got[k], NULL, N, 48000, NULL);
-        float z = 0;
+        float z = 0, w = 0;
         worst = 0;
         for (int i = 0; i < N; i++) {
             const float *x = src + 4 * i;
             z += 0.2f * ((k ? x[0] : (x[0] + x[1] + x[2] + x[3]) / 4) - z);
-            worst = fmax(worst, fmax(fabs(got[k][2 * i] - z), fabs(got[k][2 * i + 1] - z)));
+            w += 0.2f * (z - w);
+            worst = fmax(worst, fmax(fabs(got[k][2 * i] - w), fabs(got[k][2 * i + 1] - w)));
         }
         CHECK(worst < 1e-6);
     }
@@ -731,7 +732,7 @@ static void test_damping_kinds(void)
     static float send[N];
     float *sb[RL_SENDS] = { send };
     for (int i = 0; i < N * 4; i++) src[i] = 0.5f;
-    v.lp_once = 0; v.mono3d = 1; v.send_gain[0] = 1.0f;
+    v.mono3d = 1; v.send_gain[0] = 1.0f;
     for (int mc = 0; mc < 2; mc++) {
         v.mc_on = mc; v.playing = 0; v.lp_a = v.send_lp_a[0] = 1.0f;
         rl_voice_start(&v);

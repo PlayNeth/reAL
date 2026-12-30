@@ -157,6 +157,13 @@ static void distance(const a3d_root *r, const a3d_source *s, float d, float *gai
     *gain = s->dmin / ((d - s->dmin) * k + s->dmin);
     *hf = 1.0f - (d - s->dmin) * k / (17.0f * s->dmin + d);
 }
+/* The low-pass for high frequencies less by `alpha`: Aureal's cards have one pole, twice, at this place (measured with
+ * Aureal's driver, 3.2 and 2.25: 28 distances and Eqs, to 0.002; tools/a3d-kit).  Up to 3.3.1 it was alpha itself, once:
+ * at 32 away 4 kHz came 14 dB too loud.  An echo is damped the same way within what the emulated card can tell.
+ * alpha is 0 to 0.99; from about 0.985 on the card's own numbers have nothing left and the sound is gone: with the fixes
+ * it stays, very dull */
+static float pole(float alpha) { return alpha * (2.2741f + alpha * (-2.0736f + alpha * 0.7995f)); }
+
 static float clamp01(float x) { return x > 0.0f ? x < 1.0f ? x : 1.0f : 0.0f; }     /* (NaN: 0) */
 
 /* A polygon sends back what reaches it as if the sound were behind it, as far away on the other side: a mirror image of
@@ -325,10 +332,11 @@ static void reflect(a3d_root *r, a3d_source *s, const a3d_ears *l, const float *
         t->delay = late > 0.0f ? late < r->max_delay ? late : r->max_delay : 0.0f;
         t->gain = new[j] && !g_cfg.fixes ? 0.0f : m->gain * (float)g_cfg.a3d_reflections * 0.01f;
         t->hold = g_cfg.fixes ? 0.033f * (float)(r->refl_every < 15 ? r->refl_every : 15) : 0.0f;
-        t->alpha = 1.0f - m->hf < 0.99f ? 1.0f - m->hf : 0.99f;
+        const float alpha = 1.0f - m->hf < 0.99f ? 1.0f - m->hf : 0.99f;
+        t->pole = pole(alpha);
         t->on = 1;
         LOG_TRACE("A3D: reflection %d%s: tag %lu, %.2f away at %.1f %.1f, %.2f ms late, gain %.4f, damping %.4f", j, new[j] ? " new" : "",
-                  (unsigned long)m->tag, m->d, t->az, t->el, t->delay * 1000.0f, t->gain, t->alpha);
+                  (unsigned long)m->tag, m->d, t->az, t->el, t->delay * 1000.0f, t->gain, alpha);
     }
 }
 
@@ -368,7 +376,8 @@ static void source_give(a3d_root *r, a3d_source *s, const float *at, BOOL flat, 
     rl_buffer *b = rl_buffer_from_iface(s->buf);
     if (!b) return;
     rl_device *dev = rl_buffer_lock(b);
-    b->a3d_alpha = alpha;
+    b->a3d_pole = pole(alpha);
+    if (b->a3d_pole > 0.992f && !g_cfg.fixes) b->a3d_pole = 1.0f;
     b->a3d_metre = 1.0f / r->units;
     /* (a sound played again once over: what still sounds of the last time goes on by itself) */
     if (s->play == P_PENDING && !b->voice.playing && g_cfg.fixes) rl_device_echo_drop(dev, b);

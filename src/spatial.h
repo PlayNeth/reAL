@@ -67,5 +67,7 @@ void rl_spatial_direction(const rl_listener3d *l, const rl_source3d *s, float *a
  * direction (azimuth 0..360, + right; elevation, degrees): ALchemy's, or Windows' (windows: DirectMusic's sink
  * buffers, Microsoft's DirectSound under ALchemy too); pan[0] left, pan[1] right */
 void rl_spatial_stereo_pan(float az, float el, int windows, float pan[2]);
+/* an echo's of A3D: as loud as such a source from ahead, softer from the sides, more so in the ear away from it */
+void rl_spatial_echo_pan(float az, float el, float pan[2]);
 
 #endif

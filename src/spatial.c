@@ -240,3 +240,23 @@ float rl_spatial_distance(const rl_listener3d *l, const rl_source3d *s)
     if (s->mode == RL_DS3DMODE_HEADRELATIVE) return len(s->pos);
     return len(sub(s->pos, l->pos));
 }
+
+/* What Aureal's driver gives an echo of a wall in every 15 degrees from ahead to the side, in dB for the ear there and the
+ * other one, against one from ahead; behind as ahead.  Above and below 0.027 dB less a degree.  (Measured in headphone mode,
+ * 22 directions, with steps of about half a dB: tools/a3d-kit.  It gives them no HRTF.)  Straight up there is no side */
+void rl_spatial_echo_pan(float az, float el, float pan[2])
+{
+    static const float near_[8] = { 0.0f, -0.5f, -0.9f, -1.3f, -1.9f, -2.7f, -3.7f, -3.7f },
+                       far_[8] = { 0.0f, -1.0f, -2.0f, -3.2f, -5.0f, -7.8f, -12.3f, -12.3f };
+    float ahead[2], a = fmodf(az, 360.0f), up = fabsf(el) < 90.0f ? fabsf(el) : 90.0f;
+    rl_spatial_stereo_pan(0.0f, 0.0f, 0, ahead);
+    if (a < 0.0f) a += 360.0f;
+    const int left = a > 180.0f;
+    if (left) a = 360.0f - a;
+    if (a > 90.0f) a = 180.0f - a;
+    const float at = a / 15.0f, side = up > 75.0f ? (90.0f - up) / 15.0f : 1.0f;
+    const int k = at >= 6.0f ? 6 : at > 0.0f ? (int)at : 0;
+    const float t = at - (float)k, n = near_[k] + t * (near_[k + 1] - near_[k]), f = far_[k] + t * (far_[k + 1] - far_[k]);
+    pan[left ? 0 : 1] = ahead[0] * powf(10.0f, (n * side - 0.027f * up) * 0.05f);
+    pan[left ? 1 : 0] = ahead[0] * powf(10.0f, (f * side - 0.027f * up) * 0.05f);
+}

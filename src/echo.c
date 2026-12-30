@@ -121,14 +121,15 @@ static void ray_make(rl_echo_ray *r, const rl_echo_to *t, const rl_echo_out *o, 
     if (!t->on || !(t->gain > 0.0f) || !rl_finite(t->az) || !rl_finite(t->el)) return;
     const float s = t->delay > 0.0f ? t->delay < RL_ECHO_MAX_S ? t->delay : RL_ECHO_MAX_S : 0.0f;
     r->delay = (uint32_t)lrintf(s * (float)o->rate);
-    if (t->alpha > 0.0f) r->a = 1.0f - powf(t->alpha < 0.99f ? t->alpha : 0.99f, 48000.0f / (float)o->rate);
+    if (t->pole > 0.0f) r->a = 1.0f - powf(t->pole < 0.999f ? t->pole : 0.999f, 48000.0f / (float)o->rate);
     if (o->set) { r->n = 1; r->to[0] = (uint8_t)rl_echo_dir(t->az, t->el); r->w[0] = t->gain; return; }
     float pan[2];
-    rl_spatial_stereo_pan(t->az, t->el, 0, pan);
     if (o->lay.n <= 2) {
+        rl_spatial_echo_pan(t->az, t->el, pan);
         for (uint32_t c = 0; c < o->lay.n; c++) { r->to[r->n] = (uint8_t)c; r->w[r->n++] = t->gain * pan[c]; }
         return;
     }
+    rl_spatial_stereo_pan(t->az, t->el, 0, pan);
     /* as a 3D buffer (route_speakers in buffer.c): the pair, panned, ahead and behind, the rest as it is */
     float g[12];
     const float az = t->az > 180.0f ? t->az - 360.0f : t->az;
@@ -195,7 +196,7 @@ int rl_echo_feed(rl_echo *e, const rl_echo_out *o, const float *in)
         e->silent = was > 0x7fffffffu - n ? 0x7fffffffu : was + n;
         if (was >= need + e->rate / 20) {       /* nothing left to hear: a longer delay must not find older sound */
             if (e->ring && was < 0x40000000u) { memset(e->ring, 0, e->size * sizeof(float)); e->silent = 0x40000000u; }
-            for (int k = 0; k < RL_ECHOES; k++) e->e[k].cur.z = e->e[k].nxt.z = 0.0f;
+            for (int k = 0; k < RL_ECHOES; k++) e->e[k].cur.z = e->e[k].cur.z2 = e->e[k].nxt.z = e->e[k].nxt.z2 = 0.0f;
         }
     }
     if (e->size < need) {
@@ -224,9 +225,9 @@ static void ray_read(const rl_echo *e, const rl_echo_ray *r, const rl_echo_out *
 /* its low-pass */
 static void ray_damp(rl_echo_ray *r, uint32_t n, float *x)
 {
-    float z = r->z;
-    for (uint32_t i = 0; i < n; i++) { z += r->a * (x[i] - z); x[i] = z; }
-    r->z = z;
+    float z = r->z, w = r->z2;
+    for (uint32_t i = 0; i < n; i++) { z += r->a * (x[i] - z); w += r->a * (z - w); x[i] = w; }
+    r->z = z; r->z2 = w;
 }
 int rl_echo_one_by_one;
 #ifdef __SSE2__
@@ -234,22 +235,22 @@ int rl_echo_one_by_one;
 static void ray_damp4(rl_echo_ray *const *r, float *const *x, uint32_t m, uint32_t n)
 {
     const uint32_t c = m > 2 ? 2 : 0, d = m > 3 ? 3 : 0;        /* (a place left over does the first one's work again) */
-    float *x0 = x[0], *x1 = x[1], *x2 = x[c], *x3 = x[d], end[4];
-    __m128 z = _mm_setr_ps(r[0]->z, r[1]->z, r[c]->z, r[d]->z);
+    float *x0 = x[0], *x1 = x[1], *x2 = x[c], *x3 = x[d], ez[4], ew[4];
+    __m128 z = _mm_setr_ps(r[0]->z, r[1]->z, r[c]->z, r[d]->z), w = _mm_setr_ps(r[0]->z2, r[1]->z2, r[c]->z2, r[d]->z2);
     const __m128 a = _mm_setr_ps(r[0]->a, r[1]->a, r[c]->a, r[d]->a);
     uint32_t i = 0;
     for (; i + 4 <= n; i += 4) {
         __m128 v0 = _mm_loadu_ps(x0 + i), v1 = _mm_loadu_ps(x1 + i), v2 = _mm_loadu_ps(x2 + i), v3 = _mm_loadu_ps(x3 + i);
         _MM_TRANSPOSE4_PS(v0, v1, v2, v3);
-        v0 = z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v0, z)));
-        v1 = z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v1, z)));
-        v2 = z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v2, z)));
-        v3 = z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v3, z)));
+        z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v0, z))); v0 = w = _mm_add_ps(w, _mm_mul_ps(a, _mm_sub_ps(z, w)));
+        z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v1, z))); v1 = w = _mm_add_ps(w, _mm_mul_ps(a, _mm_sub_ps(z, w)));
+        z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v2, z))); v2 = w = _mm_add_ps(w, _mm_mul_ps(a, _mm_sub_ps(z, w)));
+        z = _mm_add_ps(z, _mm_mul_ps(a, _mm_sub_ps(v3, z))); v3 = w = _mm_add_ps(w, _mm_mul_ps(a, _mm_sub_ps(z, w)));
         _MM_TRANSPOSE4_PS(v0, v1, v2, v3);
         _mm_storeu_ps(x0 + i, v0); _mm_storeu_ps(x1 + i, v1); _mm_storeu_ps(x2 + i, v2); _mm_storeu_ps(x3 + i, v3);
     }
-    _mm_storeu_ps(end, z);
-    for (uint32_t k = 0; k < m; k++) { r[k]->z = end[k]; ray_damp(r[k], n - i, x[k] + i); }
+    _mm_storeu_ps(ez, z); _mm_storeu_ps(ew, w);
+    for (uint32_t k = 0; k < m; k++) { r[k]->z = ez[k]; r[k]->z2 = ew[k]; ray_damp(r[k], n - i, x[k] + i); }
 }
 #endif
 /* its silence while it is new */
@@ -326,7 +327,7 @@ void rl_echo_run(rl_echo *e, rl_echo_out *o)
                 const int new = !e->e[k].on || !e->e[k].want.on || e->e[k].id != e->e[k].want.id;
                 ray_make(nxt, &e->e[k].want, o, new);
                 if (!e->e[k].on) memset(cur, 0, sizeof(*cur));
-                if (!new) { nxt->z = cur->z; nxt->hold = cur->hold; }
+                if (!new) { nxt->z = cur->z; nxt->z2 = cur->z2; nxt->hold = cur->hold; }
                 e->e[k].id = e->e[k].want.id;
                 if (silent) { *cur = *nxt; e->e[k].on = e->e[k].want.on; }      /* (nothing heard of it: at once) */
                 else if (e->e[k].on && same(cur, nxt)) e->e[k].on = e->e[k].want.on;

@@ -721,7 +721,8 @@ static HRESULT WINAPI root_NewSource(void *p_, DWORD type, void **out)
     s->priority = 0.5f;
     s->dmin = r->units; s->dmax = 5000.0f * r->units;
     s->render = type & 1 ? RM_NATIVE : RM_REFLECT | RM_OCCLUDE;
-    set3(s->front, 0.0f, 0.0f, -1.0f);
+    s->by_ang = TRUE;                           /* (ahead in the game's coordinates: as with Aureal's card; behind up to 3.3.1) */
+    set3(s->front, 0.0f, 0.0f, r->cs_hand ? 1.0f : -1.0f);
     set3(s->up, 0.0f, 1.0f, 0.0f);
     memcpy(s->mat, s_id, sizeof(s_id));
     s->root = r;

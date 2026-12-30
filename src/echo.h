@@ -19,14 +19,14 @@ typedef struct rl_echo_to {
     float    az, el, dist;          /* degrees, clockwise from ahead and up; metres */
     float    delay, gain;           /* seconds after the direct sound; linear */
     float    hold;                  /* seconds it stays silent when it is new (what it would have played then is lost) */
-    float    alpha;                 /* the feedback of a one-pole low-pass at 48 kHz, 0 (none) to 0.99 */
+    float    pole;                  /* the feedback of a one-pole low-pass at 48 kHz, run twice: 0 (none) to 0.999 */
 } rl_echo_to;
 
 /* one echo as played: from the source's past, onto some of the output's buses */
 typedef struct rl_echo_ray {
     uint32_t delay, n;
     uint32_t hold;                  /* frames of silence still to come, and of the fade after them */
-    float    a, z;                  /* the low-pass y += a (x - y), and its y */
+    float    a, z, z2;              /* the low-pass y += a (x - y), and its y: the first time and the second */
     uint8_t  to[RL_MAXOUT];
     float    w[RL_MAXOUT];
 } rl_echo_ray;

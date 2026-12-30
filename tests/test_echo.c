@@ -14,8 +14,8 @@ static int s_fail;
 static uint32_t s_seed = 1;
 static uint32_t rnd(void) { s_seed ^= s_seed << 13; s_seed ^= s_seed >> 17; return s_seed ^= s_seed << 5; }
 
-static void put(rl_echo_to *t, float az, float delay, float gain, float alpha)
-{ static uint32_t id; memset(t, 0, sizeof(*t)); t->on = 1; t->id = ++id; t->az = az; t->dist = 5; t->delay = delay; t->gain = gain; t->alpha = alpha; }
+static void put(rl_echo_to *t, float az, float delay, float gain, float pole)
+{ static uint32_t id; memset(t, 0, sizeof(*t)); t->on = 1; t->id = ++id; t->az = az; t->dist = 5; t->delay = delay; t->gain = gain; t->pole = pole; }
 
 /* `n` frames of `in` (NULL: silence) in periods of at most `most` */
 static void play(rl_echo *e, rl_echo_out *o, const float *in, float *out, uint32_t n, uint32_t most)
@@ -52,11 +52,11 @@ int main(int argc, char **argv)
             if (rnd() % 3 == 0) continue;
             put(&t[k], (float)(rnd() % 360), (rnd() % 20000) / 48000.0f, (rnd() % 100) / 100.0f, k & 1 ? (rnd() % 99) / 100.0f : 0);
             const int d = (int)lrintf(t[k].delay * 48000);
-            float pan[2], z = 0;
-            rl_spatial_stereo_pan(t[k].az, 0, 0, pan);
+            float pan[2], z = 0, w = 0;
+            rl_spatial_echo_pan(t[k].az, 0, pan);
             for (int i = d; i < N; i++) {
-                z += (1.0f - t[k].alpha) * (in[i - d] - z);
-                for (int c = 0; c < 2; c++) ref[2 * i + c] += z * t[k].gain * pan[c];
+                z += (1.0f - t[k].pole) * (in[i - d] - z); w += (1.0f - t[k].pole) * (z - w);
+                for (int c = 0; c < 2; c++) ref[2 * i + c] += w * t[k].gain * pan[c];
             }
         }
         rl_echo_set(e, t);
@@ -191,7 +191,7 @@ int main(int argc, char **argv)
     put(&t[0], 90, 0, 1, 0.81f);
     rl_echo_set(e, t);
     play(e, &o, in, out, 480, 480);
-    CHECK(fabsf(out[2 * 11 + 1] / out[2 * 10 + 1] - 0.9f) < 1e-4f, "damping at 96 kHz: %g", out[2 * 11 + 1] / out[2 * 10 + 1]);
+    CHECK(fabsf(out[2 * 11 + 1] / out[2 * 10 + 1] - 2 * 0.9f) < 1e-4f, "damping at 96 kHz: %g", out[2 * 11 + 1] / out[2 * 10 + 1]);
     /* and it goes on over a change, but not into another echo */
     for (int other = 0; other < 2; other++) {
         for (int i = 0; i < N; i++) in[i] = 1;
