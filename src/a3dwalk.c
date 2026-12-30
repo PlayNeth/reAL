@@ -352,6 +352,7 @@ static void source_give(a3d_root *r, a3d_source *s, const float *at, BOOL flat, 
 {
     float level = gain;
     LONG pan = 0;
+    if (!(s->render & RM_NATIVE) && s->render & RM_MONO) level *= RL_A3D_MONO;
     if (s->render & RM_NATIVE) {                                /* two channels straight through: a level for each */
         const float l = s->pan[0], r2 = s->pan[1], top = l > r2 ? l : r2;
         level *= top;
@@ -401,11 +402,10 @@ static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL du
     float to[3] = { pos[0] - lp[0], pos[1] - lp[1], pos[2] - lp[2] };
     const float d = sqrtf(dot(to, to));
     float dist = 1.0f, deq = 1.0f, cone = 1.0f, dop = 1.0f, occ[2] = { 1.0f, 1.0f };
-    BOOL set_echoes = FALSE;
+    BOOL set_echoes = FALSE, on = s->play != P_IDLE;
     if (!(s->render & RM_NATIVE)) {
         float way[3];                                           /* (the polygons are not relative to the head) */
         for (int k = 0; k < 3; k++) way[k] = rel ? l->right[k] * to[0] + l->up[k] * to[1] + l->front[k] * to[2] * zs : to[k];
-        BOOL on = s->play != P_IDLE;
         if (due && s->play == P_PLAYING && !s->looping) {       /* (over: left as it is) */
             DWORD st = 0;
             IDirectSoundBuffer_GetStatus(s->buf, &st);
@@ -445,10 +445,10 @@ static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL du
     if (inside) deq = 1.0f;
     float alpha = 1.0f - s->eq_curve * (inside && !g_cfg.fixes ? 1.0f : r->eq_curve) * deq * occ[1];
     alpha = alpha > 0.0f ? alpha < 0.99f ? alpha : 0.99f : 0.0f;    /* (NaN: 0) */
-    if (s->render & RM_NATIVE) alpha = 0.0f;                    /* (Eq is for 3D sources only) */
+    if (flat) alpha = 0.0f;                                     /* (Eq is for sources with a direction only) */
     const float gain = s->gain * dist * cone * occ[0] * r->out_gain;
     s->alpha = alpha;
-    s->audibility = gain * 0.5f + (1.0f - alpha) * 0.5f;
+    if (on) s->audibility = gain * 0.5f + (1.0f - alpha) * 0.5f;
 
     float at[3] = { 0.0f, 0.0f, 0.0f };
     if (rel && !inside) set3(at, to[0], to[1], to[2] * zs);

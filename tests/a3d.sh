@@ -88,7 +88,8 @@ run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'
 run gal galaxy > "$T/g"; grep -q 'the sound plays' "$T/g" && grep -qx ok "$T/g"; say galaxy $?
 # what the SDK's manual says: the answers (of the events only whether they come), and how it sounds
-said() { sed '/(tenths/s/ [0-9][0-9]*/ yes/g' "$1"; }
+# (Aureal's own: its a3dapi.dll knows A3D 3.0 as well; the event at 0.6 s is set just as the sound is there)
+said() { tr -d '\r' < "$1" | sed -e '/^the window/d' -e '/^with /d' -e '/^  IA3d5/d' -e '/^  \(and then\|Stop\):/s/ [^ ]* (tenths/ (tenths/' -e '/(tenths/s/ [0-9][0-9]*/ yes/g'; }
 put man 'a3d=true\n'
 run man manual quiet > "$T/g"; said "$T/g" > "$T/a"; said "$here/a3dtest_manual.txt" > "$T/b"
 diff "$T/a" "$T/b" || touch "$T/unmanual"
@@ -112,6 +113,12 @@ if command -v parec >/dev/null && command -v python3 >/dev/null; then
         sleep 2; (cd "$T/sides" && timeout 60 wine a3d1test.exe sides </dev/null >/dev/null 2>&1); sleep 1; kill $rec
         python3 "$here/a3d1_sides.py" "$T/rec" || { echo "(hrtf=$v)"; touch "$T/not1"; }
     done
+fi
+if command -v parecord >/dev/null && command -v python3 >/dev/null; then       # (by the version the game says, as recorded in 86Box)
+    put says 'a3d=true\nfixes=false\n'; cp "$B/a3dstub.dll" "$T/says/a3d.dll"; cp "$B/a3d1test.exe" "$T/says/"
+    parecord -d "$(pactl get-default-sink).monitor" --file-format=wav --format=s16le --rate=48000 --channels=2 --latency-msec=20 "$T/rec.wav" & rec=$!
+    sleep 2; (cd "$T/says" && timeout 150 wine a3d1test.exe manual to:rec9.txt </dev/null >/dev/null 2>&1); sleep 1; kill $rec
+    python3 "$here/a3d1_manual.py" "$T/rec.wav" "$T/says/rec9.txt" || touch "$T/not1"
 fi
 # an ini with a UTF-8 mark, which reAL's winmm.dll reads for itself: the first line counts too
 put mark '\357\273\277a3d=true\n'

@@ -1,4 +1,4 @@
-"""fit.py - A3D's rules out of a recording of the kit's RUN.BAT, RUN2.BAT or RUN3.BAT
+"""fit.py - A3D's rules out of a recording of the kit's RUN.BAT to RUN4.BAT
 
     python3 tools/a3d-kit/fit.py a3d.wav rec3.txt [rec4.txt ...] ["ref=8 ahead, absorb 0.06=0.053"]
 

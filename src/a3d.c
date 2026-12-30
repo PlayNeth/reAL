@@ -37,7 +37,7 @@ G(IID_A3dMaterial,  0xc398e565, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0x
 #define ERR(n) ((HRESULT)(0x80040000u | (n)))
 enum { E_MEMORY = 1, E_OPENFILE = 9, E_CREATEBUF = 10, E_LOCKBUF = 12, E_BADWAVE = 14, E_NODATA = 15, E_STOP = 18, E_NEEDFMT = 19,
        E_NOTSOURCE = 21, E_DUPLICATE = 22, E_NOOUTPUT = 23, E_OUTSIDE = 26, E_NORMAL = 27, E_NOBEGIN = 28, E_BADBEGIN = 29,
-       E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_BOXLATE = 67, E_FMTSET = 68, E_NOTIFY = 70,
+       E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_NOTNATIVE = 66, E_BOXLATE = 67, E_FMTSET = 68, E_NOTIFY = 70,
        E_LISTCLOSED = 72, E_LISTNOTBEGUN = 73, E_CSONCE = 75 };
 
 static const float s_id[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
@@ -358,7 +358,7 @@ static HRESULT WINAPI src_GetStatus(void *p_, LPDWORD st)
     else if (s->play == P_PLAYING && s->buf) {
         DWORD d = 0;
         IDirectSoundBuffer_GetStatus(s->buf, &d);
-        if (d & DSBSTATUS_PLAYING) *st = ST_PLAYING | (d & DSBSTATUS_LOOPING ? ST_LOOPING : 0);
+        if (d & DSBSTATUS_PLAYING) *st = ST_HARDWARE | ST_PLAYING | (d & DSBSTATUS_LOOPING ? ST_LOOPING : 0);
     }
     SE(S_OK);
 }
@@ -431,7 +431,6 @@ static HRESULT WINAPI src_SetMinMaxDistance(void *p_, float mn, float mx, DWORD 
     s->dmin = mn > 0.000001f ? mn : 0.000001f;
     s->dmax = mx > 0.000001f ? mx : 0.000002f;
     s->dmode = mode;
-    s->dist_set = TRUE;
     return NATIVE_OK;
 }
 static HRESULT WINAPI src_GetMinMaxDistance(void *p_, float *mn, float *mx, LPDWORD mode)
@@ -452,27 +451,32 @@ static HRESULT WINAPI src_SetEq(void *p_, float v)
 static HRESULT WINAPI src_GetEq(void *p_, float *v) { if (!v) return E_POINTER; *v = S(p_)->eq; return S_OK; }
 static HRESULT WINAPI src_SetRenderMode(void *p_, DWORD m) { S(p_)->render = m; return S_OK; }
 static HRESULT WINAPI src_GetRenderMode(void *p_, LPDWORD m) { if (!m) return E_POINTER; *m = S(p_)->render; return S_OK; }
-/* of a sound that plays; "if the source is not playing its audibility will be 0.0", and its occlusion factor too (the SDK) */
-static HRESULT src_heard(a3d_source *s, const float *is, float *v)
+/* as last worked out for a sound that played, 1 and 0 before: what Aureal's give, though "if the source is not playing its
+ * audibility will be 0.0" (the SDK) */
+static HRESULT src_heard(const float *is, float *v)
 {
-    DWORD st = 0;
     if (!v) return E_POINTER;
     ENTER();
-    if (s->play == P_PLAYING && s->buf) IDirectSoundBuffer_GetStatus(s->buf, &st);
-    *v = st & DSBSTATUS_PLAYING ? *is : 0.0f;
+    *v = *is;
     LEAVE();
     return S_OK;
 }
-static HRESULT WINAPI src_GetAudibility(void *p_, float *v) { return src_heard(S(p_), &S(p_)->audibility, v); }
+static HRESULT WINAPI src_GetAudibility(void *p_, float *v) { return src_heard(&S(p_)->audibility, v); }
 static HRESULT WINAPI src_GetOcclusionFactor(void *p_, float *v)
 {
     static const float none;
     const BOOL native = (S(p_)->render & RM_NATIVE) != 0;
-    const HRESULT hr = src_heard(S(p_), native ? &none : &S(p_)->occ_factor, v);
+    const HRESULT hr = src_heard(native ? &none : &S(p_)->occ_factor, v);
     return native && SUCCEEDED(hr) ? ERR(E_NATIVE) : hr;
 }
 static HRESULT WINAPI src_SetPanValues(void *p_, DWORD n, float *v)
-{ if (!v) return E_POINTER; for (DWORD k = 0; k < n && k < 2; k++) S(p_)->pan[k] = v[k]; return S_OK; }
+{
+    if (!v) return E_POINTER;
+    if (n > 2) return E_INVALIDARG;
+    if (!(S(p_)->render & RM_NATIVE)) return ERR(E_NOTNATIVE);
+    for (DWORD k = 0; k < n; k++) S(p_)->pan[k] = v[k];
+    return S_OK;
+}
 static HRESULT WINAPI src_GetPanValues(void *p_, DWORD n, float *v)
 { if (!v) return E_POINTER; for (DWORD k = 0; k < n && k < 2; k++) v[k] = S(p_)->pan[k]; return S_OK; }
 /* an event for a place in the sound (the last one given for it; none: taken away), or for its end or Stop (0xffffffff) */
@@ -551,12 +555,12 @@ static HRESULT WINAPI mat_Load(void *p_, LPSTR f) { (void)p_; (void)f; return ER
 static HRESULT WINAPI mat_Save(void *p_, LPSTR f) { (void)p_; (void)f; return ERR(E_UNIMPL); }
 static HRESULT WINAPI mat_UnSerialize(void *p_, LPVOID d, UINT n) { (void)p_; (void)d; (void)n; return ERR(E_UNIMPL); }
 static HRESULT WINAPI mat_Serialize(void *p_, LPVOID *d, UINT *n) { (void)p_; (void)d; (void)n; return ERR(E_UNIMPL); }
-static HRESULT mat_new(const a3d_material *from, void **out);
-static HRESULT WINAPI mat_Duplicate(void *p_, void **out) { return out ? mat_new(M(p_), out) : E_POINTER; }
+static HRESULT mat_new(void **out);
+static HRESULT WINAPI mat_Duplicate(void *p_, void **out) { (void)p_; if (out) *out = NULL; return ERR(E_UNIMPL); }
 static HRESULT WINAPI mat_SetNameID(void *p_, LPSTR n) { if (!n) return E_POINTER; lstrcpynA(M(p_)->name, n, 64); return S_OK; }
 static HRESULT WINAPI mat_GetNameID(void *p_, LPSTR n, INT c) { if (!n || c < 1) return E_POINTER; lstrcpynA(n, M(p_)->name, c); return S_OK; }
-static HRESULT WINAPI mat_SelectPreset(void *p_, DWORD k) { (void)p_; (void)k; return S_OK; }
-static HRESULT WINAPI mat_GetClosestPreset(void *p_, LPDWORD k) { (void)p_; if (!k) return E_POINTER; *k = 0; return S_OK; }
+static HRESULT WINAPI mat_SelectPreset(void *p_, DWORD k) { (void)p_; (void)k; return ERR(E_UNIMPL); }
+static HRESULT WINAPI mat_GetClosestPreset(void *p_, LPDWORD k) { (void)p_; if (!k) return E_POINTER; *k = 0xffffffff; return ERR(E_UNIMPL); }
 #define PAIR(NAME, FIELD) \
 static HRESULT WINAPI mat_Set##NAME(void *p_, float g, float h) \
 { if (!(g >= 0.0f && g <= 1.0f && h >= 0.0f && h <= 1.0f)) return E_INVALIDARG; M(p_)->FIELD[0] = g; M(p_)->FIELD[1] = h; M(p_)->FIELD##_hf = eq_curve(h); return S_OK; } \
@@ -570,13 +574,12 @@ static const void *const mat_vtbl[] = {
     (void *)mat_GetNameID, (void *)mat_SelectPreset, (void *)mat_GetClosestPreset, (void *)mat_SetReflectance,
     (void *)mat_GetReflectance, (void *)mat_SetTransmittance, (void *)mat_GetTransmittance,
 };
-static HRESULT mat_new(const a3d_material *from, void **out)
+static HRESULT mat_new(void **out)
 {
     a3d_material *m = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*m));
     *out = m;
     if (!m) return E_OUTOFMEMORY;
-    if (from) *m = *from;
-    else m->refl[0] = m->refl_hf = 1.0f;        /* (all of the sound back, none of it through; the getter's 0 is not so) */
+    m->refl[0] = m->refl_hf = 1.0f;        /* (all of the sound back, none of it through; the getter's 0 is not so) */
     m->vtbl = &mat_vtbl;
     m->ref = 1;
     return S_OK;
@@ -719,8 +722,8 @@ static HRESULT WINAPI root_GetOutputMode(void *p_, LPDWORD a, LPDWORD b, LPDWORD
 { if (!a || !b || !c) return E_POINTER; READY; *a = 2; *b = 1; *c = 2; return S_OK; }
 static HRESULT WINAPI root_SetResourceManagerMode(void *p_, DWORD m) { READY; (void)m; return ERR(E_UNIMPL); }
 static HRESULT WINAPI root_GetResourceManagerMode(void *p_, LPDWORD m) { READY; if (!m) return E_POINTER; return ERR(E_UNIMPL); }
-static HRESULT WINAPI root_SetHFAbsorbFactor(void *p_, float f) { R(p_)->hf = f; return S_OK; }
-static HRESULT WINAPI root_GetHFAbsorbFactor(void *p_, float *f) { if (!f) return E_POINTER; *f = R(p_)->hf; return S_OK; }
+static HRESULT WINAPI root_SetHFAbsorbFactor(void *p_, float f) { (void)p_; (void)f; return ERR(E_UNIMPL); }
+static HRESULT WINAPI root_GetHFAbsorbFactor(void *p_, float *f) { (void)p_; return f ? ERR(E_UNIMPL) : E_POINTER; }
 static HRESULT WINAPI root_RegisterVersion(void *p_, DWORD v) { READY; (void)v; return S_OK; }
 typedef struct { DWORD dwSize, dwFlags, r1, r2, dwOutputChannels, dwMinSampleRate, dwMaxSampleRate, dwMax2DBuffers, dwMax3DBuffers; } caps_hw;
 typedef struct { DWORD dwSize, dwVersion, dwFlags, r1, r2, dwOutputChannels, dwMinSampleRate, dwMaxSampleRate, dwMax2DBuffers, dwMax3DBuffers; } caps_sw;
@@ -806,7 +809,8 @@ static HRESULT WINAPI root_NewSource(void *p_, DWORD type, void **out)
     s->gain = s->pitch = s->doppler = s->dscale = s->eq = s->eq_curve = s->rdelay = s->rgain = s->pan[0] = s->pan[1] = s->cone_gain = 1.0f;
     s->occ[0] = s->occ[1] = s->occ_to[0] = s->occ_to[1] = 1.0f;
     s->priority = 0.5f;
-    s->dmin = r->units; s->dmax = 5000.0f * r->units;
+    s->dmin = 1.0f; s->dmax = 5000.0f;          /* (in whatever unit there is) */
+    s->audibility = 1.0f;
     s->render = type & 1 ? RM_NATIVE : RM_REFLECT | RM_OCCLUDE;
     s->by_ang = TRUE;                           /* (ahead in the game's coordinates: as with Aureal's card; behind up to 3.3.1) */
     set3(s->front, 0.0f, 0.0f, r->cs_hand ? 1.0f : -1.0f);
@@ -870,20 +874,10 @@ static HRESULT WINAPI root_GetCoordinateSystem(void *p_, LPDWORD c) { if (!c) re
 NUM(root, a3d_root, MaxReflectionDelayTime, max_delay, 0.0f, BIG, S_OK)
 NUM(root, a3d_root, OutputGain, out_gain, 0.0f, 1.0f, S_OK)
 NUM(root, a3d_root, RMPriorityBias, bias, 0.0f, 1.0f, S_OK)
-static HRESULT WINAPI root_SetUnitsPerMeter(void *p_, float v)
-{
-    a3d_root *r = R(p_);
-    if (!(v >= 1e-30f && v <= BIG)) return E_INVALIDARG;
-    ENTER();
-    r->units = v;
-    for (a3d_source *s = r->sources; s; s = s->next) if (!s->dist_set) { s->dmin = v; s->dmax = 5000.0f * v; }
-    LEAVE();
-    return S_OK;
-}
-static HRESULT WINAPI root_GetUnitsPerMeter(void *p_, float *v) { if (!v) return E_POINTER; *v = R(p_)->units; return S_OK; }
+NUM(root, a3d_root, UnitsPerMeter, units, 1e-30f, BIG, S_OK)
 NUM(root, a3d_root, DopplerScale, doppler, 0.0f, BIG, S_OK)
 NUM(root, a3d_root, DistanceModelScale, dscale, 0.0f, BIG, S_OK)
-static HRESULT WINAPI root_SetNumFallbackSources(void *p_, DWORD n) { READY; R(p_)->fallback = n; return S_OK; }
+static HRESULT WINAPI root_SetNumFallbackSources(void *p_, DWORD n) { READY; if (n > 64) return E_INVALIDARG; /* (65 is refused) */ R(p_)->fallback = n; return S_OK; }
 static HRESULT WINAPI root_GetNumFallbackSources(void *p_, LPDWORD n) { if (!n) return E_POINTER; READY; *n = R(p_)->fallback; return S_OK; }
 static HRESULT WINAPI root_DisableViewer(void *p_) { (void)p_; return S_OK; }
 static HRESULT WINAPI root_SetEq(void *p_, float v)
@@ -1011,7 +1005,7 @@ static HRESULT WINAPI geom_Tag(void *p_, DWORD t) { RG(p_)->tag = t; return S_OK
 static HRESULT WINAPI geom_SetOpeningFactorf(void *p_, float v) { RG(p_)->opening = v; RG(p_)->open_at = NULL; return S_OK; }
 static HRESULT WINAPI geom_SetOpeningFactorfv(void *p_, float *v)      /* (the game's own float, read as it is at each Flush) */
 { if (!v) return E_POINTER; RG(p_)->open_at = v; return S_OK; }
-static HRESULT WINAPI geom_NewMaterial(void *p_, void **out) { (void)p_; return out ? mat_new(NULL, out) : E_POINTER; }
+static HRESULT WINAPI geom_NewMaterial(void *p_, void **out) { (void)p_; return out ? mat_new(out) : E_POINTER; }
 static HRESULT WINAPI geom_BindMaterial(void *p_, void *m)     /* (its values as they are now, not the object; NULL is a fault in Aureal's) */
 {
     a3d_root *r = RG(p_);
@@ -1094,7 +1088,8 @@ HRESULT rl_a3d_create(REFIID iid, void **out)
     r->vtbl = &root_vtbl; r->vtbl_lst = &lst_vtbl; r->vtbl_geom = &geom_vtbl;
     r->ref = 1;
     InitOnceExecuteOnce(&s_once, init_lock, NULL, NULL);
-    r->out_gain = r->units = r->doppler = r->dscale = r->eq = r->eq_curve = r->hf = r->gscale = r->dlscale = 1.0f;
+    r->fallback = 12;
+    r->out_gain = r->units = r->doppler = r->dscale = r->eq = r->eq_curve = r->gscale = r->dlscale = 1.0f;
     r->max_delay = 0.3f; r->bias = 0.5f; r->bloat = 1.0f; r->refl_every = 2; r->occl_every = 1; r->coop = 1;
     r->rmode = F_REFLECT | F_OCCLUDE;
     r->bound[0] = r->bound[1] = r->first[0] = r->first[1] = r->walked[0] = r->walked[1] = 1.0f;     /* (nothing goes through) */

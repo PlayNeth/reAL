@@ -161,7 +161,7 @@ static const char *hr_name(DWORD hr, BOOL mm)
         { DSERR_BUFFERLOST, "buffer lost" }, { DSERR_INVALIDPARAM, "invalid parameter" }, { DSERR_INVALIDCALL, "invalid call" }, { DSERR_OUTOFMEMORY, "out of memory" },
         { DSERR_NODRIVER, "no driver" }, { DSERR_BADFORMAT, "bad format" }, { DSERR_CONTROLUNAVAIL, "control not available" }, { DSERR_UNINITIALIZED, "not initialised" },
         { DSERR_GENERIC, "generic failure" }, { DSERR_PRIOLEVELNEEDED, "priority level needed" }, { DSERR_UNSUPPORTED, "not supported" }, { E_NOINTERFACE, "no such interface" },
-        { E_POINTER, "bad pointer" }, { REGDB_E_CLASSNOTREG, "class not registered" }, { DSERR_ALLOCATED, "already in use" }, { 0x80040041, "not while the source is native" }, { DMUS_E_LOADER_OBJECTNOTFOUND, "the loader has let go of it" }, { E_UNEXPECTED, "unexpected" } };
+        { E_POINTER, "bad pointer" }, { REGDB_E_CLASSNOTREG, "class not registered" }, { DSERR_ALLOCATED, "already in use" }, { 0x80040041, "not while the source is native" }, { 0x80040042, "only while the source is native" }, { DMUS_E_LOADER_OBJECTNOTFOUND, "the loader has let go of it" }, { E_UNEXPECTED, "unexpected" } };
     static const char *const m[] = { "", "error", "bad device", "not enabled", "already in use", "invalid handle", "no driver", "out of memory", "not supported", "bad error number", "invalid flag", "invalid parameter" };
     if (mm) return hr < 12 ? m[hr] : hr == WAVERR_BADFORMAT ? "bad format" : hr == WAVERR_STILLPLAYING ? "still playing" : hr == WAVERR_UNPREPARED ? "not prepared" : hr == MIDIERR_STILLPLAYING ? "still playing" : "?";
     for (int i = 0; i < (int)(sizeof(k) / sizeof(k[0])); i++) if (k[i].hr == hr) return k[i].n;
@@ -1021,6 +1021,7 @@ enum { LIST_Begin = 3, LIST_End, LIST_Call };
 #define A3(o, m, ...)       A3E(o, m, S_OK, ##__VA_ARGS__)
 #define A3E(o, m, may, ...) CE(#m, may, call_raw(o, m, sizeof((arg[]){ D(0), ##__VA_ARGS__ }) / sizeof(arg) - 1, (arg[]){ D(0), ##__VA_ARGS__ } + 1))
 #define NATIVE 0x80040041u                  /* what a source's 3D calls answer while it is native */
+#define NOT_NATIVE 0x80040042u              /* and its pan while it is not */
 enum { SOURCES = 24, LISTS = 4 };
 static void *volatile s_give[32];           /* for the other thread to let go of */
 static void give(thr *t, void *o) { void *old = InterlockedExchangePointer((void *volatile *)&s_give[rn(t, 32)], o); LET(old); }
@@ -1090,7 +1091,7 @@ static void a3d_two(thr *t)
                 case 5: A3(s[n], SRC_SetPitch, F(rf(t, 0.25f, 4))); break;
                 case 6: A3E(s[n], SRC_SetEq, NATIVE, F(v[0])); break;
                 case 7: A3(s[n], SRC_GetStatus, P(&st)); A3E(s[n], SRC_GetOcclusionFactor, NATIVE, P(&o)); A3(s[n], SRC_GetAudibility, P(&o)); break;
-                case 8: A3(s[n], SRC_SetPanValues, D(2), P(v)); break;
+                case 8: A3E(s[n], SRC_SetPanValues, NOT_NATIVE, D(2), P(v)); break;
                 case 9: A3E(s[n], SRC_SetCone, NATIVE, F(v[0] * 60), F(60 + v[1] * 120), F(v[0])); break;
                 case 10: if (ONE_IN(t, 2)) A3(s[n], SRC_ClearWaveEvents); else A3(s[n], SRC_SetWaveEvent, D(rn(t, 1000) * 2), P(ev)); break;
                 case 11: A3(s[n], SRC_Rewind); break;

@@ -96,7 +96,7 @@
 -- a dull root, a dull source
   0: tag 0, 16.28 away at 280.6 0.0, 33.12 ms late, gain 0.0307, damping 0.8906
 made 00000000
-status 1, 0, 0
+status 10001, 0, 0
 released 0
 done
 == fixes=false
@@ -190,6 +190,6 @@ done
 -- a dull root, a dull source
   0: tag 0, 16.28 away at 280.6 0.0, 33.12 ms late, gain 0.0307, damping 0.7679
 made 00000000
-status 1, 0, 0
+status 10001, 0, 0
 released 0
 done

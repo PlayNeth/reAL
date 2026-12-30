@@ -67,7 +67,15 @@ static HRESULT WINAPI one_SetHFAbsorbFactor(void *p, float f)
     return S_OK;
 }
 static HRESULT WINAPI one_GetHFAbsorbFactor(void *p, float *f) { (void)p; if (!f) return E_INVALIDARG; *f = s_absorb; return S_OK; }
-static HRESULT WINAPI one_RegisterVersion(void *p, DWORD v) { (void)p; LOG_CALL("A3D 1: version %lu", v); return v == 10 || v == 12 ? S_OK : E_INVALIDARG; }
+/* (a game that never says is taken for an older one: rl_a3d1_old) */
+static HRESULT WINAPI one_RegisterVersion(void *p, DWORD v)
+{
+    LOG_CALL("A3D 1: version %lu", v);
+    if (v != 10 && v != 12) return E_INVALIDARG;
+    DS(p)->a3d1.version = v;
+    return S_OK;
+}
+BOOL rl_a3d1_old(const rl_buffer *b) { return b->is_a3d1 && (!b->owner || !b->owner->a3d1.version); }
 /* the caps as Aureal's gives them: the size and, for its software, the version, 13; the rest 0 */
 static HRESULT caps(LPDWORD c, DWORD size, DWORD version)
 {

@@ -8,7 +8,8 @@ for l in out.splitlines(): got.setdefault(l[:56].strip(), l[56:])
 want = {"facing away, a cone of 60 90 0.1": (-20, 0, 0), "facing away, a cone of 0 0 0.1": (0, 0, 0), "8 to the right": (-19.4, 0.492, 6.1),
         "native from 3D": (5.5, 0, 0), "native from 3D, Eq 0.3": (5.5, 0, 0), "native from 3D, all of it Eq 0.3": (5.5, 0, 0), "native from 3D, pan 1 0.5": (5.5, 0, -6.1),
         "3D again, 8 to the right": (-19.4, 0.492, 6.1), "made native, 8 to the right": (5.5, 0, 0), "3D from native, 8 to the right": (-19.4, 0.492, 6.1),
-        "stereo, only its left, 1 ahead": (-6, 0, 0), "8 to the right, 10 to the metre": (-1.3, 0, 6.1)}
+        "stereo, only its left, 1 ahead": (-6, 0, 0), "8 to the right, 10 to the metre": (-19.4, 0.492, 6.1),
+        "mono, 8 to the right": (2, 0, 0), "mono, 8 to the right, Eq 0.3": (2, 0, 0), "mono, 8 to the right, all of it Eq 0.3": (2, 0, 0)}
 bad = 0
 for n, w in want.items():
     v = [float(x) for x in re.findall(r"-?\d+\.\d+", got.get(n, ""))]

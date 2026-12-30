@@ -6,7 +6,7 @@
 
 enum { F_REFLECT = 2, F_DIRECT = 8, F_OCCLUDE = 0x40 };                 /* features */
 enum { RM_MONO = 1, RM_REFLECT = 4, RM_OCCLUDE = 8, RM_NATIVE = 0x20 }; /* a source's render mode */
-enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_WAITING = 0x1000 };         /* (8, reflections still sounding, is IA3d5's) */
+enum { ST_PLAYING = 1, ST_LOOPING = 4, ST_WAITING = 0x1000, ST_HARDWARE = 0x10000 };  /* (8, reflections still sounding, is IA3d5's) */
 enum { P_IDLE, P_PENDING, P_PLAYING };
 
 typedef struct a3d_root a3d_root;
@@ -57,7 +57,6 @@ struct a3d_source {
     DWORD set_rate;             /* what the buffer was last given */
     LONG set_vol, set_pan;
     BOOL by_ang;                /* the orientation was given as angles */
-    BOOL dist_set;              /* SetMinMaxDistance called: the default is 1 and 5000 m in whatever unit there is */
     BOOL flat_only;             /* no buffer of the other kind to be had for this sound */
     DSBPOSITIONNOTIFY *marks;   /* SetWaveEvent's */
     DWORD n_marks;
@@ -82,7 +81,7 @@ struct a3d_root {
     int version;                /* the newest interface asked for: 3 or 4 */
     DWORD features, coop, cs_hand;
     BOOL cs_set;
-    float out_gain, units, doppler, dscale, eq, eq_curve, max_delay, bias, hf;
+    float out_gain, units, doppler, dscale, eq, eq_curve, max_delay, bias;
     DWORD fallback;
     /* the listener, within its matrix */
     float lpos[3], lvel[3], lfront[3], lup[3], lang[3], lmat[16];

@@ -34,7 +34,7 @@ static float cone_gain(const rl_source3d *s, const double *from, double d)      
     return lo + (float)(a - i) * (hi - lo);
 }
 
-void rl_a3d1_place(const rl_listener3d *l, const rl_source3d *s, float absorb, rl_a3d1_at *o)
+void rl_a3d1_place(const rl_listener3d *l, const rl_source3d *s, float absorb, int old, rl_a3d1_at *o)
 {
     const double k = l->distance_factor;
     o->ear[0] = o->ear[1] = 1.0f; o->pole = 0.0f; o->flat = 1;
@@ -52,7 +52,7 @@ void rl_a3d1_place(const rl_listener3d *l, const rl_source3d *s, float absorb, r
     if (!(d >= 0.0254)) return;                         /* within the head (or no number): neither near nor far, nor to a side */
     o->flat = 0;
 
-    const double min = s->min_dist * k > 1e-4 ? s->min_dist * k : 1e-4, max = s->max_dist * k;
+    const double m = s->min_dist * s->a3d1_unit * k, min = m > 1e-4 ? m : 1e-4, max = s->max_dist * k;
     /* 1 / distance to the power the rolloff gives: 1 at 1, down to a half towards 0, up to 1.5 at 10.  At 0 none */
     const double roll = l->rolloff_factor, e = roll == 0.0 ? 0.0 : roll < 1.0 ? 0.5 + 0.5 * roll : 1.0 + (roll - 1.0) * (14.222229 / 256.0);
     for (int i = 0; i < 2; i++) {
@@ -64,7 +64,9 @@ void rl_a3d1_place(const rl_listener3d *l, const rl_source3d *s, float absorb, r
     }
     const double x = (d > max ? max : d) - min, f = absorb;
     if (x > 0.0 && f > 0.0) {
-        const double a = x / (min * (17.0 / f + 1.0) + x);
+        /* 17 minimum distances, for a game that says which version it was made for.  For one that does not, 17 of its units,
+         * whatever the minimum (measured both ways, 5 minimums and distances, to 0.001) */
+        const double a = x / ((old ? k : min) * 17.0 / f + min + x);
         o->pole = rl_a3d_pole(a < 0.99 ? (float)a : 0.99f);     /* (as 2.0's: a3dwalk.c) */
     }
 }

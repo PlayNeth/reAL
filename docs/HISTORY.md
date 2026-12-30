@@ -722,13 +722,18 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
 
 Aureal's own manuals, headers and sample programs for A3D 1.2, 2.0 and 3.0 (github.com/sigmaco/a3d-sdk; none of it is in this
 repository). reAL's interfaces, identifiers and constants are those of the headers. All its 1.2 and 2.0 samples play. What the 2.0
-manual says and reAL did not do, now does; `a3dtest.exe manual` tries each, `tests/a3dtest_manual.txt` has the answers:
+manual says and reAL did not do, now does. `a3dtest.exe manual` tries each, and Aureal's own DLL was asked the same (the kit's
+RUN4.BAT; `tests/a3dtest_manual.txt` has its answers). Where it does not do what its manual says, reAL does as the DLL:
 - An outer cone angle of 0 is no cone. Such a source was as quiet as outside its cone wherever it was, silent with a gain of 0.
 - A source goes from 3D to native and back while it plays: one loaded as native had no direction once made 3D. It gets another
   buffer at the next Flush, on the same data: a Lock held meanwhile and a copy of the source go on with it.
 - SetWaveEvent: events at places in a sound, at its end and at Stop. It answered "unimplemented", and a game that waits for one hung.
-- Eq is not for native sources. GetAudibility and GetOcclusionFactor of a sound that does not play are 0.
-- The default distances are 1 and 5000 m, also when SetUnitsPerMeter comes after NewSource.
+- Eq is not for native sources, nor for mono ones. A mono source is 2 dB louder than one a metre ahead (it was 5.5).
+- Not as the manual says: GetAudibility and GetOcclusionFactor of a sound that does not play are its last ones, 1 and 0 before the
+  first (the manual: 0); the default distances are 1 and 5000 in whatever unit SetUnitsPerMeter sets (the manual: metres).
+- Pan values are for native sources only, two at most; 12 fallback sources unless told otherwise, and 65 are refused; a sound that plays says it
+  has the hardware (0x10000). SetHFAbsorbFactor, a material's presets and copies of it answer "unimplemented".
+- Heard there and not copied: a source made 3D again after native has its distance but no direction.
 - A3D 1.x's buffers are not lost to DSSCL_WRITEPRIMARY.
 - A program that loads neither dsound.dll nor winmm.dll (the SDK's `simple.exe`) gets A3D from a copy of reAL's `dsound.dll`
   under the name `a3dapi.dll`, or `a3d.dll` for 1.x. The SDK's A3dInitialize has DLLs of those names register themselves:
@@ -760,14 +765,21 @@ it is reAL's own, its 3D buffers placed by A3D's rules.
   Aureal's driver and gives plain DirectSound when there is none, so reAL makes its A3dCreate jump to its own, as the DLL
   is loaded (`LdrRegisterDllNotification`). Where the game has none and wants one, reAL's `dsound.dll` copied as `a3d.dll` is one.
 - **The rules**, as recorded (`tests/test_a3dlaw.c`): the level is distance to the power 0.5 + R/2 up to a rolloff R of 1 and
-  1 + (R - 1) / 18 above, none at 0; the treble as above with 17 / SetHFAbsorbFactor (to 0.001), which SetRolloffFactor and
+  1 + (R - 1) / 18 above, none at 0; the treble as above with 17 / SetHFAbsorbFactor (to 0.001) times the minimum distance for a
+  game that has said its version (RegisterVersion, 10 or 12) and once for one that has not, which SetRolloffFactor and
   SetDopplerFactor set back to R; the cone in steps of 0.4 dB, each ear by its own angle (with an HRTF their mean); Doppler at 340.5 m/s, an octave
   at most; within 2.5 cm no direction.
 - **The answers** are Aureal's (`tests/a3d1test_aureal.txt`) but for the caps. No EAX on its buffers, as there.
 - With `fixes=false` a buffer whose 3D was turned off and on again has no direction until it is given a position, as Aureal's.
-- DSBCAPS_MUTE3DATMAXDISTANCE, which came after A3D 1.x, is kept with the fixes; what Aureal's does with it was not measured.
-- Not copied: the splash screen, and that a buffer with its 3D off plays 1.7 dB softer than one without 3D. Pan on a 3D buffer
-  was not measured.
+- With `fixes=false` too, and no version said: the minimum distance is taken by the distance factor there is as it is set, the
+  position never, so that a minimum of 1 set with a factor of 2 is one of 2 from then on.
+- DSBCAPS_MUTE3DATMAXDISTANCE, which came after A3D 1.x and which Aureal's ignores, is kept with the fixes.
+- A buffer with its 3D off is 2 dB louder than one a metre ahead, as 2.0's mono. SetPan of a 3D buffer is refused, 3D or not. Play is, while
+  the game writes the primary buffer, and works again after.
+- Heard with `fixes=false` against Aureal's driver (`tests/a3d1_manual.py`, 25 sounds, both ways to be made and three versions): levels to
+  0.02 dB, the low-pass to 0.005.
+- Not copied: the splash screen; that the card has 76 3D buffers and what is refused beyond them; that a buffer in software (DSBCAPS_LOCSOFTWARE) is
+  only ever at the left or the right; that a buffer without 3D plays 1.7 dB louder than one with its 3D off (3.5 here, as reAL's 3D is softer).
 
 ## Configurator and ini files
 

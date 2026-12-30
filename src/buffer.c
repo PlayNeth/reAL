@@ -286,11 +286,12 @@ static void update_gains(rl_buffer *b)
     /* A3D 1.x: its own distance, cone and treble, a level for each ear */
     rl_a3d1_at at = { { 1.0f, 1.0f }, 0.0f, 0 };
     if (b->is_a3d1 && is3d) {
-        if (spatial) rl_a3d1_place(lis, &b->src3d, rl_a3d1_absorb(), &at);
+        if (spatial) rl_a3d1_place(lis, &b->src3d, rl_a3d1_absorb(), rl_a3d1_old(b), &at);
         if (stuck) at.ear[1] = at.ear[0];       /* (Aureal's: both ears have the left one's, and no direction) */
         geo.dist_gain = 0.5f * (at.ear[0] + at.ear[1]); geo.cone_gain = 1.0f;
         if (geo.muted && g_cfg.fixes) geo.dist_gain = 0.0f;     /* (DSBCAPS_MUTE3DATMAXDISTANCE, newer than A3D 1.x) */
         for (int k = 0; k < 2; k++) at.ear[k] = geo.dist_gain > 0.0f ? at.ear[k] / geo.dist_gain : 1.0f;
+        if (!spatial) geo.dist_gain = RL_A3D_MONO;
         b->a3d1_here = at.flat || stuck;
         b->a3d_pole = at.pole > 0.992f && !g_cfg.fixes ? 1.0f : at.pole;
     }

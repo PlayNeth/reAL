@@ -1,12 +1,12 @@
 -- the root
-  IA3d5: 80004002
-  ROOT_GetNumFallbackSources: 00000000 0
-ROOT_SetNumFallbackSources D(65): 00000000
-  ROOT_GetNumFallbackSources: 00000000 41
-  ROOT_GetHFAbsorbFactor: 00000000 1.0000
-ROOT_SetHFAbsorbFactor F(3): 00000000
-  ROOT_GetHFAbsorbFactor: 00000000 3.0000
-ROOT_SetHFAbsorbFactor F(1): 00000000
+  IA3d5: 00000000
+  ROOT_GetNumFallbackSources: 00000000 c
+ROOT_SetNumFallbackSources D(65): 80070057
+  ROOT_GetNumFallbackSources: 00000000 c
+  ROOT_GetHFAbsorbFactor: 80040037 -9.0000
+ROOT_SetHFAbsorbFactor F(3): 80040037
+  ROOT_GetHFAbsorbFactor: 80040037 -9.0000
+ROOT_SetHFAbsorbFactor F(1): 80040037
 ROOT_SetResourceManagerMode D(1): 80040037
   ROOT_GetResourceManagerMode: 80040037 dead
 ROOT_RegisterVersion D(20): 00000000
@@ -22,66 +22,42 @@ SRC_SetCone F(0), F(0), F(0): 00000000
   SRC_GetCone: 00000000 0.0000 0.0000 0.0000
 SRC_SetCone F(90), F(60), F(0.5f): 80070057
   SRC_GetCone: 00000000 0.0000 0.0000 0.0000
-  pan of a 3D source: 00000000, reads 0.5 0.25
-  one channel 00000000, three 00000000
-  distance 1 5000 0, with 10 to the metre 10 50000 0, 3 70 set, then 1 to the metre: 3 70 0
+  pan of a 3D source: 80040042, reads 1 1
+  one channel 80040042, three 80070057
+  distance 1 5000 0, with 10 to the metre 1 5000 0, 3 70 set, then 1 to the metre: 3 70 0
 -- audibility and occlusion, of one behind a wall
-  not played: 0.000 0.000, status 0
-  not played, after a Flush: 0.000 0.000, status 0
-  Play, no Flush yet: 0.000 0.000, status 1000
-  playing: 0.236 1.000, status 5
-  Stop, no Flush yet: 0.000 0.000, status 0
-  stopped: 0.000 0.000, status 0
-  played to its end: 0.000 0.000, status 0
+  not played: 1.000 0.000, status 0
+  not played, after a Flush: 1.000 0.000, status 0
+  Play, no Flush yet: 1.000 0.000, status 1000
+  playing: 0.236 1.000, status 10005
+  Stop, no Flush yet: 0.236 1.000, status 0
+  stopped: 0.236 1.000, status 0
+  played to its end: 0.236 1.000, status 0
 -- render modes
   2c: 00000000, reads 2c, then SetPosition 80040041, SetEq 80040041, SetPanValues 00000000, SetGain 00000000
   20: 00000000, reads 20, then SetPosition 80040041, SetEq 80040041, SetPanValues 00000000, SetGain 00000000
-  0: 00000000, reads 0, then SetPosition 00000000, SetEq 00000000, SetPanValues 00000000, SetGain 00000000
+  0: 00000000, reads 0, then SetPosition 00000000, SetEq 00000000, SetPanValues 80040042, SetGain 00000000
   21: 00000000, reads 21, then SetPosition 80040041, SetEq 80040041, SetPanValues 00000000, SetGain 00000000
-  1: 00000000, reads 1, then SetPosition 00000000, SetEq 00000000, SetPanValues 00000000, SetGain 00000000
-  d: 00000000, reads d, then SetPosition 00000000, SetEq 00000000, SetPanValues 00000000, SetGain 00000000
-  c: 00000000, reads c, then SetPosition 00000000, SetEq 00000000, SetPanValues 00000000, SetGain 00000000
+  1: 00000000, reads 1, then SetPosition 00000000, SetEq 00000000, SetPanValues 80040042, SetGain 00000000
+  d: 00000000, reads d, then SetPosition 00000000, SetEq 00000000, SetPanValues 80040042, SetGain 00000000
+  c: 00000000, reads c, then SetPosition 00000000, SetEq 00000000, SetPanValues 80040042, SetGain 00000000
 -- events
   set 00000000, the end 00000000, beyond it 00000000
-  once: at 0.3 s, the end, beyond: 3 10 never (tenths of a second)
+  once: at 0.3 s, the end, beyond: 3 11 never (tenths of a second)
   looping: 3 never never (tenths of a second)
   set while it plays, at 0.6 s: 00000000
-  and then: at 0.3 s, the end, beyond, 0.6 s: 0 never never 10 (tenths of a second)
-  Stop: 0 0 never never (tenths of a second)
+  and then: at 0.3 s, the end, beyond, 0.6 s: 0 never never 0 (tenths of a second)
+  Stop: 0 0 never 0 (tenths of a second)
   the same place again 00000000, none 00000000
-  at 0.3 s first, the end, beyond, at 0.3 s now: never 10 never 3 (tenths of a second)
+  at 0.3 s first, the end, beyond, at 0.3 s now: never 11 never 3 (tenths of a second)
   a copy 00000000
   the copy's: never never never never (tenths of a second)
   cleared 00000000
   none left: never never never never (tenths of a second)
 -- materials
   back 1 0, through 0.2 0.75
-  preset 0: 00000000,  back 1 0, through 0.2 0.75
-  preset 1: 00000000,  back 1 0, through 0.2 0.75
-  preset 2: 00000000,  back 1 0, through 0.2 0.75
-  preset 3: 00000000,  back 1 0, through 0.2 0.75
-  preset 4: 00000000,  back 1 0, through 0.2 0.75
-  preset 5: 00000000,  back 1 0, through 0.2 0.75
-  preset 6: 00000000,  back 1 0, through 0.2 0.75
-  preset 7: 00000000,  back 1 0, through 0.2 0.75
-  preset 8: 00000000,  back 1 0, through 0.2 0.75
-  preset 9: 00000000,  back 1 0, through 0.2 0.75
-  preset 10: 00000000,  back 1 0, through 0.2 0.75
-  preset 11: 00000000,  back 1 0, through 0.2 0.75
-  preset 12: 00000000,  back 1 0, through 0.2 0.75
-  preset 13: 00000000,  back 1 0, through 0.2 0.75
-  preset 14: 00000000,  back 1 0, through 0.2 0.75
-  preset 15: 00000000,  back 1 0, through 0.2 0.75
-  preset 16: 00000000,  back 1 0, through 0.2 0.75
-  preset 17: 00000000,  back 1 0, through 0.2 0.75
-  preset 18: 00000000,  back 1 0, through 0.2 0.75
-  preset 19: 00000000,  back 1 0, through 0.2 0.75
-  preset 20: 00000000,  back 1 0, through 0.2 0.75
-  preset 21: 00000000,  back 1 0, through 0.2 0.75
-  preset 22: 00000000,  back 1 0, through 0.2 0.75
-  preset 23: 00000000,  back 1 0, through 0.2 0.75
-  preset 24: 00000000,  back 1 0, through 0.2 0.75
-  preset 25: 00000000,  back 1 0, through 0.2 0.75
-  the closest 00000000 0
-  a copy 00000000
+  preset 0: 80040037,  back 1 0, through 0.2 0.75
+  preset 1: 80040037,  back 1 0, through 0.2 0.75
+  the closest 80040037 4294967295
+  a copy 80040037
 done

@@ -109,6 +109,13 @@ static HRESULT WINAPI b3d_GetVelocity(IDirectSound3DBuffer *iface, D3DVECTOR *v)
     return DS_OK;
 }
 
+/* (Aureal's A3D 1.x, for a game that has not said its version, takes the minimum by the distance factor there is as it is set, and
+ * the position never: a minimum of 1 set with a factor of 2 is one of 2 from then on) */
+static void set_min(rl_buffer *b, float d)
+{
+    b->src3d_pending.min_dist = d;
+    b->src3d_pending.a3d1_unit = !g_cfg.fixes && rl_a3d1_old(b) ? b->dev->listener.distance_factor : 1.0f;
+}
 static HRESULT WINAPI b3d_SetAllParameters(IDirectSound3DBuffer *iface, LPCDS3DBUFFER p, DWORD apply)
 {
     if (!p || p->dwSize != sizeof(*p)) return DSERR_INVALIDPARAM;     /* (exactly: ALchemy and Windows) */
@@ -126,7 +133,7 @@ static HRESULT WINAPI b3d_SetAllParameters(IDirectSound3DBuffer *iface, LPCDS3DB
         s->cone_orient = to_v(p->vConeOrientation.x, p->vConeOrientation.y, p->vConeOrientation.z);
     if (p->lConeOutsideVolume >= DSBVOLUME_MIN && p->lConeOutsideVolume <= DSBVOLUME_MAX)
         s->cone_outside_volume = p->lConeOutsideVolume;
-    if (distance_ok(p->flMinDistance) && p->flMinDistance != 0.0f) s->min_dist = p->flMinDistance;
+    if (distance_ok(p->flMinDistance) && p->flMinDistance != 0.0f) set_min(This, p->flMinDistance);
     if (distance_ok(p->flMaxDistance)) s->max_dist = p->flMaxDistance;
     if (p->dwMode <= DS3DMODE_DISABLE) s->mode = p->dwMode;
     This->src3d_pending.a3d1_flat = FALSE;
@@ -174,7 +181,7 @@ static HRESULT WINAPI b3d_SetMinDistance(IDirectSound3DBuffer *iface, D3DVALUE d
     /* (a minimum of 0: ALchemy refuses it too, tests/alprobe.c d3; a maximum of 0 only Windows and the fixes) */
     if (!distance_ok(d) || d == 0.0f) return DSERR_INVALIDPARAM;
     B3D_SET_BEGIN(iface);
-    This->src3d_pending.min_dist = d;
+    set_min(This, d);
     LOG_3D("Buffer[%d]::SetMinDistance %.3f", This->id, d);
     B3D_SET_END(apply);
 }

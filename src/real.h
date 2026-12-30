@@ -204,7 +204,7 @@ struct rl_dsound {
     rl_buffer    *primary;
     BOOL          is_ds8;
     IDirectSound8 *real_ds;     /* the system's DirectSound, for DirectMusic's private interfaces */
-    struct { const void *vtbl; DWORD mode[3], manager; } a3d1;  /* made as A3D 1.x: its IA3d (a3d1.c); NULL otherwise */
+    struct { const void *vtbl; DWORD mode[3], manager, version; } a3d1;  /* made as A3D 1.x: its IA3d (a3d1.c); NULL otherwise */
 };
 
 HRESULT rl_dsound_create(REFIID riid, void **out, BOOL ds8);

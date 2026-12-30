@@ -392,6 +392,10 @@ static HRESULT WINAPI dsb_Play(IDirectSoundBuffer8 *iface, DWORD res1, DWORD pri
         LeaveCriticalSection(&This->dev->lock);
         return DSERR_BUFFERLOST;
     }
+    if (This->is_a3d1 && !This->is_primary && This->owner && This->owner->coop_level == DSSCL_WRITEPRIMARY) {
+        LeaveCriticalSection(&This->dev->lock);
+        return DSERR_GENERIC;                   /* (Aureal's: not lost, but not to be had now) */
+    }
     if (This->is_primary) {
         if (writeprimary(This)) {
             /* its owner's own mix: played looping only (Windows refuses Play without DSBPLAY_LOOPING then) */
@@ -503,6 +507,7 @@ static HRESULT WINAPI dsb_SetPan(IDirectSoundBuffer8 *iface, LONG pan)
     rl_buffer *This = BUF(iface);
     if (pan < DSBPAN_LEFT || pan > DSBPAN_RIGHT) return DSERR_INVALIDPARAM;
     LOG_TRACE("Buffer[%d]::SetPan %ld", This->id, (long)pan);
+    if (This->is_a3d1 && This->desc.dwFlags & DSBCAPS_CTRL3D) return DSERR_GENERIC;     /* (as Aureal's, its 3D on or off) */
     rl_buffer_lock(This);
     This->pan = pan;
     if (!This->is_primary) rl_buffer_update_gains(This);

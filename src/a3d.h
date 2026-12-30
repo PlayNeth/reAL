@@ -13,5 +13,6 @@ HRESULT WINAPI A3dCreate(LPGUID dev, LPDIRECTSOUND *out, LPUNKNOWN outer);      
 void rl_a3d1_watch(void);                       /* the a3d.dll of the game's own, taken over as it is loaded */
 void rl_a3d1_rolloff(float roll);               /* (the device's lock held, both) */
 float rl_a3d1_absorb(void);
+BOOL rl_a3d1_old(const rl_buffer *b);           /* made by a game that did not say its version */
 
 #endif
