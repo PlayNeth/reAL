@@ -298,11 +298,15 @@ static void hung(void)
     const DWORD now = GetTickCount();
     char t[16], a[MAX_PATH + 16];
     const thr *first = NULL;
+    for (int k = 0; k < s_nthr; k++) {
+        const thr *h = &s_thr[k];
+        if (h->alive && (LONG)(now - h->beat) >= HANG_MS && (!first || (LONG)(h->beat - first->beat) < 0)) first = h;
+    }
+    if (!first) return;                     /* (it has moved just now, after all) */
     say("\n%s HANG: no move for %d s in\n", at_time(t), HANG_MS / 1000);
     for (int k = 0; k < s_nthr; k++) {
         thr *h = &s_thr[k];
         if (!h->alive || (LONG)(now - h->beat) < HANG_MS) continue;     /* (it may have moved since `now`) */
-        if (!first || (LONG)(h->beat - first->beat) < 0) first = h;
         say("    the thread \"%s\" of part %s, %s %s\n", h->name, part_of(h), h->call ? "in" : "after", h->call ? h->call : h->last ? h->last : "nothing yet");
         if (h->h && WaitForSingleObject(h->h, 0) == WAIT_OBJECT_0) { say("      it is gone: ended by the system or by a DLL (Wine does so to one that runs out of stack)\n"); continue; }
         CONTEXT c = { .ContextFlags = CONTEXT_FULL };
@@ -317,7 +321,7 @@ static void hung(void)
         }
     }
     say("    all of them:\n"); who_is_where();
-    if (first) say("realstress: FAILED (hang in part %s, thread \"%s\", %s %s)\n", part_of(first), first->name, first->call ? "in" : "after", first->call ? first->call : first->last ? first->last : "nothing");
+    say("realstress: FAILED (hang in part %s, thread \"%s\", %s %s)\n", part_of(first), first->name, first->call ? "in" : "after", first->call ? first->call : first->last ? first->last : "nothing");
     the_end(3);
 }
 

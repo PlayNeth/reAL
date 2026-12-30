@@ -507,7 +507,8 @@ static HRESULT WINAPI dsb_SetPan(IDirectSoundBuffer8 *iface, LONG pan)
     rl_buffer *This = BUF(iface);
     if (pan < DSBPAN_LEFT || pan > DSBPAN_RIGHT) return DSERR_INVALIDPARAM;
     LOG_TRACE("Buffer[%d]::SetPan %ld", This->id, (long)pan);
-    if (This->is_a3d1 && This->desc.dwFlags & DSBCAPS_CTRL3D) return DSERR_GENERIC;     /* (as Aureal's, its 3D on or off) */
+    if (This->is_a3d1 && !This->is_primary && This->desc.dwFlags & DSBCAPS_CTRL3D && This->src3d_pending.mode != DS3DMODE_DISABLE)
+        return DSERR_GENERIC;                   /* (as Aureal's.  With its 3D off it was not asked: taken) */
     rl_buffer_lock(This);
     This->pan = pan;
     if (!This->is_primary) rl_buffer_update_gains(This);

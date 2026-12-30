@@ -233,7 +233,7 @@ static const WCHAR *const s_text[][NLANG] = {
       [LANG_AR] = L"تشغيل MIDI في Windows\x200f" L" (midiOut وMCI) عبر reDM",
     },
     { [LANG_EN] = L"Reverb on MIDI music",
-      [LANG_PT] = L"Reverb na música MIDI",
+      [LANG_PT] = L"Reverberação na música MIDI",
       [LANG_ES] = L"Reverberación en música MIDI",
       [LANG_FR] = L"Réverbération sur la musique MIDI",
       [LANG_DE] = L"Hall bei MIDI-Musik",

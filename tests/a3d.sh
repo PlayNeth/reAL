@@ -119,6 +119,7 @@ if command -v parecord >/dev/null && command -v python3 >/dev/null; then       #
     parecord -d "$(pactl get-default-sink).monitor" --file-format=wav --format=s16le --rate=48000 --channels=2 --latency-msec=20 "$T/rec.wav" & rec=$!
     sleep 2; (cd "$T/says" && timeout 150 wine a3d1test.exe manual to:rec9.txt </dev/null >/dev/null 2>&1); sleep 1; kill $rec
     python3 "$here/a3d1_manual.py" "$T/rec.wav" "$T/says/rec9.txt" || touch "$T/not1"
+    grep -q 'pan -1500 (80004005, reads 0)' "$T/says/rec9.txt" && grep -q 'to write the primary.*play 80004005' "$T/says/rec9.txt" || { echo "(what is refused)"; touch "$T/not1"; }
 fi
 # an ini with a UTF-8 mark, which reAL's winmm.dll reads for itself: the first line counts too
 put mark '\357\273\277a3d=true\n'

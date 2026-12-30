@@ -774,10 +774,10 @@ it is reAL's own, its 3D buffers placed by A3D's rules.
 - With `fixes=false` too, and no version said: the minimum distance is taken by the distance factor there is as it is set, the
   position never, so that a minimum of 1 set with a factor of 2 is one of 2 from then on.
 - DSBCAPS_MUTE3DATMAXDISTANCE, which came after A3D 1.x and which Aureal's ignores, is kept with the fixes.
-- A buffer with its 3D off is 2 dB louder than one a metre ahead, as 2.0's mono. SetPan of a 3D buffer is refused, 3D or not. Play is, while
-  the game writes the primary buffer, and works again after.
-- Heard with `fixes=false` against Aureal's driver (`tests/a3d1_manual.py`, 25 sounds, both ways to be made and three versions): levels to
-  0.02 dB, the low-pass to 0.005.
+- A buffer with its 3D off is 2 dB louder than one a metre ahead, as 2.0's mono. SetPan of a 3D buffer is refused while its 3D is on (off: not
+  asked, and taken here). So is Play once the game writes the primary buffer.
+- Heard with `fixes=false` against Aureal's driver (`tests/a3d1_manual.py`: 23 sounds by distance, rolloff and version): levels to 0.03 dB,
+  the low-pass to 0.004.
 - Not copied: the splash screen; that the card has 76 3D buffers and what is refused beyond them; that a buffer in software (DSBCAPS_LOCSOFTWARE) is
   only ever at the left or the right; that a buffer without 3D plays 1.7 dB louder than one with its 3D off (3.5 here, as reAL's 3D is softer).
 

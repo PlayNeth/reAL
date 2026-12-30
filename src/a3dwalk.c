@@ -403,14 +403,14 @@ static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL du
     const float d = sqrtf(dot(to, to));
     float dist = 1.0f, deq = 1.0f, cone = 1.0f, dop = 1.0f, occ[2] = { 1.0f, 1.0f };
     BOOL set_echoes = FALSE, on = s->play != P_IDLE;
+    if (s->play == P_PLAYING && !s->looping) {                  /* (over: left as it is) */
+        DWORD st = 0;
+        IDirectSoundBuffer_GetStatus(s->buf, &st);
+        on = (st & DSBSTATUS_PLAYING) != 0;
+    }
     if (!(s->render & RM_NATIVE)) {
         float way[3];                                           /* (the polygons are not relative to the head) */
         for (int k = 0; k < 3; k++) way[k] = rel ? l->right[k] * to[0] + l->up[k] * to[1] + l->front[k] * to[2] * zs : to[k];
-        if (due && s->play == P_PLAYING && !s->looping) {       /* (over: left as it is) */
-            DWORD st = 0;
-            IDirectSoundBuffer_GetStatus(s->buf, &st);
-            on = (st & DSBSTATUS_PLAYING) != 0;
-        }
         const UINT32 pass = s->traces;
         if (due && on) s->traces++;
         if (on || !(r->enabled & F_OCCLUDE) || !(s->render & RM_OCCLUDE)) source_occlude(r, s, l->pos, way, due && on, pass);

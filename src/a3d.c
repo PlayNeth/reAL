@@ -839,7 +839,7 @@ static HRESULT WINAPI root_DuplicateSource(void *p_, void *from, void **out)
         s->ref = 1; s->next = next; s->play = P_IDLE; s->buf = NULL; s->b3d = NULL; s->set_vol = 1; s->set_rate = 0; s->set_pan = 1;
         s->marks = NULL; s->n_marks = 0;        /* (a copy has no events, the SDK) */
         s->occ[0] = s->occ[1] = s->occ_to[0] = s->occ_to[1] = 1.0f;
-        s->occ_rate[0] = s->occ_rate[1] = s->occ_factor = 0.0f; s->occ_list = NULL; s->traces = 0;
+        s->occ_rate[0] = s->occ_rate[1] = s->occ_factor = 0.0f; s->audibility = 1.0f; s->occ_list = NULL; s->traces = 0;
         a3d_echoes_off(s); memset(s->wall, 0, sizeof(s->wall)); s->heard[0] = s->heard[1] = 0.0f;
         hr = IDirectSound_DuplicateSoundBuffer(r->ds, o->buf, &s->buf);
         if (SUCCEEDED(hr)) source_mark(s);

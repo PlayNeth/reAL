@@ -55,12 +55,12 @@ int main(void)
     s.min_dist = 1; s.max_dist = 4; rl_a3d1_place(&l, &s, 1, 1, &o); check("8 ahead, maximum 4", db(o.ear[0]), -12.04, 0.1); s.max_dist = 1e9f;
     /* by the minimum distance, for a game that has said its version and for one that has not: level and pole (RUN4.BAT, against 8 ahead) */
     static const struct { double z, min, max, db, pole[2]; } near_[] = { { 8, 1, 1e9, -18.07, { 0.492, 0.492 } }, { 8, 4, 1e9, -6.02, { 0.113, 0.314 } },
-        { 8, 0.25, 1e9, -30.13, { 0.811, 0.530 } }, { 8, 2, 1e9, -12.04, { 0, 0.438 } }, { 32, 2, 1e9, -24.12, { 0, 0.798 } }, { 8, 1, 4, -12.04, { 0, 0.285 } } };
+        { 8, 0.25, 1e9, -30.13, { 0.808, 0.530 } }, { 8, 2, 1e9, -12.04, { 0, 0.438 } }, { 32, 2, 1e9, -24.12, { 0, 0.798 } }, { 8, 1, 4, -12.04, { 0, 0.285 } } };
     for (int k = 0; k < 6; k++) for (int old = 0; old < 2; old++) {
         s.pos.z = (float)near_[k].z; s.min_dist = (float)near_[k].min; s.max_dist = (float)near_[k].max;
         rl_a3d1_place(&l, &s, 1, old, &o);
         sprintf(t, "%g ahead, minimum %g, %s", near_[k].z, near_[k].min, old ? "no version" : "version 12");
-        check(t, db(o.ear[0]), near_[k].db, 0.1); if (near_[k].pole[old] > 0) check(t, o.pole, near_[k].pole[old], 0.002);
+        check(t, db(o.ear[0]), near_[k].db, 0.1); if (near_[k].pole[old] > 0) check(t, o.pole, near_[k].pole[old], 0.004);
     }
     s.pos.z = 8; s.min_dist = 1; s.max_dist = 1e9f; s.a3d1_unit = 2;                 /* (set with a distance factor of 2, fixes=false) */
     rl_a3d1_place(&l, &s, 1, 1, &o); check("a minimum of 1 with a factor of 2", db(o.ear[0]), -12.04, 0.1); check("its treble", o.pole, 0.438, 0.002);

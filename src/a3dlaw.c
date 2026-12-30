@@ -65,7 +65,7 @@ void rl_a3d1_place(const rl_listener3d *l, const rl_source3d *s, float absorb, i
     const double x = (d > max ? max : d) - min, f = absorb;
     if (x > 0.0 && f > 0.0) {
         /* 17 minimum distances, for a game that says which version it was made for.  For one that does not, 17 of its units,
-         * whatever the minimum (measured both ways, 5 minimums and distances, to 0.001) */
+         * whatever the minimum (measured: 6 of minimum and distance without a version, to 0.001, 3 with one, to 0.003) */
         const double a = x / ((old ? k : min) * 17.0 / f + min + x);
         o->pole = rl_a3d_pole(a < 0.99 ? (float)a : 0.99f);     /* (as 2.0's: a3dwalk.c) */
     }
