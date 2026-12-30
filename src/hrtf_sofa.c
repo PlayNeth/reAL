@@ -593,6 +593,7 @@ int rl_hrtf_load_sofa(rl_hrtf_set *set, const void *data, uint32_t size, uint32_
     L.h = mysofa_load_data(data, size, &err);
     if (!L.h) {
         char m[64];
+        if (err == MYSOFA_NO_MEMORY) return no_memory(&L);
         snprintf(m, sizeof(m), "not a SOFA file libmysofa reads (error %d)", err);
         return fail(&L, m);
     }

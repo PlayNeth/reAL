@@ -34,7 +34,9 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
   - [Measured against ALchemy](#measured-against-alchemy)
     - [What of ALchemy's is not copied, on purpose](#what-of-alchemys-is-not-copied-on-purpose)
 - [DirectSound effects (SetFX)](#directsound-effects-setfx)
-- [Aureal A3D 2.0](#aureal-a3d-20)
+- [Aureal A3D](#aureal-a3d)
+  - [Measured with Aureal's own driver (3.4.0)](#measured-with-aureals-own-driver-340)
+  - [A3D 1.x (3.4.0)](#a3d-1x-340)
 - [Configurator and ini files](#configurator-and-ini-files)
   - [reALcfg.exe](#realcfgexe)
     - [Games page](#games-page)
@@ -687,15 +689,16 @@ code wasn't read; ALchemy itself, case by case (alprobe) and over 383 + 383 fuzz
   quality changed from even to odd through IMediaParams::SetParam goes on as SetQuality does, where XP runs the odd one
   on coefficients worked out for the even one, into NaN (`DSFX_FIX_I3DL2_SETQUALITY`).
 
-## Aureal A3D 2.0
+## Aureal A3D
 
-**Aureal A3D 2.0** (`src/a3d.c` its calls, `src/a3dwalk.c` what is worked out once a frame, `src/echo.c`; `a3d=true`, off by default): the COM object games ask for, its sources
+**A3D 2.0** (`src/a3d.c` its calls, `src/a3dwalk.c` what is worked out once a frame, `src/echo.c`; `a3d=true`, off by default): the COM object games ask for, its sources
 played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) use it.
 - What it is made from: the answers of Aureal's a3dapi.dll 3.02 on Windows 11 without its card (`tests/a3dtest_aureal.txt`
   and `a3dtest_aureal_lists.txt`, measured), which makes no source there; the rules for sources, occlusion and
-  reflections are from the re-a3d-api reconstruction, not measured. Aureal's faults are kept with `fixes=false`.
-- Reflections: each polygon the sound is mirrored in, up to 16 a source, looked for every other 33 ms pass. How a card
-  plays one is not known, so that part is reAL's own: delay lines with a one-pole low-pass each, crossfaded over 20 ms
+  reflections are from the re-a3d-api reconstruction, those for distance, treble and echoes since measured (below).
+  Aureal's faults are kept with `fixes=false`.
+- Reflections: each polygon the sound is mirrored in, up to 16 a source, looked for every other 33 ms pass: delay lines
+  with a low-pass each, crossfaded over 20 ms
   when anything changes, silent for the first 66 ms when new (A3D has its cards mute a new one until the next walk); with an HRTF, into 61 fixed directions that are convolved once for all sources.
   The low-passes of up to four that stay as they are run at once (SSE2, the same to the bit; those that change are
   worked out alone). One by one, 32 sources of 16 reflections took 8% of a core here, 14% with an HRTF; now less than
@@ -712,6 +715,38 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
   had far too much echo. Unreal gives each triangle its own block.
 - `tests/a3d.sh` under Wine: the answers, walls, reflections (read from the log at `log=3`, and a click's as recorded), Galaxy's order of calls,
   a game's own DirectSound next to it, and sources released on other threads. `tests/test_echo.c`: the echoes against each worked out one by one.
+
+### Measured with Aureal's own driver (3.4.0)
+
+Windows 98 in 86Box, whose Aureal Vortex 2 runs Aureal's own driver (3.2 of the driver, 3.02 and 3.3 of a3dapi.dll). `tools/a3d-kit` makes
+the CD: the two test programs' answers go to a floppy, what they play is recorded on the host. `look.py` says whether a
+recording is whole, `fit.py` takes the rules from it. In headphone mode, as the emulated card has it.
+- **Treble.** The reconstruction's low-pass coefficient was used as it is, once; the card has one pole run twice, at
+  `2.2741 a - 2.0736 a^2 + 0.7995 a^3` (28 distances and Eqs, to 0.002). Up to 3.3.1 distant and occluded sounds were too bright:
+  14 dB at 4 kHz for one 32 away. Nothing is heard from an Eq of 0; with the fixes it stays, very dull.
+- **Echoes by direction.** An echo from the side is softer than reAL had it, by 6 to 10 dB, and more so in the ear away from it
+  (`rl_spatial_echo_pan`, 22 directions). Only the stereo output has it: surround and HRTF keep reAL's own levels, as
+  they were not measured.
+- **A new source faces ahead**, not away: it only shows in one with a cone and no orientation set.
+- As they were already: the level by distance (1/r, to 0.05 dB), the echoes' delays, the half-second fade behind a wall, three
+  walls with and without a Tag. The 0.5% steps of the card's gain are not copied.
+- reAL recorded with the same programs afterwards: the same poles and levels, the echoes within about 1 dB.
+
+### A3D 1.x (3.4.0)
+
+`src/a3d1.c` and `src/a3dlaw.c`, `a3d=true` as for 2.0. An A3D 1.x object is an IDirectSound with IA3d and IA3d2 beside it, so
+it is reAL's own, its 3D buffers placed by A3D's rules.
+- **How a game gets it:** from COM (`CLSID_A3d`), or from `_A3dCreate@12` in an `a3d.dll`. The one in a game's folder looks for
+  Aureal's driver and gives plain DirectSound when there is none, so reAL makes its A3dCreate jump to its own, as the DLL
+  is loaded (`LdrRegisterDllNotification`). Where the game has none and wants one, reAL's `dsound.dll` copied as `a3d.dll` is one.
+- **The rules**, as recorded (`tests/test_a3dlaw.c`): the level is distance to the power 0.5 + R/2 up to a rolloff R of 1 and
+  1 + (R - 1) / 18 above, none at 0; the treble as above with 17 / SetHFAbsorbFactor (to 0.001), which SetRolloffFactor and
+  SetDopplerFactor set back to R; the cone in steps of 0.4 dB, each ear by its own angle; Doppler at 340.5 m/s, an octave
+  at most; within 2.5 cm no direction.
+- **The answers** are Aureal's (`tests/a3d1test_aureal.txt`) but for the caps. No EAX on its buffers, as there.
+- With `fixes=false` a buffer whose 3D was turned off and on again has no direction until it is given a position, as Aureal's.
+- Not copied: the splash screen, and that a buffer with its 3D off plays 1.7 dB softer than one without 3D. Pan on a 3D buffer
+  was not measured.
 
 ## Configurator and ini files
 
@@ -782,7 +817,8 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 
 - The two COM registrations, both of the DLLs beside the configurator: DirectSound's two classes under the user's
   `Software\Classes\CLSID` (undone only where they point, by a full path, at a reAL or at a file that is gone), and `reDM.dll`, a
-  copy of `dsound.dll`, registered through `regsvr32 /s` (elevated on Windows), whose exit code is reported.
+  copy of `dsound.dll`, registered through `regsvr32` (elevated on Windows), whose exit code is reported. Since 3.4.0 it is not
+  started hidden and silent: that is what virus scanners look for, and regsvr32 says itself how it went.
 - The manifest asks to run as the user who starts it, which also keeps Windows from quietly redirecting writes
   into a protected folder.
 
@@ -1279,6 +1315,10 @@ the start of a file no longer spoils its first line.
   IDirectMusicDownloadedInstrument (the same object, counted, for the same instrument and patch without ranges;
   UnloadInstrument S_FALSE until the last, then DMUS_E_NOT_DOWNLOADED_TO_PORT), and Performance::DownloadInstrument
   through the PChannel's port, with its group and channel (porttest `inst`).
+- **Compressed waves in a collection** (3.4.0; Gothic 2's are MS ADPCM) are decoded by the system's codecs as they are loaded, as
+  dmusic.dll does: up to 3.3.1 the synth refused them, and their instruments were silent. `tests/dlsacm.sh` compares the
+  downloads with Microsoft's: 60 waves in six collections, MS ADPCM, IMA ADPCM and with a table of loops, the same to the byte. They take
+  their decoded size in memory: about 15 MB if all of Gothic 2's were loaded.
 
 #### CreatePort, AddPort and music buffers
 
@@ -2591,6 +2631,15 @@ set its sends up with the same lines again; 3.2.2 fixed two mistakes there. It i
 - One thing changed: a damped source of more than two channels that goes from 2D to 3D or back has other filters each way,
   and those held what they had when it last went that way, which was heard for a moment. They start empty
   (`tests/test_mixcore.c`, `test_eax_way`).
+
+### 3.4.0: releases, virus scanners and the log
+
+- Some scanners took 3.3.1 for a virus (issue #8), by its looks alone: the released zip was the same as a build of its tag.
+  A release's files now carry their maker, description and checksum in the header and no symbols, the configurator starts nothing out of
+  sight, and `tools/release.sh` packs the zip and writes `SHA256SUMS.txt` beside it.
+- Two copies of reAL in one program (`dsound.dll` and a registered `reDM.dll`) wrote over each other's lines in `reAL.log`: each write
+  now goes to the file's end.
+- miditrace had no line for a message in running status that is refused.
 
 ## What was agreed to remain
 

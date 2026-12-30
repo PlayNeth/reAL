@@ -205,7 +205,7 @@ Keys in `[default]` apply to every game, and a `[game.exe]` section overrides th
 | `gmdls` | Another DLS file or SoundFont (`.sf2`) for reDM's instruments. A Linux path works under Wine. MIDI with `midisynth=xp` takes only Microsoft's `gm.dls` (a copy of it named here is fine). |
 | `midi` | `true` plays the game's MIDI music through reDM's GM synth. `midisynth=` (`vista`, the default: as Windows Vista and later; `xp`: as Windows XP), `midirate=` (default `22050`; `auto` renders at the output's rate, unresampled, and follows it if the game changes its format) and `midireverb=` (default `false`, as Windows' MIDI synth has no reverb; `true` sends the music through reDM's Waves reverb) adjust it. Instruments are loaded as the music first uses them, so a large SoundFont isn't held in memory twice. |
 | `waveout` | With reAL's `winmm.dll` next to the game: `true` (default) plays the game's waveOut sound through reAL, `pcm` only its uncompressed streams, `false` leaves it to Windows' (or Wine's). |
-| `a3d` | `true` answers games that ask for Aureal's A3D 2.0 and plays their A3D sounds through reAL. Experimental and off by default: turn it on per game, since a game with both A3D and EAX may then use A3D in place of EAX. It needs reAL's `winmm.dll` next to the game as well, so that reAL is there when the game looks for A3D. Positions, occlusion (walls muffling what is behind them) and reflections (echoes off the walls). |
+| `a3d` | `true` answers games that ask for Aureal's A3D, 1.x or 2.0, and plays their A3D sounds through reAL. Experimental and off by default: turn it on per game, since a game with both A3D and EAX may then use A3D in place of EAX. It needs reAL's `winmm.dll` next to the game as well, so that reAL is there when the game looks for A3D. Positions and, with 2.0, occlusion (walls muffling what is behind them) and reflections (echoes off the walls). An `a3d.dll` in the game's folder can stay; for a game that wants one and has none, copy `dsound.dll` as `a3d.dll`. |
 | `a3dreflections` | How loud A3D's reflections are, in per cent of what A3D makes them: `100` (default), `0` for none, up to `200`. |
 | `speakers` | `auto` (Windows' setup), `stereo`, `headphones`, `quad`, `5.1` or `7.1`. |
 | `cmss`, `cmssintensity` | CMSS-3D upmixing of stereo sounds, and its rear level (`-100`, the most, to `99`, next to none; `0` is ALchemy's default). |
@@ -320,6 +320,7 @@ src/        the DLL (C11, Win32 COM by hand)
   fx.c, dsfx.c, i3dl2.c                 DirectSound effects (SetFX)
   a3d.c, a3dwalk.c, echo.c              Aureal A3D 2.0 over reAL's own buffers (`a3d=true`), and the echoes of its
                                         reflections
+  a3d1.c, a3dlaw.c                      A3D 1.x, and the rules both have
   refused.c            the log of refused calls
   music/               reDM: engine (dm*.c), synth (msynth.c), DLS / SoundFont, COM layer (dmcom*.c)
 config/     reALcfg, the configurator (one C file, plain Win32)

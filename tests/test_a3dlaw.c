@@ -19,15 +19,22 @@ int main(void)
     char t[96];
     rl_listener_defaults(&l); rl_source_defaults(&s);
 
-    /* the low frequencies' level, and the low-pass's pole as fitted to the rest */
-    static const struct { float z, absorb, roll; double gain, pole; } far[] = {
-        { 1, 1, 1, 0, 0 }, { 8, 1, 1, -18.07, 0.492 }, { 32, 1, 1, -30.14, 0.808 }, { 8, 0.01f, 1, -18.06, 0 }, { 32, 0.01f, 1, -30.12, 0.03 },
-        { 8, 3, 1, -18.07, 0.725 }, { 32, 3, 1, -30.21, 0.911 }, { 32, 1, 0, -0.02, 0.808 }, { 32, 3, 0, -0.12, 0.911 }, { 32, 1, 2, -31.84, 0.808 } };
+    /* the low frequencies' level */
+    static const struct { float z, absorb, roll; double gain; } far[] = {
+        { 1, 1, 1, 0 }, { 8, 1, 1, -18.07 }, { 32, 1, 1, -30.14 }, { 8, 0.01f, 1, -18.06 }, { 32, 0.01f, 1, -30.12 },
+        { 8, 3, 1, -18.07 }, { 32, 3, 1, -30.21 }, { 32, 1, 0, -0.02 }, { 32, 3, 0, -0.12 }, { 32, 1, 2, -31.84 } };
     for (int k = 0; k < 10; k++) {
         s.pos.z = far[k].z; l.rolloff_factor = far[k].roll;
         rl_a3d1_place(&l, &s, far[k].absorb, &o);
         sprintf(t, "%g ahead, absorb %g, rolloff %g", far[k].z, far[k].absorb, far[k].roll);
-        check(t, db(o.ear[0]), far[k].gain, 0.15); check(t, db(o.ear[1]), far[k].gain, 0.15); check(t, o.pole, far[k].pole, 0.02);
+        check(t, db(o.ear[0]), far[k].gain, 0.15); check(t, db(o.ear[1]), far[k].gain, 0.15);
+    }
+    /* the low-pass's pole at 8 ahead, fitted against the sound with an absorption of 0.06 (tools/a3d-kit/fit.py) */
+    static const double soak[][2] = { { 0.06, 0.053 }, { 0.25, 0.193 }, { 0.5, 0.326 }, { 2, 0.653 }, { 5, 0.800 }, { 10, 0.861 } };
+    s.pos.z = 8; l.rolloff_factor = 1;
+    for (int k = 0; k < 6; k++) {
+        rl_a3d1_place(&l, &s, (float)soak[k][0], &o);
+        sprintf(t, "8 ahead, absorb %g", soak[k][0]); check(t, o.pole, soak[k][1], 0.002);
     }
     /* rolloffs at 8 ahead, against that of 0.1 */
     static const double roll[][2] = { { 0.1, 0 }, { 0.5, -3.6 }, { 0.9, -7.2 }, { 1.5, -8.6 }, { 3, -10.1 }, { 10, -17.1 } };

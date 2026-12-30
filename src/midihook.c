@@ -342,10 +342,10 @@ static MMRESULT WINAPI h_short(HMIDIOUT h, DWORD m)
     if (o) {
         BYTE b[3] = { (BYTE)m, (BYTE)(m >> 8), (BYTE)(m >> 16) };
         if (b[0] < 0x80) {      /* running status */
-            if (!o->running) { rl_midi_drop(o); LEAVE(); return MIDIERR_BADOPENMODE; }
             b[2] = b[1]; b[1] = b[0]; b[0] = o->running;
+            if (!b[0]) r = MIDIERR_BADOPENMODE;
         } else if (b[0] < 0xf0) o->running = b[0];
-        if (b[0] < 0xf0) {
+        if (!r && b[0] < 0xf0) {
             uint32_t len = (b[0] & 0xe0) == 0xc0 ? 2 : 3;
             rl_midi_send(b, len);
         }

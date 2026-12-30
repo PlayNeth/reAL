@@ -31,5 +31,5 @@ RUN3.BAT is a third: echoes from all round and of several walls, coming and goin
 A program that crashes there says something too: close its message and let the rest go on.
 There is nothing of Aureal's in here.
 
-For the developer: build98.sh builds the two programs (tests/a3dtest.c, tests/a3d1test.c), pack.sh the kit, and look.py reads
-the recording.
+For the developer: build98.sh builds the two programs (tests/a3dtest.c, tests/a3d1test.c), pack.sh the kit, look.py
+tells whether a recording is whole and what it holds, and fit.py takes A3D's rules from it.

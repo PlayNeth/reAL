@@ -25,7 +25,8 @@ with Microsoft's DLLs. Its parts can be run by themselves:
 | Script | What it runs | Against |
 |---|---|---|
 | `tests/san.sh` | the platform independent parts, under AddressSanitizer and UBSan | ALchemy's captures (`REAL_GT`), Microsoft's rules |
-| `tests/a3d.sh` | A3D | Aureal's answers (`tests/a3dtest_*.txt`) |
+| `tests/a3d.sh` | A3D 1.x and 2.0 | Aureal's answers (`tests/a3dtest_*.txt`, `tests/a3d1test_aureal.txt`) |
+| `tests/dlsacm.sh` | compressed waves in DLS collections | Microsoft's dmusic.dll |
 | `tests/dsreg.sh` | DirectSound, DirectMusic, waveOut, MIDI and threads, under Wine | what a good run prints (`tests/expected/dsreg.txt`) |
 | `tests/cfgui.sh` | the configurator's Games page, used through its buttons, under Wine | the files it leaves |
 | `tests/move.sh` | the output following the default device, under Wine with PulseAudio | the moves in reAL's log |
@@ -194,7 +195,7 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
   `stopped` from one that a Stop or a Reset sends, `threads` while another thread is at it.
 - `voltest.exe`: the primary's status, the MIDI volume's sides and the mixer calls, with `cmss=on`, `midi=on`,
   `midireverb=on` and `waveout=on` in `reAL.ini`.
-- `WINEPREFIX=... sh tests/a3d.sh`: A3D. It needs a sound output and a display; the echoes as recorded are checked
+- `WINEPREFIX=... sh tests/a3d.sh`: A3D. What it sounds like was measured with Aureal's own driver in 86Box (`tools/a3d-kit`). It needs a sound output and a display; the echoes as recorded are checked
   only with PulseAudio.
 
 ## Locks and reloads

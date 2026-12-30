@@ -72,9 +72,10 @@ The version is 3.3.1. The other documents:
   names and the [races](TESTING.md#known-reference-races) in Microsoft's own output.
   They ran on [real Windows XP and 11](HISTORY.md#microsofts-dlls-on-real-windows-xp-and-11-330) too.
 
-**A3D** ([history](HISTORY.md#aureal-a3d-20)), `a3d=true`, off by default
-- Aureal's A3D 2.0 over reAL's own buffers: sources, occlusion and reflections (`a3dreflections=`). Unreal and Nerf
-  Arena Blast use it.
+**A3D** ([history](HISTORY.md#aureal-a3d)), `a3d=true`, off by default
+- Aureal's A3D 2.0 over reAL's own buffers: sources, occlusion and reflections (`a3dreflections=`). Unreal, Unreal
+  Tournament and Nerf Arena Blast use it. A3D 1.x: DirectSound with A3D's distance, treble, cones and Doppler. Both
+  [measured with Aureal's own driver](HISTORY.md#measured-with-aureals-own-driver-340).
 
 **Configurator** ([history](HISTORY.md#configurator-and-ini-files))
 - `reALcfg.exe` installs reAL into a game's folder, and edits a game's settings, every game's settings
