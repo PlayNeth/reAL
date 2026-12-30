@@ -1,5 +1,5 @@
 #!/bin/sh
-# A3D 2.0 (src/a3d.c) under Wine: build/a3dtest.exe with this build's dsound.dll and winmm.dll.
+# A3D (src/a3d.c, src/a3d1.c) under Wine: build/a3dtest.exe and a3d1test.exe with this build's dsound.dll and winmm.dll.
 #
 #   WINEPREFIX=... [BUILD=build] sh tests/a3d.sh
 #
@@ -18,6 +18,9 @@
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
 #   late      DirectSound found by name through COM, as on Windows, and no winmm.dll: A3D not offered at all
+#   1.x       A3D 1.x's answers as Aureal's driver gave them on Windows 98 (tests/a3d1test_aureal.txt), however the game
+#             comes by it: from COM, from an a3d.dll of the game's own (build/a3dstub.dll), from reAL's dsound.dll under
+#             that name; and without a3d=true plain DirectSound from that a3d.dll
 #   stress    sources and lists released on other threads while A3D flushes and closes
 here=$(cd "$(dirname "$0")" && pwd)
 B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
@@ -75,6 +78,16 @@ put off 'log=0\n[other.exe]\na3d=true\n'
 run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'
 run gal galaxy > "$T/g"; grep -q 'the sound plays' "$T/g" && grep -qx ok "$T/g"; say galaxy $?
+# what is reAL's own there: the caps, the largest distance, and that each interface of a buffer counts for itself
+one() { sed -e '/^a3d.dll /d' -e '/^  caps /d' -e 's/, distance 1 .*, mode/, mode/' -e '/^-- buffers/,$s/\(another\|the same\), then [01]$/then/' -e '/^  let go /d' "$1"; }
+ask() { (cd "$T/$1" && cp "$B/a3d1test.exe" . && timeout 120 wine a3d1test.exe </dev/null 2>/dev/null | tr -d '\r'); }
+one "$here/a3d1test_aureal.txt" > "$T/b"
+put com 'a3d=true\n'; put stub 'a3d=true\n'; cp "$B/a3dstub.dll" "$T/stub/a3d.dll"; put name 'a3d=true\n' no; cp "$B/dsound.dll" "$T/name/a3d.dll"
+# (from COM the program's own A3dCreate answers, 0)
+for w in com stub name; do ask $w > "$T/g"; [ $w = com ] && sed -i '/^-- A3dCreate/,/^  0*$/s/^  00000000$/  00000001/' "$T/g"; one "$T/g" > "$T/a"; diff "$T/a" "$T/b" || touch "$T/not1"; done
+put none ''; cp "$B/a3dstub.dll" "$T/none/a3d.dll"
+ask none > "$T/g"; [ "$(grep -A3 '^-- A3dCreate' "$T/g" | sed -n '3p;4p' | tr -d '\n')" = '  00000000  IUnknown 00000000, the same, then 1' ] && grep -q '^  IA3d 80004002' "$T/g" || touch "$T/not1"
+[ ! -e "$T/not1" ]; say 1.x $?
 put st 'a3d=true\n'
 put st2 'a3d=true\nfixes=false\n'
 run st stress 300 | grep -qx ok && run st2 stress 60 | grep -qx ok; say stress $?

@@ -204,6 +204,7 @@ struct rl_dsound {
     rl_buffer    *primary;
     BOOL          is_ds8;
     IDirectSound8 *real_ds;     /* the system's DirectSound, for DirectMusic's private interfaces */
+    struct { const void *vtbl; DWORD mode[3], manager; } a3d1;  /* made as A3D 1.x: its IA3d (a3d1.c); NULL otherwise */
 };
 
 HRESULT rl_dsound_create(REFIID riid, void **out, BOOL ds8);
@@ -277,6 +278,8 @@ struct rl_buffer {
     BOOL          eax4_pending;     /* a deferred EAX 4 source set its gains don't have yet */
     BOOL          listener_ok;      /* the primary: made with CTRL3D (its listener is given only then) */
     BOOL          is_a3d;           /* an A3D source's (a3d.c): a3d_pole damps its high frequencies, not EAX */
+    BOOL          is_a3d1;          /* made by an A3D 1.x object: placed by its rules (a3d1.c), and no EAX */
+    BOOL          a3d1_flat;        /* 3D was turned off, and no position set since (fixes=false) */
     float         a3d_pole;         /* the feedback of a one-pole low-pass at 48 kHz, run twice: 0 none, 1 nothing gets through */
     float         a3d_metre;        /* metres to one of A3D's units */
     rl_echo      *echo;             /* its echoes, once it has had any (the device's: rl_device_echo_drop) */

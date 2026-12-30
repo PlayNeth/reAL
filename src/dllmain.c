@@ -69,12 +69,13 @@ static BOOL com_handles(REFCLSID clsid)
 {
     if (!clsid) return FALSE;
     if (g_cfg.music && rm_handles(clsid)) return TRUE;
-    return g_cfg.a3d && !s_a3d_late && (rl_a3d_handles(clsid) || IsEqualCLSID(clsid, &CLSID_DirectSound) || IsEqualCLSID(clsid, &CLSID_DirectSound8));
+    return g_cfg.a3d && !s_a3d_late && (rl_a3d_handles(clsid) || rl_a3d1_handles(clsid) || IsEqualCLSID(clsid, &CLSID_DirectSound) || IsEqualCLSID(clsid, &CLSID_DirectSound8));
 }
 static HRESULT com_create(REFCLSID clsid, REFIID riid, void **out)
 {
     if (g_cfg.music && rm_handles(clsid)) return rm_create(clsid, riid, out);
     if (rl_a3d_handles(clsid)) return rl_a3d_create(riid, out);
+    if (rl_a3d1_handles(clsid)) return rl_a3d1_create(riid, out);
     return rl_dsound_create(riid, out, IsEqualCLSID(clsid, &CLSID_DirectSound8));
 }
 
@@ -281,6 +282,7 @@ static void com_hook_once(int can_load)
         HMODULE pin;
         if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCSTR)com_hook_once, &pin))
             LOG_INFO("COM: cannot pin reAL in memory (%lu)", GetLastError());
+        rl_a3d1_watch();
     }
     HMODULE ole = GetModuleHandleA("ole32.dll");
     if (!ole && can_load) ole = LoadLibraryA("ole32.dll");

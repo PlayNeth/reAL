@@ -1,0 +1,3 @@
+LIBRARY a3d.dll
+EXPORTS
+    "_A3dCreate@12"=A3dCreate@12

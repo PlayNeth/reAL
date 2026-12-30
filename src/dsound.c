@@ -1,5 +1,6 @@
 /* reAL - IDirectSound / IDirectSound8 */
 #include "real.h"
+#include "a3d.h"
 
 static inline rl_dsound *impl(IDirectSound8 *iface)
 {
@@ -17,6 +18,7 @@ static HRESULT WINAPI ds_QueryInterface(IDirectSound8 *iface, REFIID riid, void 
         IDirectSound8_AddRef(iface);
         return S_OK;
     }
+    if (rl_a3d1_query(This, riid, out)) { IDirectSound8_AddRef(iface); return S_OK; }
     /* DirectMusic's synth sink asks for two private interfaces only Microsoft's DirectSound has.
      * Like ALchemy (0x1001b4ed), hand it a real system DirectSound for those, so DirectMusic plays
      * through it; disabledirectmusic=true refuses them as ALchemy does. */

@@ -1,0 +1,143 @@
+a3d.dll loads, A3dCreate there
+-- made through COM
+  IUnknown 00000000, then 0
+  IDirectSound 00000000, then 0
+  IA3d 00000000, then 0
+  IA3d2 00000000, then 0
+  IA3d3 80004002
+  IA3d4 80004002
+-- A3dCreate
+  nowhere to put it 80070057
+  00000001
+  IUnknown 00000000, the same, then 1
+  IDirectSound 00000000, the same, then 1
+  IA3d 00000000, another, then 1
+  IA3d2 00000000, another, then 1
+  IA3d3 80004002
+  IA3d4 80004002
+  IDirectSound3DListener 80004002
+  IKsPropertySet 80004002
+0 P(&I_A3d), P(&a): 00000000
+0 P(&I_A3d2), P(&two): 00000000
+-- DirectSound's
+  caps 00000000: flags f1f, rates 6000 100000, primaries 1, mixing 96 96 96, free 78 78 78, 3D 76 76 76, free 14 14 14
+  speakers 00000000 4
+  initialised again 00000000
+  cooperative level 00000000
+-- IA3d
+  mode: 00000000 2 2 1
+ONE_GetOutputMode P(NULL), P(NULL), P(NULL): 80070057
+  set to 0 0 2: 00000000
+  mode: 00000000 1 1 2
+  set to 1 0 2: 00000000
+  mode: 00000000 1 1 2
+  set to 2 0 2: 00000000
+  mode: 00000000 2 2 2
+  set to 3 0 2: 00000000
+  mode: 00000000 3 3 2
+  set to 1 1 4: 80070057
+  mode: 00000000 3 3 2
+  set to 1 0 0: 00000000
+  mode: 00000000 1 1 1
+  set to 1 0 3: 80070057
+  mode: 00000000 1 1 1
+  set to 9 9 9: 80070057
+  mode: 00000000 1 1 1
+  put back: 00000000
+  manager 00000000 0
+  manager set to 0: 00000000,  manager 00000000 0
+  manager set to 1: 00000000,  manager 00000000 1
+  manager set to 2: 00000000,  manager 00000000 2
+  manager set to 3: 00000000,  manager 00000000 3
+  manager set to 4: 80070057,  manager 00000000 3
+  manager set to 5: 80070057,  manager 00000000 3
+  absorb 00000000 1.00000
+  absorb set to -1: 00000000,  absorb 00000000 0.01000
+  absorb set to 0: 00000000,  absorb 00000000 0.01000
+  absorb set to 0.01: 00000000,  absorb 00000000 0.01000
+  absorb set to 0.05: 00000000,  absorb 00000000 0.01000
+  absorb set to 0.06: 00000000,  absorb 00000000 0.06000
+  absorb set to 0.5: 00000000,  absorb 00000000 0.50000
+  absorb set to 1: 00000000,  absorb 00000000 1.00000
+  absorb set to 2: 00000000,  absorb 00000000 2.00000
+  absorb set to 10: 00000000,  absorb 00000000 10.00000
+  absorb set to 1000: 00000000,  absorb 00000000 1000.00000
+  absorb set to 1: 00000000,  absorb 00000000 1.00000
+-- IA3d2
+  version 0: 80070057
+  version 10: 00000000
+  version 12: 00000000
+  version 20: 80070057
+  version 30: 80070057
+  version 40: 80070057
+  software caps of 0: 80070057 0
+  software caps of 4: 00000000 4
+  software caps of 16: 00000000 10 d 0 0
+  software caps of 20: 00000000 14 d 0 0 0
+  software caps of 24: 00000000 14 d 0 0 0
+  software caps of 28: 00000000 14 d 0 0 0
+  software caps of 32: 00000000 14 d 0 0 0
+  software caps of 36: 00000000 14 d 0 0 0
+  software caps of 40: 00000000 14 d 0 0 0
+  software caps of 44: 00000000 14 d 0 0 0
+  software caps of 48: 00000000 14 d 0 0 0
+  software caps of 64: 00000000 14 d 0 0 0
+  hardware caps of 0: 80070057 0
+  hardware caps of 4: 00000000 4
+  hardware caps of 16: 00000000 10 0 0 0
+  hardware caps of 20: 00000000 10 0 0 0
+  hardware caps of 24: 00000000 10 0 0 0
+  hardware caps of 28: 00000000 10 0 0 0
+  hardware caps of 32: 00000000 10 0 0 0
+  hardware caps of 36: 00000000 10 0 0 0
+  hardware caps of 40: 00000000 10 0 0 0
+  hardware caps of 44: 00000000 10 0 0 0
+  hardware caps of 48: 00000000 10 0 0 0
+  hardware caps of 64: 00000000 10 0 0 0
+-- buffers
+  primary 00000000
+  IUnknown 00000000, another, then 1
+  IDirectSound 80004002
+  IA3d 80004002
+  IA3d2 80004002
+  IA3d3 80004002
+  IA3d4 80004002
+  IDirectSound3DListener 00000000, another, then 1
+  IKsPropertySet 00000000, another, then 0
+  its format 00000000
+  listener 00000000: front 0 0 1, top 0 1 0, metre 1, rolloff 1, Doppler 1
+  mono, flags 0: 00000000, caps 00000000 4, 3D 80004002
+  mono, flags 10: 00000000, caps 00000000 14, 3D 00000000
+  mono, flags 14: 00000000, caps 00000000 14, 3D 00000000
+  mono, flags 18: 00000000, caps 00000000 18, 3D 00000000
+  mono, flags 12: 00000000, caps 00000000 16, 3D 00000000
+  mono, flags 50: 00000000, caps 00000000 54, 3D 00000000
+  mono, flags b0: 00000000, caps 00000000 b4, 3D 00000000
+  stereo, flags 0: 00000000, caps 00000000 4, 3D 80004002
+  stereo, flags 10: 00000000, caps 00000000 14, 3D 00000000
+  stereo, flags 14: 00000000, caps 00000000 14, 3D 00000000
+  stereo, flags 18: 00000000, caps 00000000 18, 3D 00000000
+  stereo, flags 12: 00000000, caps 00000000 16, 3D 00000000
+  stereo, flags 50: 00000000, caps 00000000 54, 3D 00000000
+  stereo, flags b0: 00000000, caps 00000000 b4, 3D 00000000
+  IUnknown 00000000, the same, then 1
+  IDirectSound 80004002
+  IA3d 80004002
+  IA3d2 80004002
+  IA3d3 80004002
+  IA3d4 80004002
+  IDirectSound3DListener 80004002
+  IKsPropertySet 80004002
+  3D buffer 00000000: cone 0 0 0, distance 1 inf, mode 0
+  duplicate 00000000
+  let go 0
+  play 00000000
+  status 5, moving
+  let go 1
+  let go 0
+  let go 1
+  let go 0
+  let go 2
+  let go 1
+  let go 0
+done

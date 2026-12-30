@@ -4,6 +4,8 @@
  * buffer8.c (IDirectSoundBuffer8, IDirectSoundNotify), buffer3d.c (3D buffer, listener) and bufferprop.c (IKsPropertySet,
  * EAX) in order. */
 #include "real.h"
+#include "a3d.h"
+#include "a3dlaw.h"
 #include "fx.h"
 #include "cmss3.h"
 #include "virt.h"
@@ -243,12 +245,12 @@ static void set_doppler(rl_buffer *b, const rl_listener3d *lis, BOOL spatial, BO
         dop += b->eax3.doppler;
         if (dop > 10.0f) dop = 10.0f;
     }
-    b->voice.pitch = spatial ? rl_spatial_doppler(lis, &b->src3d, dop) : 1.0f;
+    b->voice.pitch = !spatial ? 1.0f : b->is_a3d1 ? rl_a3d1_doppler(lis, &b->src3d) : rl_spatial_doppler(lis, &b->src3d, dop);
     /* a sound that comes faster than sound does is not stopped (ALchemy: 0.1 at the least, 0x1003422d; measured).  With the
      * fixes one with no shift that is a number has none */
     if (b->voice.pitch < 0.1f) b->voice.pitch = 0.1f;
     if (g_cfg.fixes && !is_finite(b->voice.pitch)) b->voice.pitch = 1.0f;
-    if (!g_cfg.fixes && !b->sink && !b->is_a3d) buffer_speed(b);
+    if (!g_cfg.fixes && !b->sink && !b->is_a3d && !b->is_a3d1) buffer_speed(b);
 }
 
 static void update_gains(rl_buffer *b)
@@ -257,13 +259,13 @@ static void update_gains(rl_buffer *b)
     b->eax4_pending = FALSE;            /* (its EAX 4 values, set deferred or not, are read now) */
     float base = rl_db100_to_gain(b->volume);
     BOOL is3d = !b->is_primary && (b->desc.dwFlags & DSBCAPS_CTRL3D) != 0;   /* (the primary's: plain 2D, unpanned) */
-    BOOL spatial = is3d && b->src3d.mode != RL_DS3DMODE_DISABLE;
+    BOOL spatial = is3d && b->src3d.mode != RL_DS3DMODE_DISABLE && !(b->a3d1_flat && !g_cfg.fixes);
     BOOL use_hrtf = spatial && b->hrtf && dev->hrtf.dirs;
     /* a 3D buffer with 3D disabled, without the fixes: ALchemy plays it in mono on every speaker there is, the centre and
      * the subwoofer too, and with EAX takes the treble its occlusion, obstruction or direct path loses but not the level
      * (measured: tests/spkprobe.c).  With them it plays as a 2D buffer, with all of its EAX; so do a
-     * sink buffer and an A3D source */
-    const BOOL everywhere = is3d && !spatial && !g_cfg.fixes && !b->sink && !b->is_a3d;
+     * sink buffer and A3D's */
+    const BOOL everywhere = is3d && !spatial && !g_cfg.fixes && !b->sink && !b->is_a3d && !b->is_a3d1;
     rl_geom geo;
     float pan[2];
     /* an A3D source (a3d.c) has its distance, damping and Doppler worked out already: the listener's factors, which are
@@ -271,9 +273,17 @@ static void update_gains(rl_buffer *b)
     rl_listener3d plain;
     const rl_listener3d *lis = &dev->listener;
     if (b->is_a3d) { plain = dev->listener; plain.rolloff_factor = plain.doppler_factor = 0.0f; lis = &plain; }
-    const BOOL eax = is3d && dev->eax_used && !b->is_a3d;
+    const BOOL eax = is3d && dev->eax_used && !b->is_a3d && !b->is_a3d1;
     if (is3d) rl_spatial_geometry(lis, &b->src3d, &geo);    /* (read only for a 3D buffer) */
     else memset(&geo, 0, sizeof(geo));
+    /* A3D 1.x: its own distance, cone and treble, a level for each ear */
+    rl_a3d1_at at = { { 1.0f, 1.0f }, 0.0f, 0 };
+    if (b->is_a3d1 && is3d) {
+        if (spatial) rl_a3d1_place(lis, &b->src3d, rl_a3d1_absorb(), &at);
+        geo.dist_gain = 0.5f * (at.ear[0] + at.ear[1]); geo.cone_gain = 1.0f;
+        for (int k = 0; k < 2; k++) at.ear[k] = geo.dist_gain > 0.0f ? at.ear[k] / geo.dist_gain : 1.0f;
+        b->a3d_pole = at.pole;
+    }
     if (spatial) { pan[0] = geo.pan[0]; pan[1] = geo.pan[1]; }
     else rl_pan_gains(b->is_primary ? 0 : b->pan, pan);
     /* two channels, no HRTF data: ALchemy's levels for the direction (its HRTF renderer's, measured: spatial.c).
@@ -284,6 +294,7 @@ static void update_gains(rl_buffer *b)
     if (spatial && !use_hrtf) {
         float az, el;
         rl_spatial_direction(&dev->listener, &b->src3d, &az, &el);
+        if (at.flat) az = el = 0.0f;
         rl_spatial_stereo_pan(az, el, b->sink, pan);  /* (a DirectMusic sink buffer: Microsoft's, Windows' levels) */
     }
 
@@ -304,7 +315,7 @@ static void update_gains(rl_buffer *b)
         b->sink_cents = rl_sink_cents(f, rate);
         b->voice.pitch = 1.0f;
     }
-    if (b->is_a3d) {            /* (A3D's cards run at 48 kHz: the same cut-off at the output's rate) */
+    if (b->is_a3d || b->is_a3d1) {      /* (A3D's cards run at 48 kHz: the same cut-off at the output's rate) */
         const float rate = dev->out_rate ? (float)dev->out_rate : 48000.0f;
         p.lp_a = b->a3d_pole >= 1.0f ? RL_LP_SHUT : b->a3d_pole > 0.0f ? 1.0f - powf(b->a3d_pole, 48000.0f / rate) : 1.0f;
     }
@@ -333,6 +344,7 @@ static void update_gains(rl_buffer *b)
      * buffer that way with 3D disabled too (tests/levelprobe.c near: both speakers the same, 3.5 dB below the 2D buffer);
      * with the fixes it stays stereo, as a DirectMusic sink buffer, Microsoft's, does */
     b->voice.mono3d = !(spatial || everywhere) || b->voice.channels < 2 ? 0 : b->voice.channels > 2 && !g_cfg.fixes ? 2 : 1;
+    pan[0] *= at.ear[0]; pan[1] *= at.ear[1];
     b->voice.gain[0] = pan[0] * p.direct * base;
     b->voice.gain[1] = pan[1] * p.direct * base;
     /* (a fix: a NaN gain would carry into the mix, the reverb and every later block) */
@@ -679,10 +691,12 @@ HRESULT rl_buffer_create(rl_device *dev, rl_dsound *owner, LPCDSBUFFERDESC desc,
     rl_buffer *b = alloc_buffer(dev);
     if (!b) return DSERR_OUTOFMEMORY;
     b->owner = owner;
+    b->is_a3d1 = owner && owner->a3d1.vtbl;
     memset(&b->desc, 0, sizeof(b->desc));
     memcpy(&b->desc, desc, desc->dwSize >= sizeof(DSBUFFERDESC) ? sizeof(DSBUFFERDESC) : sizeof(DSBUFFERDESC1));
     b->desc.dwSize = sizeof(b->desc);
     b->desc.lpwfxFormat = NULL;
+    if (b->is_a3d1) b->src3d.cone_inside = b->src3d.cone_outside = b->src3d_pending.cone_inside = b->src3d_pending.cone_outside = 0;   /* (Aureal's) */
 
     if (desc->dwFlags & DSBCAPS_PRIMARYBUFFER) return create_primary(dev, b, fl, out);
 
@@ -794,6 +808,7 @@ HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl
     rl_buffer *b = alloc_buffer(dev);
     if (!b) return DSERR_OUTOFMEMORY;
     b->owner = owner;
+    b->is_a3d1 = owner && owner->a3d1.vtbl;
 
     rl_device_addref(dev);                     /* (before the list has it, as rl_buffer_create) */
     EnterCriticalSection(&dev->lock);

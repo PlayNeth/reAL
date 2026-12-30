@@ -33,7 +33,7 @@ fi
 SRCS="src/dllmain.c src/midihook.c src/midistream.c src/midimci.c src/waveout.c src/wavecore.c src/log.c src/refused.c src/dsound.c src/buffer.c src/fx.c src/device.c src/mixcore.c src/echo.c src/spatial.c src/reverb.c src/virt.c src/alrv.c src/hrtf.c src/hrtf_builtin.c"
 # ported parameter code that reproduces ALchemy's float rounding, and A3D's, which is given a game's floats as they are
 # (NaN too): no -ffast-math
-EXACT_SRCS="src/speakers.c src/cmss3.c src/alrv_params.c src/eax.c src/eax4fx.c src/eax4dsp.c src/a3d.c src/a3dwalk.c src/sofa/inflate.c src/hrtf_sofa.c"
+EXACT_SRCS="src/speakers.c src/cmss3.c src/alrv_params.c src/eax.c src/eax4fx.c src/eax4dsp.c src/a3d.c src/a3dwalk.c src/a3d1.c src/a3dlaw.c src/sofa/inflate.c src/hrtf_sofa.c"
 # reDM: the performance engine (dmperf.c includes dmtrack.c and dmstate.c), DLS, synth, reverb, COM layer
 MUSIC_SRCS="src/music/dmtheory.c src/music/dmstyload.c src/music/dmcomp.c src/music/dmcompose.c src/music/dmport.c src/music/dmapcfg.c src/music/dmperf.c src/music/dmseg.c src/music/dmwave.c src/music/dmsmf.c src/music/dmdls.c src/music/dmacm.c src/music/sf2dls.c src/music/msynth.c src/music/wavesrev.c src/music/dmhost.c src/music/dmcom.c src/music/dmgraph.c src/music/dmldr.c src/music/dmavs.c src/music/dmscript.c"
 # bit for bit what the original gives, so no fused multiply-adds either: dsdmo.dll's effects, ALchemy's output limiter,
@@ -70,7 +70,8 @@ else
 fi
 # what is given out: without symbols, and with the checksum Windows' own files have in their header (lld's option)
 SHIP=
-case "$CC" in *clang) LDFLAGS="$LDFLAGS -Wl,-Xlink=-release"; [ "${UBSAN:-0}" = 1 ] || SHIP="-s -Wl,-Xlink=-release" ;; esac
+# (lld honours the .def names as-is: dsound.dll's _A3dCreate@12 is to keep its number.  A MinGW gcc's ld leaves that one out)
+case "$CC" in *clang) LDFLAGS="$(echo "$LDFLAGS" | sed 's/-Wl,--kill-at //') -Wl,-Xlink=-release"; [ "${UBSAN:-0}" = 1 ] || SHIP="-s -Wl,-Xlink=-release" ;; esac
 # the commit built, in the log's first line (so a report's log says which build it came from):
 # only config.c has it, or each commit would build everything again
 REAL_BUILD=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -258,7 +259,8 @@ program build/dlsacm.exe "tests/test_dls.c src/music/dmdls.c src/music/dmacm.c" 
 program build/dmtrace/dmtest.exe dmtrace/dmtest.c
 # a tool class of its own for tooltest's file tool graph (put it next to tooltest.exe), fxtest's effect, and what closes
 # wotest's stream as it ends
-for t in testtool fxprobe exitclose; do program build/$t.dll tests/$t.c "-shared tests/$t.def" tests/$t.def; done
+# (a3dstub: an a3d.dll as games come with, for tests/a3d.sh)
+for t in testtool fxprobe exitclose a3dstub; do program build/$t.dll tests/$t.c "-shared tests/$t.def" tests/$t.def; done
 flush
 rm -f build/*.lib build/*.pdb build/*/*.lib build/*/*.pdb       # (zig's)
 echo "built build/dsound.dll, winmm.dll and reALcfg.exe, the tracers and the test programs"
@@ -298,6 +300,8 @@ native test_wavecore "$N1" tests/test_wavecore.c src/wavecore.c
 native test_speakers "$N1" tests/test_speakers.c src/speakers.c
 native test_cmss3 "$N1" tests/test_cmss3.c src/cmss3.c
 native test_virt "$N1" tests/test_virt.c src/virt.c
+# A3D 1.x: levels, treble and Doppler as recorded from Aureal's driver
+native test_a3dlaw "$N1" tests/test_a3dlaw.c src/a3dlaw.c src/spatial.c src/mixcore.c src/speakers.c src/cmss3.c src/virt.c src/hrtf.c
 native test_doppler "$N1" tests/test_doppler.c src/spatial.c src/speakers.c src/cmss3.c src/virt.c src/mixcore.c src/hrtf.c
 # comparison with ALchemy's own reverb, EAX and effects (ground truth from the emulator, tools/re; optional)
 native test_alrv "$N2" tests/test_alrv.c src/alrv.c src/alrv_params.c
@@ -331,6 +335,7 @@ run "./build/test_mixcore"
 run "./build/test_idle"
 run "./build/test_hrtf"
 run "./build/test_echo"
+run "./build/test_a3dlaw"
 run "./build/test_sofa"
 # SOFA_TESTS=<libmysofa>/tests loads the SOFA files there (its tester*.sofa hold made-up responses, not a head's)
 [ -z "$SOFA_TESTS" ] || run "./build/test_sofa \$(ls '$SOFA_TESTS'/*.sofa | grep -v /tester) | tail -1"

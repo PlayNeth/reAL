@@ -17,11 +17,11 @@ static HRESULT WINAPI dsb_QueryInterface(IDirectSoundBuffer8 *iface, REFIID riid
         *out = &This->IDirectSound3DBuffer_iface;
     else if (IsEqualIID(riid, &IID_IDirectSoundNotify))
         *out = &This->IDirectSoundNotify_iface;
-    else if (IsEqualIID(riid, &IID_IKsPropertySet))
+    else if (IsEqualIID(riid, &IID_IKsPropertySet) && (This->is_primary || !This->is_a3d1))     /* (A3D 1.x: as Aureal's) */
         *out = &This->IKsPropertySet_iface;
     /* the listener: on a primary buffer made with CTRL3D (buffer.c listener_ok), and on a CTRL3D secondary, as
      * ALchemy */
-    else if ((This->is_primary ? This->listener_ok : (This->desc.dwFlags & DSBCAPS_CTRL3D) != 0) &&
+    else if ((This->is_primary ? This->listener_ok : (This->desc.dwFlags & DSBCAPS_CTRL3D) != 0 && !This->is_a3d1) &&
              IsEqualIID(riid, &IID_IDirectSound3DListener))
         *out = &This->IDirectSound3DListener_iface;
 
@@ -520,7 +520,7 @@ static HRESULT WINAPI dsb_SetFrequency(IDirectSoundBuffer8 *iface, DWORD freq)
     This->freq = freq;
     This->freq_zero = !freq;
     /* (without the fixes a game's sounds have a speed limit; A3D's, which ALchemy has not, don't: buffer_speed) */
-    if (This->sink || (!g_cfg.fixes && !This->is_a3d)) rl_buffer_update_gains(This);
+    if (This->sink || (!g_cfg.fixes && !This->is_a3d && !This->is_a3d1)) rl_buffer_update_gains(This);
     else This->voice.rate = freq ? freq : orig_rate(This);
     LeaveCriticalSection(&This->dev->lock);
     return DS_OK;

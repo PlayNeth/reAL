@@ -1,5 +1,5 @@
 /* A3D 1.x (a3d.dll): an IDirectSound of Aureal's with IA3d and IA3d2 beside it.  What it answers, a line each, and what it
- * sounds like, to be recorded: for Windows 98 with Aureal's driver (tools/a3d-kit).  reAL has no A3D 1.x.
+ * sounds like, to be recorded: for Windows 98 with Aureal's driver (tools/a3d-kit), and for reAL's (tests/a3d.sh).
  *
  *   a3d1test.exe            the answers
  *   a3d1test.exe record     noise around the listener and away from it, with SetHFAbsorbFactor
@@ -373,6 +373,7 @@ int main(int argc, char **argv)
 {
     argc = output_to(argc, argv);
     CoInitialize(NULL);
+    timeGetTime();                              /* (winmm.dll, as a game imports it: reAL's next to it loads reAL) */
     CloseHandle(thread(watchdog, (void *)(ULONG_PTR)180000));
     HMODULE h = LoadLibraryA("a3d.dll");
     SAY("a3d.dll %s", h ? "loads" : "does not load");
