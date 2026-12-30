@@ -107,6 +107,9 @@ if command -v parec >/dev/null && command -v python3 >/dev/null; then
         python3 "$here/a3d1_sides.py" "$T/rec" || { echo "(hrtf=$v)"; touch "$T/not1"; }
     done
 fi
+# an ini with a UTF-8 mark, which reAL's winmm.dll reads for itself: the first line counts too
+put mark '\357\273\277a3d=true\n'
+run mark galaxy > "$T/g"; grep -q 'open: A3D yes' "$T/g" && grep -qx ok "$T/g"; say "a UTF-8 mark" $?
 put none ''; cp "$B/a3dstub.dll" "$T/none/a3d.dll"
 ask none > "$T/g"; [ "$(grep -A3 '^-- A3dCreate' "$T/g" | sed -n '3p;4p' | tr -d '\n')" = '  00000000  IUnknown 00000000, the same, then 1' ] && grep -q '^  IA3d 80004002' "$T/g" || touch "$T/not1"
 [ ! -e "$T/not1" ]; say 1.x $?

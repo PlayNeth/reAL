@@ -8,6 +8,7 @@
 #   tests/move.sh     following the default output device, under Wine                 1
 #   tests/cfgui.sh    the configurator's Games page, under Wine                      1
 #   tests/regress.sh  against Microsoft's DLLs (left out with "quick")               45
+#   tests/dlsacm.sh   compressed DLS waves, against Microsoft's (the same)            1
 #
 #   BUILD   the build (build/)
 #   OUT     where each one's output goes (/tmp/real/sp/suite)
@@ -54,6 +55,6 @@ if command -v wine >/dev/null && [ -d "$REAL_PREFIX/drive_c" ]; then
     run cfgui bash "$here/cfgui.sh"
     [ "$1" = quick ] || run regress env OUT="$OUT/regress" bash "$here/regress.sh"
     [ "$1" = quick ] || run dlsacm sh "$here/dlsacm.sh"
-else echo "FAIL  a3d, dsreg, move, cfgui and regress not run: no Wine, or no prefix (tests/mkprefix.sh)"; bad=1; fi
+else echo "FAIL  a3d, dsreg, move, cfgui, regress and dlsacm not run: no Wine, or no prefix (tests/mkprefix.sh)"; bad=1; fi
 [ $bad = 0 ] && echo "suite: all passed" || echo "suite: FAILED"
 exit $bad

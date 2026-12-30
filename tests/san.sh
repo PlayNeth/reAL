@@ -57,8 +57,11 @@ $HOST_CC $SAN -o "$OUT/test_virt" tests/test_virt.c src/virt.c -lm
 
 $HOST_CC $SAN -o "$OUT/test_doppler" tests/test_doppler.c src/spatial.c src/speakers.c src/cmss3.c src/virt.c \
     src/mixcore.c src/hrtf.c -lm
-"$OUT/test_doppler" >/dev/null
-echo "test_doppler: ok"
+"$OUT/test_doppler" tests/gt/doppler.txt
+
+$HOST_CC $SAN -o "$OUT/test_a3dlaw" tests/test_a3dlaw.c src/a3dlaw.c src/spatial.c src/mixcore.c src/speakers.c src/cmss3.c \
+    src/virt.c src/hrtf.c -lm
+"$OUT/test_a3dlaw"
 
 # 2. SOFA reader (third-party libmysofa + inflate + hrtf_sofa)
 for f in src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhead.c src/sofa/hdf/gcol.c \

@@ -57,7 +57,7 @@ typedef struct rl_config {
     int  midi_reverb;           /* reverb send (CC91) through the Waves reverb */
     int  midi_xp;               /* midisynth=xp: sound as Windows XP's synth (swmidi.sys), not Vista's and later's */
     int  a3d_reflections;       /* how loud A3D's reflections are, in per cent of what A3D makes them (0: none) */
-    int  a3d;                   /* Aureal A3D 2.0 answered by reAL (a3d.c; default off) */
+    int  a3d;                   /* Aureal A3D, 1.x and 2.0, answered by reAL (a3d1.c, a3d.c; default off) */
     int  waveout;               /* reAL's winmm.dll: the game's waveOut through reAL (default on; 2: PCM only,
                                  * compressed formats left to the system's) */
 } rl_config;

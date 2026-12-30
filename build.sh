@@ -70,8 +70,9 @@ else
 fi
 # what is given out: without symbols, and with the checksum Windows' own files have in their header (lld's option)
 SHIP=
+# (--gc-sections: without what nothing refers to, most of the GUIDs in the import libraries, 76 KB of dsound.dll)
 # (lld honours the .def names as-is: dsound.dll's _A3dCreate@12 is to keep its number.  A MinGW gcc's ld, which needs the option, cuts it off there)
-case "$CC" in *clang) LDFLAGS="$(echo "$LDFLAGS" | sed 's/-Wl,--kill-at //') -Wl,-Xlink=-release"; [ "${UBSAN:-0}" = 1 ] || SHIP="-s -Wl,-Xlink=-release" ;; esac
+case "$CC" in *clang) LDFLAGS="$(echo "$LDFLAGS" | sed 's/-Wl,--kill-at //') -Wl,-Xlink=-release -Wl,--gc-sections"; [ "${UBSAN:-0}" = 1 ] || SHIP="-s -Wl,-Xlink=-release" ;; esac
 # the commit built, in the log's first line (so a report's log says which build it came from):
 # only config.c has it, or each commit would build everything again
 REAL_BUILD=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -337,6 +338,7 @@ run "./build/test_idle"
 run "./build/test_hrtf"
 run "./build/test_echo"
 run "./build/test_a3dlaw"
+run "./build/test_doppler tests/gt/doppler.txt"
 run "./build/test_sofa"
 # SOFA_TESTS=<libmysofa>/tests loads the SOFA files there (its tester*.sofa hold made-up responses, not a head's)
 [ -z "$SOFA_TESTS" ] || run "./build/test_sofa \$(ls '$SOFA_TESTS'/*.sofa | grep -v /tester) | tail -1"

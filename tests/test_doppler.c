@@ -1,13 +1,16 @@
-/* test_doppler [rate] - reAL's Doppler for DirectMusic's sink buffers on the cases in doppler_cases.h, printed as
- * dopptest prints Microsoft's (the frequency dsound computes and the synth pitch offset). */
+/* test_doppler [expected] - reAL's Doppler for DirectMusic's sink buffers on the cases in doppler_cases.h (the frequency dsound
+ * computes and the synth's pitch offset), printed as dopptest prints Microsoft's; or, with what that printed at 53 bits
+ * (tests/gt/doppler.txt: "dopptest 53" on Windows 7's DLLs), compared with it. */
 #include <stdio.h>
-#include <stdlib.h>
+#include <string.h>
 #include "../src/spatial.h"
 #include "doppler_cases.h"
 
 int main(int argc, char **argv)
 {
-    unsigned rate = argc > 1 ? (unsigned)atoi(argv[1]) : 22050;
+    const unsigned rate = 22050;
+    FILE *want = argc > 1 ? fopen(argv[1], "r") : NULL;
+    int bad = argc > 1 && !want;
     for (unsigned i = 0; i < DOP_NCASES; i++) {
         const dop_case *c = &dop_cases[i];
         rl_listener3d l; rl_source3d s;
@@ -20,7 +23,11 @@ int main(int argc, char **argv)
         s.mode = c->mode;
         unsigned f = c->freq ? c->freq : rate;
         if (s.mode != RL_DS3DMODE_DISABLE) f = rl_spatial_doppler_ds(&l, &s, f);
-        printf("case %u freq %u cents %d\n", i, f, rl_sink_cents(f, rate));
+        char is[64], line[64] = "";
+        snprintf(is, sizeof(is), "case %u freq %u cents %d\n", i, f, rl_sink_cents(f, rate));
+        if (!want) { fputs(is, stdout); continue; }
+        if (!fgets(line, sizeof(line), want) || strcmp(is, line)) { printf("is %sMicrosoft's %s", is, line); bad = 1; }
     }
-    return 0;
+    if (argc > 1) printf("Doppler: %u cases%s\n", (unsigned)DOP_NCASES, bad ? ": WRONG" : ", as Microsoft's");
+    return bad;
 }

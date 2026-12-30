@@ -100,7 +100,8 @@ static void read_a3d(const WCHAR *w, const char *a, const char *exe, int which, 
     CloseHandle(f);
     buf[n] = 0;
     int active = which != 2;
-    for (char *p = buf, *next; *p; p = next) {
+    char *first = buf[0] == '\xEF' && buf[1] == '\xBB' && buf[2] == '\xBF' ? buf + 3 : buf;    /* (a UTF-8 mark, as Notepad puts) */
+    for (char *p = first, *next; *p; p = next) {
         char *e = p;
         while (*e && *e != '\n' && *e != '\r') e++;
         next = *e ? e + 1 : e;

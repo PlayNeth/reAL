@@ -8,7 +8,7 @@
  *                                    otherwise, which the settings for every game do not undo
  *   4. <dir of this dll>\dsound.ini   (ALchemy-compatible flat key=value file; reAL keys work too)
  *   5. <dir of the game exe>\reAL.ini (keys outside sections, [default] and [<game>.exe], in the file's order)
- *   6. environment: REAL_LOG=<0-3>, REAL_INI=<path to an extra ini, highest priority>
+ *   6. environment: REAL_LOG=<0-3>, REAL_INI=<path to an extra ini, highest priority>, REAL_NOFIXES (fixes=false)
  */
 #include "real.h"
 #include "eax4dsp.h"
