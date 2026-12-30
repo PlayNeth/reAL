@@ -85,7 +85,7 @@ static setting s_set[] = {
     { PAGE_SOUND, T_CHECK, L"cmss",      L"CMSS-3D (stereo sound spread over the speakers)", NULL, L"false", NULL, NULL, NULL },
     { PAGE_SOUND, T_EDIT,  L"cmssintensity", L"CMSS-3D intensity (-100 to 99)", NULL, L"0", NULL, NULL, NULL },
     { PAGE_SOUND, T_EDIT,  L"a3dreflections", L"A3D's reflections, % (0 to 200)", NULL, L"100", NULL, NULL, NULL },
-    { PAGE_SOUND, T_CHECK, L"a3d",       L"Aureal A3D (experimental)", NULL, L"false", NULL, NULL, NULL },
+    { PAGE_SOUND, T_CHECK, L"a3d",       L"Aureal A3D (1.x and 2.0)", NULL, L"false", NULL, NULL, NULL },
 
     { PAGE_REDM,  T_CHECK, L"redm",      L"Play DirectMusic with reDM", NULL, L"false", NULL, NULL, NULL },
     { PAGE_REDM, T_CHECK, L"midi",      L"Play Windows MIDI (midiOut, MCI) with reDM", NULL, L"false", NULL, NULL, NULL },
@@ -120,7 +120,7 @@ static struct gameset { const WCHAR *key, *label, *options; HWND ctl; } s_gset[]
     { L"midisynth", L"MIDI sounds as Windows'", L"vista\0xp\0", NULL },
     { L"midireverb", L"Reverb on MIDI music", L"true\0false\0", NULL },
     { L"waveout",   L"waveOut through reAL", L"true\0pcm\0false\0", NULL },
-    { L"a3d",       L"Aureal A3D (experimental)", L"true\0false\0", NULL },
+    { L"a3d",       L"Aureal A3D (1.x and 2.0)", L"true\0false\0", NULL },
     { L"a3dreflections", L"A3D's reflections, %", NULL, NULL },
     { L"speakers",  L"Speakers", L"auto\0stereo\0headphones\0quad\0" L"5.1\0" L"7.1\0", NULL },
     { L"hrtf",      L"HRTF (headphones)", L"auto\0builtin\0off\0", NULL },
@@ -138,7 +138,7 @@ static struct gameset { const WCHAR *key, *label, *options; HWND ctl; } s_gset[]
 #define GROWS 6         /* the Games page's rows: three columns of them, the last place the save button's */
 _Static_assert(NGSET <= 3 * GROWS - 2, "the Games page has no room for another setting");    /* (and "Kept in") */
 
-/* games known to need something, each as it was found with the game itself (but Unreal Tournament: not tried yet).  Known by its exe's name, and by a file beside
+/* games known to need something, each as it was found with the game itself.  Known by its exe's name, and by a file beside
  * it where the name alone says too little (exe NULL: by the file alone) */
 static const struct known {
     const WCHAR *exe, *beside, *title;
@@ -152,7 +152,7 @@ static const struct known {
       L"its A3D sound, and the treble its 11 kHz sounds lack with sinc" },
     { L"unreal.exe", L"Galaxy.dll", L"Unreal", L"a3d\0true\0", 1,
       L"its A3D sound, with Use3dHardware=True in Unreal.ini" },
-    { L"UnrealTournament.exe", L"Galaxy.dll", L"Unreal Tournament", L"a3d\0true\0", 1,       /* (taken to be as Unreal) */
+    { L"UnrealTournament.exe", L"Galaxy.dll", L"Unreal Tournament", L"a3d\0true\0", 1,
       L"its A3D sound, with Use3dHardware=True in UnrealTournament.ini" },
     { NULL, L"PAJAMA2.HE0", L"Pajama Sam 2", L"", 1, L"it plays through waveOut" },
 };

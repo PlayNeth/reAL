@@ -7,8 +7,8 @@
 #include <string.h>
 #include "dmdls.h"
 
-/* The format of a file as given can stop the program: codecs divide by its block and by the samples in one (Wine's MS ADPCM
- * does, unchecked), and take a block to hold at least its header */
+/* The format of a file as given can stop the program: codecs divide by its block and by the samples in one, and read
+ * as many samples as it says from a block, which may not have them (Wine's do, unchecked) */
 static BOOL sound(const WAVEFORMATEX *f)
 {
     if (!f->nChannels || !f->nSamplesPerSec || !f->nBlockAlign) return FALSE;
@@ -17,7 +17,7 @@ static BOOL sound(const WAVEFORMATEX *f)
     if (f->cbSize < 2) return FALSE;
     const DWORD samples = ((const IMAADPCMWAVEFORMAT *)f)->wSamplesPerBlock, head = (ms ? 7u : 4u) * f->nChannels;      /* (at the same place in both) */
     if (!samples || f->nBlockAlign < head) return FALSE;
-    return !ms || samples <= (f->nBlockAlign - head) * 2u / f->nChannels + 2;
+    return samples <= (f->nBlockAlign - head) * 2u / f->nChannels + (ms ? 2 : 1);
 }
 
 /* compressed waves (dswave decodes through ACM: 6c783750): the whole file to PCM, in the format 'wavu' named or

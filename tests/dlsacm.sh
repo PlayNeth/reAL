@@ -22,14 +22,15 @@ for seed in 1 2 3 4 5 6; do
     if [ -s a ] && grep -q '^WAVE' a && cmp -s a b; then echo "ok    compressed DLS waves, collection $seed: $(grep -c '^WAVE' a) waves"
     else echo "FAIL  compressed DLS waves, collection $seed"; diff a b | head -5; bad=1; fi
 done
-# a format no codec can take (Wine's MS ADPCM divides by the block and by the samples in it): the wave stays as it is, and
-# nothing stops
-for what in "2 2" "4 4" "12 2" "18 2"; do
-    rm -f bad.dls
+# a format that would stop a codec (Wine's divide by the block and by the samples in it, and read as many samples as it says):
+# the wave stays as it is, compressed, which leaves the two plain ones
+for what in "2 2 0" "4 4 0" "12 2 0" "18 2 0" "18 2 65533"; do
+    rm -f bad.dls re.bin
     # shellcheck disable=SC2086
-    if python3 "$here/dlsbad.py" t.dls bad.dls $what && timeout 30 wine "$B/dlsacm.exe" bad.dls re.bin > /dev/null 2>&1
-    then echo "ok    compressed DLS waves, their format with 0 at byte ${what% *}"
-    else echo "FAIL  compressed DLS waves, their format with 0 at byte ${what% *}"; bad=1; fi
+    if python3 "$here/dlsbad.py" t.dls bad.dls $what && timeout 30 wine "$B/dlsacm.exe" bad.dls re.bin > /dev/null 2>&1 &&
+       [ "$(python3 "$here/../tools/dmgt/dlcanon.py" re.bin 2> /dev/null | grep -c '^WAVE id [0-9]* fmt (1,')" = 2 ]
+    then echo "ok    compressed DLS waves, their format with ${what##* } at byte ${what%% *}"
+    else echo "FAIL  compressed DLS waves, their format with ${what##* } at byte ${what%% *}"; bad=1; fi
 done
 rm -rf "$T"
 exit $bad

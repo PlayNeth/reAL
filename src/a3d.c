@@ -7,8 +7,8 @@
  *
  * Answers as Aureal's a3dapi.dll 3.02 does on Windows 11 without its card (tests/a3dtest.c nocoop) in the root's
  * calls, the listener, the matrices and the geometry's, but for what says that there is a card: here there is one, with
- * occlusion and reflections.  That DLL makes no source there, so the sources and the rules below are the re-a3d-api
- * reconstruction's, not measured.  What is worked out once a frame, in Flush, is in a3dwalk.c: what is set between two
+ * occlusion and reflections.  That DLL makes no source there: the sources and the rules below are the re-a3d-api
+ * reconstruction's, how they sound since measured with Aureal's own driver (tools/a3d-kit).  What is worked out once a frame, in Flush, is in a3dwalk.c: what is set between two
  * Flushes waits for the second, a Play too; but Stop, a new position in the sound and Play on one that plays (looping or not)
  * act at once.
  *

@@ -124,7 +124,10 @@ static BYTE *exported(BYTE *m, const char *name)       /* (by hand: within the l
     const DWORD *names = (const DWORD *)(m + e->AddressOfNames), *at = (const DWORD *)(m + e->AddressOfFunctions);
     const WORD *ord = (const WORD *)(m + e->AddressOfNameOrdinals);
     for (DWORD k = 0; k < e->NumberOfNames; k++)
-        if (!strcmp((const char *)m + names[k], name)) return ord[k] < e->NumberOfFunctions && at[ord[k]] ? m + at[ord[k]] : NULL;
+        if (!strcmp((const char *)m + names[k], name)) {
+            const DWORD a = ord[k] < e->NumberOfFunctions ? at[ord[k]] : 0;
+            return a && a - d->VirtualAddress >= d->Size ? m + a : NULL;    /* (within the table: another DLL's name, not code) */
+        }
     return NULL;
 }
 static void take(HMODULE m)

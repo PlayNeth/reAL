@@ -791,13 +791,13 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
   exe has that name; the page says so when the list has another. Keys in the section that the page has no field for stay, and
   are shown read-only. An exe whose name reAL couldn't find as a section (letters outside the code page, a `]`) has its folder only.
 - "Fill in what it needs" shows for a game known to need something: `s_known` in `config/reALcfg.c`, what was found with
-  the game itself but for the one marked. It fills in the fields and the `winmm.dll` box; nothing is written until Save and Install.
+  the game itself. It fills in the fields and the `winmm.dll` box; nothing is written until Save and Install.
   - Midnight Club 2 (`mc2.exe`): `redm=true`. Its EAX plays with the defaults, and it loads `dsound.dll` itself.
     (its "Unsupported backbuffer format - please try 32bpp mode" at the intro, and the crash after it in `mc2.exe`, are the video
     mode saved in its `options.cfg`, not reAL's: deleting that file cured it.)
   - Nerf Arena Blast (`nerf.exe`): `a3d=true`, `resampler=linear`, `winmm.dll`.
   - Unreal (`Unreal.exe` with `Galaxy.dll` beside it): `a3d=true`, `winmm.dll`. Its A3D plays with `Use3dHardware=True`.
-  - Unreal Tournament (`UnrealTournament.exe` with `Galaxy.dll`): the same, as it takes A3D 2.0 through Galaxy too; not yet tried with reAL.
+  - Unreal Tournament (`UnrealTournament.exe` with `Galaxy.dll`): the same, as it takes A3D 2.0 through Galaxy too.
   - Pajama Sam 2 (`PAJAMA2.HE0` beside it, whatever the exe): `winmm.dll`.
 - `tests/cfgui.c` (`tests/cfgui.sh`, in the suite) uses the page through its buttons with made-up games.
 
@@ -1319,7 +1319,8 @@ the start of a file no longer spoils its first line.
 - **Compressed waves in a collection** (3.4.0; Gothic 2's are MS ADPCM) are decoded by the system's codecs as they are loaded, as
   dmusic.dll does: up to 3.3.1 the synth refused them, and their instruments were silent. `tests/dlsacm.sh` compares the
   downloads with Microsoft's: 48 such waves and 12 plain ones in six collections, MS ADPCM and IMA ADPCM, some with a format to
-  decode to ('wavu'), the same to the byte. A format no codec can take (a block of 0) is refused before it gets to one. They take
+  decode to ('wavu'), the same to the byte. A format that would stop a codec (a block of 0, more samples than a block has) is refused
+  before it gets to one. They take
   their decoded size in memory: about 15 MB if all of Gothic 2's were loaded.
 
 #### CreatePort, AddPort and music buffers

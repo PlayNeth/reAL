@@ -3,7 +3,7 @@
  *   distance   gain = min / (min + scale (d - min)), scale the root's times the source's; past max it holds, or is
  *              silent with A3D_MUTE
  *   Eq         the product of the root's, the source's (each through a polynomial) and the distance's,
- *              1 - scale (d - min) / (17 min + d), as the feedback of a one-pole low-pass
+ *              1 - scale (d - min) / (17 min + d), for a one-pole low-pass run twice (a3dlaw.c)
  *   Doppler    (c - vl) / (c - vs) with c = 340.5 m/s over the scales
  *   occlusion  the line from the listener to the sound against the polygons: where one is in the way the gain and the
  *              high frequencies are its material's transmittance (the latter through the Eq's polynomial), reached over

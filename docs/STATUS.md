@@ -119,8 +119,8 @@ From Microsoft's DirectMusic:
 Nothing is left of [what was agreed to remain](HISTORY.md#what-was-agreed-to-remain). Smaller things the history leaves
 open:
 - EAX 5 is reported unsupported on purpose: games used it through OpenAL, which OpenAL Soft covers.
-- A3D: how a card plays a reflection is not known, so that part is reAL's own; the rules for sources, occlusion and
-  reflections come from a reconstruction, not from measuring.
+- A3D: [measured](HISTORY.md#measured-with-aureals-own-driver-340) in headphone mode only, so on more than two speakers and
+  with an HRTF the echoes' levels by direction are reAL's own. A3D 1.x has not been played in a game yet.
 - waveOut: of the compressed formats only mu-law and IMA ADPCM were run.
 - `midisynth=xp` does not have swmidi's [DLS level 1 limits](HISTORY.md#midisynthxp-where-swmidisys-differs), which
   matter only with another collection than gm.dls.
