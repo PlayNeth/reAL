@@ -1,14 +1,41 @@
 """mktestdls.py <out.dls> <seed>: a random DLS collection exercising the synth: DLS2 articulations (both EGs with
 delay/hold, LFO and vibrato to pitch/gain/cutoff, controller and velocity/key modulation, the low-pass with Q),
 DLS1 articulations, 8 and 16 bit waves, loops (forward, to the end, short, release), one-shots, key/velocity
-splits, exclusive groups, region attenuation/tuning, drum instruments."""
-import math, struct, sys, random
+splits, exclusive groups, region attenuation/tuning, drum instruments.
+
+MKDLS_ADPCM=miwt: compressed waves among them, MS ADPCM of three block sizes and IMA ADPCM, some with the format that
+DirectMusic Producer notes ('wavu')."""
+import math, os, struct, sys, random
 
 def chunk(cid, data): return cid + struct.pack('<I', len(data)) + data + (b'\0' if len(data) & 1 else b'')
 def lst(typ, *parts): return chunk(b'LIST', typ + b''.join(parts))
 rnd = random.Random(int(sys.argv[2]))
 def tc(sec): return -0x80000000 if sec <= 0 else int(1200 * math.log2(sec) * 65536)
 def pc(hz): return int((1200 * math.log2(hz / 440.0) + 6900) * 65536)
+
+def ms_adpcm(v, rate, block):
+    """MS ADPCM, one channel, as msadp32 reads it: predictor 0 to 6 by the block, 4 bits a sample"""
+    co = [(256, 0), (512, -256), (0, 0), (192, 64), (240, 0), (460, -208), (392, -232)]
+    ad = [230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230]
+    per, out = (block - 7) * 2 + 2, b''
+    v = v + [0] * (-len(v) % per)
+    for at in range(0, len(v), per):
+        s = v[at:at + per]; k = (at // per) % 7; c1, c2 = co[k]; delta = max(16, abs(s[1] - s[0]) // 4 or 16)
+        out += struct.pack('<Bhhh', k, delta, s[1], s[0]); a, b, nib = s[1], s[0], []
+        for x in s[2:]:
+            p = (a * c1 + b * c2) >> 8; e = max(-8, min(7, round((x - p) / delta))); a, b = max(-32768, min(32767, p + e * delta)), a
+            nib.append(e & 15); delta = max(16, ad[e & 15] * delta >> 8)
+        out += bytes(nib[i] << 4 | nib[i + 1] for i in range(0, len(nib), 2))
+    ext = struct.pack('<HH', per, 7) + b''.join(struct.pack('<hh', *c) for c in co)
+    return struct.pack('<HHIIHHH', 2, 1, rate, rate * block // per, block, 4, len(ext)) + ext, out
+def ima_adpcm(v, rate, block):
+    step = [7]
+    while len(step) < 89: step.append(min(32767, max(step[-1] + 1, round(step[-1] * 1.1))))
+    per, out = (block - 4) * 2 + 1, b''
+    v = v + [0] * (-len(v) % per)
+    for at in range(0, len(v), per):
+        s = v[at:at + per]; out += struct.pack('<hBB', s[0], 30, 0) + bytes((hash((at, i)) * 7 + i * 13) & 0x77 for i in range(block - 4))
+    return struct.pack('<HHIIHHHH', 17, 1, rate, rate * block // per, block, 4, 2, per), out
 
 # ---- waves
 waves = []
@@ -38,9 +65,15 @@ for w in range(10):
         loops = struct.pack('<IIII', 16, 1 if loop == 'release' else 0, ls, ll); nl = 1
     wsmp = struct.pack('<IHhiII', 20, unity, rnd.randint(-50, 50), 0, 0, nl) + loops
     fmt = struct.pack('<HHIIHH', 1, 1, rate, rate * bits // 8, bits // 8, bits)
-    waves.append((lst(b'wave', chunk(b'fmt ', fmt), chunk(b'wsmp', wsmp), chunk(b'data', data)), wsmp))
+    more = b''
+    kinds = os.environ.get('MKDLS_ADPCM', '')      # any of m (MS), i (IMA), w (wavu), t (wavu with a lead-in)
+    if kinds and w % 4 != 3:
+        pcm = [int(v * 32767) for v in smp]
+        fmt, data = ima_adpcm(pcm, rate, 256) if 'i' in kinds and w % 4 == 2 else ms_adpcm(pcm, rate, (256, 512, 70)[w % 3])
+        if 'w' in kinds and w % 5 == 1: more = chunk(b'wavu', struct.pack('<BBHHIIHHHI', 1, 1, 1, 1, rate, 2 * rate, 2, 16, 0, 0))
+        if 't' in kinds and w % 5 == 0: more = chunk(b'wavu', struct.pack('<BBHHIIHHHI', 1, 1, 1, 1, rate, 2 * rate, 2, 16, 0, 77))
+    waves.append((lst(b'wave', more, chunk(b'fmt ', fmt), chunk(b'wsmp', wsmp), chunk(b'data', data)), wsmp))
 
-import os
 SKIP = set(int(x, 0) for x in os.environ.get('MKDLS_SKIP', '').split(',') if x)
 def conn(src, ctl, dst, scale, tr=0):
     if dst in SKIP or (src << 16) in SKIP: return b''

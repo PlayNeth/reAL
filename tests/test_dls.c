@@ -1,5 +1,6 @@
 /* test_dls <file.dls> <out.bin>: download every instrument (enumeration order) the way dmgt synth does and write the
- * buffers in DMGT_DLDUMP format ('DMDL', size, buffer), for comparison with dmusic's (tools/dmgt/dlcanon.py) */
+ * buffers in DMGT_DLDUMP format ('DMDL', size, buffer), for comparison with dmusic's (tools/dmgt/dlcanon.py).  Built for
+ * Windows it decodes compressed waves as reDM does (tests/dlsacm.sh) */
 #include "../src/music/dmdls.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,9 @@ int main(int argc, char **argv)
     void *b = malloc(n);
     if (fread(b, 1, n, f) != (size_t)n) return 1;
     fclose(f);
+#ifdef _WIN32
+    dls_set_decoder(rm_acm_decode);
+#endif
     dm_collection *c = dls_load(b, n, 0);
     if (!c) { fprintf(stderr, "load failed\n"); return 1; }
     g_out = fopen(argv[2], "wb");

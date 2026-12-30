@@ -243,7 +243,8 @@ typedef struct dm_wave {
     uint32_t vers[2]; int hasvers;
     char name[64];
 } dm_wave;
-/* a compressed format's decoder (the host's ACM): fills ch, rate and bits unless set (the 'wavu' format) */
+/* a compressed format's decoder (the host's ACM): fills ch, rate and bits unless set (the 'wavu' format); with a rate of
+ * 0, ch and bits are kept and only the rate is its choice */
 typedef int (*dm_wave_decoder)(const uint8_t *wfx, uint32_t wfxlen, const uint8_t *in, uint32_t inlen,
                                uint8_t **out, uint32_t *outlen, uint16_t *ch, uint32_t *rate, uint16_t *bits);
 void dm_wave_set_decoder(dm_wave_decoder fn);

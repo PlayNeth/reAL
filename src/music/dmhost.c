@@ -1398,6 +1398,7 @@ dm_collection *dm_collection_from_file(const char *path, int gm)
         parsed = 1;
         DWORD size = GetFileSize(f, NULL), got = 0;
         void *b = malloc(size ? size : 1);
+        dls_set_decoder(rm_acm_decode);         /* (winmm's MIDI gets here without DirectMusic) */
         if (b && ReadFile(f, b, size, &got, NULL) && got == size) {
             if (size >= 12 && !memcmp(b, "RIFF", 4) && !memcmp((char *)b + 8, "sfbk", 4)) {
                 size_t dn = 0;

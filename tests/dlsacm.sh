@@ -1,0 +1,25 @@
+#!/bin/sh
+# Compressed waves in DLS collections (Gothic 2's are MS ADPCM): the downloads dmusic.dll makes from them against reDM's,
+# with the same codecs, Wine's.
+#
+#   MS_PREFIX=... [BUILD=build] sh tests/dlsacm.sh
+#
+# MS_PREFIX  the Wine prefix with Microsoft's DirectMusic (tests/mkprefix.sh)
+here=$(cd "$(dirname "$0")" && pwd); B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
+export WINEPREFIX=${MS_PREFIX:-/tmp/real/sp/msprefix} WINEDEBUG=-all
+[ -d "$WINEPREFIX/drive_c" ] || { echo "no Microsoft prefix: see tests/mkprefix.sh"; exit 2; }
+T=$(mktemp -d); bad=0
+cd "$T" || exit 2
+echo "0 90 3c 64" > s.txt
+for seed in 1 2 3 4 5 6; do
+    MKDLS_ADPCM=miwt python3 "$here/../tools/dmgt/mktestdls.py" t.dls $seed > /dev/null || exit 2
+    rm -f ms.bin re.bin
+    WINEDLLOVERRIDES="dmusic,dmsynth,dmloader,dmime,dmband,dmstyle,dmcompos,dmscript,dswave=n" DMGT_DLDUMP=ms.bin \
+        timeout 120 wine "$B/dmgt/dmgt.exe" 'C:\windows\system32' synth t.dls ms.wav s.txt > /dev/null 2>&1
+    timeout 60 wine "$B/dlsacm.exe" t.dls re.bin > /dev/null 2>&1
+    python3 "$here/../tools/dmgt/dlcanon.py" ms.bin > a 2> /dev/null; python3 "$here/../tools/dmgt/dlcanon.py" re.bin > b 2> /dev/null
+    if [ -s a ] && grep -q '^WAVE' a && cmp -s a b; then echo "ok    compressed DLS waves, collection $seed: $(grep -c '^WAVE' a) waves"
+    else echo "FAIL  compressed DLS waves, collection $seed"; diff a b | head -5; bad=1; fi
+done
+rm -rf "$T"
+exit $bad

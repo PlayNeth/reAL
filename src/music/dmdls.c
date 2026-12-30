@@ -40,11 +40,14 @@ typedef struct {
 typedef struct {
     uint32_t off; const uint8_t *fmt; uint32_t fmtlen; const uint8_t *data; uint32_t len;
     int atend;                          /* a data chunk (by its size as written) reaching the form's end */
+    uint8_t *own;                       /* a compressed one decoded: its format and data */
 } dls_wave;
 
 /* fixes of dmusic's flaws: on, except for comparison runs */
 static int g_fixes = 1;
 void dls_set_fixes(int on) { g_fixes = on; }
+static dm_wave_decoder g_decode;
+void dls_set_decoder(dm_wave_decoder fn) { g_decode = fn; }
 
 struct dm_collection {
     volatile long refs;                 /* references (dls_addref / dls_release) */
@@ -131,6 +134,43 @@ static void load_instrument(dm_collection *col, rd r)
     col->ins[col->nins++] = in;
 }
 
+/* A compressed wave (Gothic 2's are MS ADPCM), as the synth can play it: dmusic decodes it by ACM (7718afe0) to one
+ * channel of 16 bits, or of 8 if no codec does that (7718b49e), at the rate ACM suggests; or to the format a 'wavu'
+ * chunk notes (7718b6b2: a byte, 1, the WAVEFORMATEX), less the samples at its beginning that this says are not the
+ * sound's.  dmusic does so at each download; here once, as the collection loads: a download has the engine's lock, which
+ * the mixer waits for, and a codec is a DLL to load.  One that no codec decodes stays as it is, and the synth refuses it */
+static void decode_wave(dls_wave *w, riff_rd u)
+{
+    if (!w->fmt || !w->data || w->fmtlen < 14 || riff_u16(w->fmt) == 1 || !g_decode) return;
+    uint8_t *pcm = NULL;
+    uint32_t len = 0, rate = 0, skip = 0;
+    uint16_t ch = 1, bits = 16;
+    const size_t n = (size_t)(u.e - u.p);
+    int ok;
+    if (n >= 2 + 18 && u.p[1] == 1) {
+        ch = riff_u16(u.p + 4); rate = riff_u32(u.p + 6); bits = riff_u16(u.p + 16);
+        if (n >= 2 + 18 + 4) skip = riff_u32(u.p + 20);
+        ok = ch && rate && (bits == 8 || bits == 16) && g_decode(w->fmt, w->fmtlen, w->data, w->len, &pcm, &len, &ch, &rate, &bits);
+    } else {
+        ok = g_decode(w->fmt, w->fmtlen, w->data, w->len, &pcm, &len, &ch, &rate, &bits);
+        if (!ok) { ch = 1; rate = 0; bits = 8; ok = g_decode(w->fmt, w->fmtlen, w->data, w->len, &pcm, &len, &ch, &rate, &bits); }
+    }
+    if (!ok) return;
+    const uint32_t frame = (uint32_t)ch * bits / 8, block = frame ? frame : 1, frames = len / block;
+    const uint32_t from = (skip < frames ? skip : frames) * block;
+    w->own = calloc(1, 16 + (size_t)(len - from) + 1);
+    if (w->own) {
+        const uint32_t avg = rate * block;
+        uint8_t *f = w->own;
+        f[0] = 1; f[2] = (uint8_t)ch; f[3] = (uint8_t)(ch >> 8);
+        for (int k = 0; k < 4; k++) { f[4 + k] = (uint8_t)(rate >> 8 * k); f[8 + k] = (uint8_t)(avg >> 8 * k); }
+        f[12] = (uint8_t)block; f[13] = (uint8_t)(block >> 8); f[14] = (uint8_t)bits;
+        memcpy(f + 16, pcm + from, len - from);
+        w->fmt = f; w->fmtlen = 16; w->data = f + 16; w->len = len - from;
+    }
+    free(pcm);
+}
+
 dm_collection *dls_load(const void *data, size_t size, int gm)
 {
     void *copy = malloc(size ? size : 1);
@@ -204,10 +244,11 @@ dm_collection *dls_load_owned(void *data, size_t size, int gm)
                 const uint8_t *at = c.p;
                 if (!next_chunk(&c, &xid, &x, &xt)) break;
                 if (xid != FCC('L','I','S','T') || xt != FCC('w','a','v','e')) continue;
-                dls_wave w = { (uint32_t)(at - base), NULL, 0, NULL, 0, 0 };
-                rd y; uint32_t yid, yt;
+                dls_wave w = { (uint32_t)(at - base), NULL, 0, NULL, 0, 0, NULL };
+                rd y, wavu = { NULL, NULL }; uint32_t yid, yt;
                 while (next_chunk(&x, &yid, &y, &yt)) {
                     if (yid == FCC('f','m','t',' ')) { w.fmt = y.p; w.fmtlen = (uint32_t)(y.e - y.p); }
+                    else if (yid == FCC('w','a','v','u')) wavu = y;
                     else if (yid == FCC('d','a','t','a')) {
                         w.data = y.p; w.len = (uint32_t)(y.e - y.p);
                         /* 7718b784: the data's end (its position plus its size as written) must be inside the form,
@@ -222,6 +263,7 @@ dm_collection *dls_load_owned(void *data, size_t size, int gm)
                     if (!nw) break;
                     col->waves = nw; col->wavecap = cap;
                 }
+                decode_wave(&w, wavu);
                 col->waves[col->nwaves++] = w;
             }
         }
@@ -237,6 +279,7 @@ static void coll_destroy(dm_collection *c)
         for (int k = 0; k < c->ins[i].nrgn; k++) free(c->ins[i].rgn[k].arts);
         free(c->ins[i].rgn); free(c->ins[i].arts);
     }
+    for (int i = 0; i < c->nwaves; i++) free(c->waves[i].own);
     free(c->ins); free(c->cues); free(c->waves); free(c->cuewave); free(c->data); free(c);
 }
 

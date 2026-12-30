@@ -35,7 +35,7 @@ SRCS="src/dllmain.c src/midihook.c src/midistream.c src/midimci.c src/waveout.c 
 # (NaN too): no -ffast-math
 EXACT_SRCS="src/speakers.c src/cmss3.c src/alrv_params.c src/eax.c src/eax4fx.c src/eax4dsp.c src/a3d.c src/a3dwalk.c src/sofa/inflate.c src/hrtf_sofa.c"
 # reDM: the performance engine (dmperf.c includes dmtrack.c and dmstate.c), DLS, synth, reverb, COM layer
-MUSIC_SRCS="src/music/dmtheory.c src/music/dmstyload.c src/music/dmcomp.c src/music/dmcompose.c src/music/dmport.c src/music/dmapcfg.c src/music/dmperf.c src/music/dmseg.c src/music/dmwave.c src/music/dmsmf.c src/music/dmdls.c src/music/sf2dls.c src/music/msynth.c src/music/wavesrev.c src/music/dmhost.c src/music/dmcom.c src/music/dmgraph.c src/music/dmldr.c src/music/dmavs.c src/music/dmscript.c"
+MUSIC_SRCS="src/music/dmtheory.c src/music/dmstyload.c src/music/dmcomp.c src/music/dmcompose.c src/music/dmport.c src/music/dmapcfg.c src/music/dmperf.c src/music/dmseg.c src/music/dmwave.c src/music/dmsmf.c src/music/dmdls.c src/music/dmacm.c src/music/sf2dls.c src/music/msynth.c src/music/wavesrev.c src/music/dmhost.c src/music/dmcom.c src/music/dmgraph.c src/music/dmldr.c src/music/dmavs.c src/music/dmscript.c"
 # bit for bit what the original gives, so no fused multiply-adds either: dsdmo.dll's effects, ALchemy's output limiter,
 # the conversion to the device's integer formats (rounded as ALchemy rounds), and XP's I3DL2 reverb, translated (its
 # set-up x87 arithmetic in long double, its process kernels SSE2 doubles)
@@ -254,6 +254,7 @@ program build/dmplay_nods.exe tests/dmplay.c -DNO_DSOUND
 program build/listen.exe "tools/listen/listen.c $RES_LISTEN" "$SHIP -mwindows -lcomdlg32 -lshell32"
 # reference renders from Microsoft's DirectMusic (run under Wine, see tools/dmgt/dmgt.c)
 program build/dmgt/dmgt.exe tools/dmgt/dmgt.c
+program build/dlsacm.exe "tests/test_dls.c src/music/dmdls.c src/music/dmacm.c" "" "src/music/dmdls.h src/music/dmi.h"      # (tests/dlsacm.sh)
 program build/dmtrace/dmtest.exe dmtrace/dmtest.c
 # a tool class of its own for tooltest's file tool graph (put it next to tooltest.exe), fxtest's effect, and what closes
 # wotest's stream as it ends

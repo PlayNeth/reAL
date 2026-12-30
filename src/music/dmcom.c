@@ -25,7 +25,6 @@
 #include "dmscript.h"
 #include <dmplugin.h>
 #include <mmreg.h>
-#include <msacm.h>
 
 /* methods reDM does not implement: logged, so a game that relies on one shows up in reAL.log */
 static HRESULT rm_notimpl(const char *fn)
@@ -383,7 +382,8 @@ HRESULT rm_create(REFCLSID clsid, REFIID riid, void **out)
     LOG_CALL("music: create %s (%s)", guidstr(clsid, b1), guidstr(riid, b2));
     *out = NULL;
     test_hooks();
-    dm_wave_set_decoder(acm_decode);
+    dm_wave_set_decoder(rm_acm_decode);
+    dls_set_decoder(rm_acm_decode);
     dm_unk_ref = unk_ref;
     dms_resort_hook = resort_hook;
     if (IsEqualCLSID(clsid, &RM_CLSID_DirectSoundWave)) {

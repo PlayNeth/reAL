@@ -53,6 +53,7 @@ if command -v wine >/dev/null && [ -d "$REAL_PREFIX/drive_c" ]; then
     run move bash "$here/move.sh"
     run cfgui bash "$here/cfgui.sh"
     [ "$1" = quick ] || run regress env OUT="$OUT/regress" bash "$here/regress.sh"
+    [ "$1" = quick ] || run dlsacm sh "$here/dlsacm.sh"
 else echo "FAIL  a3d, dsreg, move, cfgui and regress not run: no Wine, or no prefix (tests/mkprefix.sh)"; bad=1; fi
 [ $bad = 0 ] && echo "suite: all passed" || echo "suite: FAILED"
 exit $bad
