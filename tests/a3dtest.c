@@ -15,6 +15,8 @@
  *   a3dtest.exe echoes | echoes2               whether there are any, and clicks with some, to be recorded as well:
  *                                              with the a3dapi.dll beside this, with the one registered
  *   a3dtest.exe angles                        echoes from all round, of several walls, coming and going: to be recorded too
+ *   a3dtest.exe manual                        what the SDK's manual says and none of the others tries; the second half to be
+ *                                              recorded ("manual quiet": only the answers)
  *   a3dtest.exe play [seconds]                 a sound around the listener, as Unreal's Galaxy sets its own up
  *
  * What is not a return value or a getter is read through GetAudibility, a quarter of each ear's gain and half the
@@ -33,6 +35,7 @@ DEFINE_GUID(C_A3dApi, 0x92fa2c24, 0x253c, 0x11d2, 0x90, 0xfb, 0x00, 0x60, 0x08, 
 DEFINE_GUID(I_A3d, 0xd8f1eee1, 0xf634, 0x11cf, 0x87, 0x00, 0x00, 0xa0, 0x24, 0x5d, 0x91, 0x8b);
 DEFINE_GUID(I_A3d3, 0xc398e560, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
 DEFINE_GUID(I_A3d4, 0xe4c40280, 0xccba, 0x11d2, 0x9d, 0xcf, 0x00, 0x50, 0x04, 0x11, 0x58, 0x2f);
+DEFINE_GUID(I_A3d5, 0x9ae07221, 0x8ac4, 0x11d3, 0xb6, 0xaa, 0x00, 0x60, 0x08, 0x79, 0xf3, 0xee);
 DEFINE_GUID(I_Geom, 0xc398e561, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
 DEFINE_GUID(I_Listener, 0xc398e563, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
 
@@ -1019,6 +1022,182 @@ static void angles(void)
     fade(m, "a wall between, none, one", between);
     CALL(g_mat, 2); CALL(c, 2); CALL(m, 2); close_a3d();
 }
+/* ---- what the manual says */
+static float number(void *o, int m) { float v = -9; CALL(o, m, P(&v)); return v; }
+static void flushes(int ms) { for (const DWORD t0 = GetTickCount(); GetTickCount() - t0 < (DWORD)ms; Sleep(10)) CALL(g_root, ROOT_Flush); }
+/* how long until each event comes, up to `ms`; -1 not at all */
+static void wait_for(const char *what, HANDLE *ev, int n, int ms)
+{
+    int at_[4] = { -1, -1, -1, -1 };
+    const DWORD t0 = GetTickCount();
+    while (GetTickCount() - t0 < (DWORD)ms) {
+        for (int k = 0; k < n; k++) if (at_[k] < 0 && WaitForSingleObject(ev[k], 0) == WAIT_OBJECT_0) at_[k] = GetTickCount() - t0;
+        CALL(g_root, ROOT_Flush); Sleep(5);
+    }
+    printf("  %s:", what);
+    for (int k = 0; k < n; k++) if (at_[k] < 0) printf(" never"); else printf(" %d", (at_[k] + 50) / 100);
+    printf(" (tenths of a second)\n"); fflush(stdout);
+}
+static void manual_answers(void)
+{
+    void *s, *q = NULL, *m = NULL, *u = NULL;
+    float a, b, v[2] = { 0.5f, 0.25f }, three[3] = { 1, 1, 1 }; DWORD n = 99, st = 99;
+    HRESULT hr;
+    printf("-- the root\n");
+    hr = CALL(g_root, 0, P(&I_A3d5), P(&u)); printf("  IA3d5: %08lx\n", hr);
+    if (SUCCEEDED(hr) && u) CALL(u, 2);
+    DW(g_root, ROOT_GetNumFallbackSources); T(g_root, ROOT_SetNumFallbackSources, D(65)); DW(g_root, ROOT_GetNumFallbackSources);
+    FL(g_root, ROOT_GetHFAbsorbFactor, 1); T(g_root, ROOT_SetHFAbsorbFactor, F(3)); FL(g_root, ROOT_GetHFAbsorbFactor, 1); T(g_root, ROOT_SetHFAbsorbFactor, F(1));
+    T(g_root, ROOT_SetResourceManagerMode, D(1)); DW(g_root, ROOT_GetResourceManagerMode); T(g_root, ROOT_RegisterVersion, D(20));
+
+    printf("-- a source\n");
+    s = sound(1, 1000);
+    if (!s) { printf("none\n"); return; }
+    FL(s, SRC_GetCone, 3); FL(s, SRC_GetPriority, 1); DW(s, SRC_GetRenderMode); DW(s, SRC_GetType);
+    T(s, SRC_SetDopplerScale, F(-1)); FL(s, SRC_GetDopplerScale, 1); CALL(s, SRC_SetDopplerScale, F(1));
+    T(s, SRC_Play, D(5)); T(s, SRC_SetCone, F(0), F(0), F(0)); FL(s, SRC_GetCone, 3); T(s, SRC_SetCone, F(90), F(60), F(0.5f)); FL(s, SRC_GetCone, 3); CALL(s, SRC_SetCone, F(0), F(0), F(1));
+    printf("  pan of a 3D source: %08lx", CALL(s, SRC_SetPanValues, D(2), P(v))); a = b = -1; { float w[2] = { -1, -1 }; CALL(s, SRC_GetPanValues, D(2), P(w)); a = w[0]; b = w[1]; } printf(", reads %g %g\n", a, b);
+    v[0] = v[1] = 1; CALL(s, SRC_SetPanValues, D(2), P(v)); printf("  one channel %08lx, three %08lx\n", CALL(s, SRC_SetPanValues, D(1), P(v)), CALL(s, SRC_SetPanValues, D(3), P(three)));
+    CALL(s, SRC_GetMinMaxDistance, P(&a), P(&b), P(&n)); printf("  distance %g %g %lu", a, b, n);
+    CALL(g_root, ROOT_SetUnitsPerMeter, F(10)); CALL(s, SRC_GetMinMaxDistance, P(&a), P(&b), P(&n)); printf(", with 10 to the metre %g %g %lu", a, b, n);
+    CALL(s, SRC_SetMinMaxDistance, F(3), F(70), D(0)); CALL(g_root, ROOT_SetUnitsPerMeter, F(1)); CALL(s, SRC_GetMinMaxDistance, P(&a), P(&b), P(&n)); printf(", 3 70 set, then 1 to the metre: %g %g %lu\n", a, b, n);
+    CALL(s, SRC_SetMinMaxDistance, F(1), F(5000), D(0));
+
+    printf("-- audibility and occlusion, of one behind a wall\n");
+    CALL(g_geom, GEOM_NewMaterial, P(&m)); CALL(m, MAT_SetTransmittance, F(0.2f), F(0.75f)); CALL(g_geom, GEOM_BindMaterial, P(m));
+    at(s, 0.3f, 0.2f, 10); square(5, 4, 4);
+#define HOW(what) do { CALL(s, SRC_GetStatus, P(&st)); printf("  %s: %.3f %.3f, status %lx\n", what, number(s, SRC_GetAudibility), number(s, SRC_GetOcclusionFactor), st); fflush(stdout); } while (0)
+    HOW("not played"); flushes(100); HOW("not played, after a Flush"); CALL(s, SRC_Play, D(1)); HOW("Play, no Flush yet"); flushes(700); HOW("playing");
+    CALL(s, SRC_Stop); HOW("Stop, no Flush yet"); flushes(100); HOW("stopped"); CALL(s, SRC_Rewind); CALL(s, SRC_Play, D(0)); flushes(1500); HOW("played to its end");
+    CALL(g_root, ROOT_Clear);
+
+    printf("-- render modes\n");
+    at(s, 1, 0, 0);
+    static const DWORD rm[] = { 0x2c, 0x20, 0, 0x21, 1, 0xd, 0xc };
+    for (int k = 0; k < 7; k++) {
+        hr = CALL(s, SRC_SetRenderMode, D(rm[k])); CALL(s, SRC_GetRenderMode, P(&n)); printf("  %lx: %08lx, reads %lx", rm[k], hr, n);
+        printf(", then SetPosition %08lx, SetEq %08lx, SetPanValues %08lx, SetGain %08lx\n", CALL(s, SRC_SetPosition3f, F(1), F(0), F(0)), CALL(s, SRC_SetEq, F(1)), CALL(s, SRC_SetPanValues, D(2), P(v)), CALL(s, SRC_SetGain, F(1)));
+    }
+
+    printf("-- events\n");
+    HANDLE ev[4];
+    for (int k = 0; k < 4; k++) ev[k] = CreateEventA(NULL, FALSE, FALSE, NULL);
+    printf("  set %08lx, the end %08lx, beyond it %08lx\n", CALL(s, SRC_SetWaveEvent, D(28800), P(ev[0])), CALL(s, SRC_SetWaveEvent, D(0xffffffff), P(ev[1])), CALL(s, SRC_SetWaveEvent, D(200000), P(ev[2])));
+    CALL(s, SRC_Rewind); CALL(s, SRC_Play, D(0)); wait_for("once: at 0.3 s, the end, beyond", ev, 3, 1600);
+    CALL(s, SRC_Rewind); CALL(s, SRC_Play, D(1)); wait_for("looping", ev, 3, 1600);
+    printf("  set while it plays, at 0.6 s: %08lx\n", CALL(s, SRC_SetWaveEvent, D(57600), P(ev[3]))); wait_for("and then: at 0.3 s, the end, beyond, 0.6 s", ev, 4, 1200);
+    CALL(s, SRC_Stop); wait_for("Stop", ev, 4, 300);
+    printf("  the same place again %08lx, none %08lx\n", CALL(s, SRC_SetWaveEvent, D(28800), P(ev[3])), CALL(s, SRC_SetWaveEvent, D(57600), P(NULL)));
+    CALL(s, SRC_Rewind); CALL(s, SRC_Play, D(0)); wait_for("at 0.3 s first, the end, beyond, at 0.3 s now", ev, 4, 1600);
+    hr = CALL(g_root, ROOT_DuplicateSource, P(s), P(&q)); printf("  a copy %08lx\n", hr);
+    if (SUCCEEDED(hr) && q) { CALL(q, SRC_Play, D(0)); wait_for("the copy's", ev, 4, 1600); CALL(q, 2); }
+    printf("  cleared %08lx\n", CALL(s, SRC_ClearWaveEvents)); CALL(s, SRC_Rewind); CALL(s, SRC_Play, D(0)); wait_for("none left", ev, 4, 1600);
+    for (int k = 0; k < 4; k++) CloseHandle(ev[k]);
+
+    printf("-- materials\n");
+    for (int k = -1; k < 26; k++) {
+        float g[4] = { -1, -1, -1, -1 };
+        if (k >= 0) { hr = CALL(m, MAT_SelectPreset, D(k)); if (k < 2 || SUCCEEDED(hr)) printf("  preset %d: %08lx,", k, hr); }
+        CALL(m, MAT_GetReflectance, P(&g[0]), P(&g[1])); CALL(m, MAT_GetTransmittance, P(&g[2]), P(&g[3]));
+        if (k < 2 || SUCCEEDED(hr)) printf("  back %g %g, through %g %g\n", g[0], g[1], g[2], g[3]);
+    }
+    n = 99; hr = CALL(m, MAT_GetClosestPreset, P(&n)); printf("  the closest %08lx %lu\n", hr, n);
+    u = NULL; hr = CALL(m, MAT_Duplicate, P(&u)); printf("  a copy %08lx\n", hr); if (SUCCEEDED(hr) && u) CALL(u, 2);
+    CALL(m, 2); CALL(s, 2);
+}
+static void manual_sounds(void)
+{
+    void *s = sound(1, 500), *c = sound(0, 1200), *l = NULL, *e = NULL;
+    float half[2] = { 1, 0.5f }, one[2] = { 1, 1 };
+    if (!s || !c) { printf("no source\n"); return; }
+    /* where it is, how loud, how dull: each against the first */
+#define HEAR(what) once(s, 800, what)
+    at(s, 0, 0, 1); HEAR("1 ahead");
+    CALL(s, SRC_SetOrientation6f, F(0), F(0), F(1), F(0), F(1), F(0));
+    CALL(s, SRC_SetCone, F(60), F(90), F(0.1f)); HEAR("facing away, a cone of 60 90 0.1");
+    CALL(s, SRC_SetCone, F(0), F(0), F(0.1f)); HEAR("facing away, a cone of 0 0 0.1");
+    CALL(s, SRC_SetCone, F(0), F(1), F(0.1f)); HEAR("facing away, a cone of 0 1 0.1"); CALL(s, SRC_SetCone, F(0), F(0), F(1));
+    at(s, 8, 0, 0); HEAR("8 to the right");
+    CALL(s, SRC_SetEq, F(0.3f)); HEAR("8 to the right, Eq 0.3"); CALL(s, SRC_SetEq, F(1));
+    CALL(s, SRC_SetRenderMode, D(1)); HEAR("mono, 8 to the right"); CALL(s, SRC_SetEq, F(0.3f)); HEAR("mono, 8 to the right, Eq 0.3"); CALL(s, SRC_SetEq, F(1));
+    CALL(g_root, ROOT_SetEq, F(0.3f)); HEAR("mono, 8 to the right, all of it Eq 0.3"); CALL(g_root, ROOT_SetEq, F(1));
+    CALL(s, SRC_SetRenderMode, D(0x20)); HEAR("native from 3D"); CALL(s, SRC_SetEq, F(0.3f)); HEAR("native from 3D, Eq 0.3"); CALL(s, SRC_SetEq, F(1));
+    CALL(g_root, ROOT_SetEq, F(0.3f)); HEAR("native from 3D, all of it Eq 0.3"); CALL(g_root, ROOT_SetEq, F(1));
+    CALL(s, SRC_SetPanValues, D(2), P(half)); HEAR("native from 3D, pan 1 0.5"); CALL(s, SRC_SetPanValues, D(2), P(one));
+    CALL(s, SRC_SetRenderMode, D(0xc)); HEAR("3D again, 8 to the right");
+    void *t = NULL; short *p; DWORD n, x = 1; WAVEFORMATEX f = { WAVE_FORMAT_PCM, 1, 48000, 96000, 2, 16, 0 };
+    CALL(g_root, ROOT_NewSource, D(1), P(&t));
+    if (t) {
+        CALL(t, SRC_SetWaveFormat, P(&f)); CALL(t, SRC_AllocateWaveData, D(48000));
+        p = lock_all(t, &n);
+        if (p) { for (DWORD k = 0; k < n / 2; k++) { x = x * 1664525u + 1013904223u; p[k] = (short)((int)(x >> 16) - 32768) / 4; } CALL(t, SRC_Unlock, P(p), D(n), P(NULL), D(0)); }
+        at(t, 8, 0, 0); once(t, 800, "made native, 8 to the right"); CALL(t, SRC_SetRenderMode, D(0xc)); once(t, 800, "3D from native, 8 to the right"); CALL(t, 2);
+    }
+    f.nChannels = 2; f.nBlockAlign = 4; f.nAvgBytesPerSec = 192000; t = NULL; x = 1;
+    CALL(g_root, ROOT_NewSource, D(0), P(&t));
+    if (t) {                                        /* noise on the left, nothing on the right */
+        CALL(t, SRC_SetWaveFormat, P(&f)); printf("  stereo: %08lx\n", CALL(t, SRC_AllocateWaveData, D(96000)));
+        p = lock_all(t, &n);
+        if (p) { for (DWORD k = 0; k < n / 4; k++) { x = x * 1664525u + 1013904223u; p[2 * k] = (short)((int)(x >> 16) - 32768) / 4; p[2 * k + 1] = 0; } CALL(t, SRC_Unlock, P(p), D(n), P(NULL), D(0)); }
+        at(t, 0, 0, 1); once(t, 800, "stereo, only its left, 1 ahead"); CALL(t, SRC_SetRenderMode, D(0x20)); once(t, 800, "stereo, only its left, native"); CALL(t, 2);
+    }
+    at(s, 8, 0, 0);
+    CALL(g_root, ROOT_SetHFAbsorbFactor, F(3)); HEAR("8 to the right, absorb 3"); CALL(g_root, ROOT_SetHFAbsorbFactor, F(1));
+    CALL(g_root, ROOT_SetUnitsPerMeter, F(10)); HEAR("8 to the right, 10 to the metre");
+    static const float near_[] = { 0.05f, 0.1f, 0.3f, 0.6f, 0.8f };
+    char w[64];
+    for (int k = 0; k < 5; k++) { at(s, near_[k], 0, 0); sprintf(w, "%g to the right, 10 to the metre", near_[k]); HEAR(w); }
+    CALL(g_root, ROOT_SetUnitsPerMeter, F(1));
+    static const float nearer[] = { 0.02f, 0.03f, 0.06f, 0.08f };
+    for (int k = 0; k < 4; k++) { at(s, nearer[k], 0, 0); sprintf(w, "%g to the right", nearer[k]); HEAR(w); }
+
+    /* what a wall lets through, and what a list keeps of a material */
+    void *thin = NULL, *thick = NULL;
+    CALL(g_geom, GEOM_NewMaterial, P(&thin)); CALL(thin, MAT_SetTransmittance, F(0.5f), F(1)); CALL(thin, MAT_SetReflectance, F(1), F(1));
+    CALL(g_geom, GEOM_NewMaterial, P(&thick)); CALL(thick, MAT_SetTransmittance, F(0.5f), F(0)); CALL(thick, MAT_SetReflectance, F(1), F(0));
+    CALL(s, SRC_SetDistanceModelScale, F(0)); at(s, 0.3f, 0.2f, 10); HEAR("10 ahead, no distance");
+#define WALL(what) do { flushes(700); HEAR(what); CALL(g_root, ROOT_Clear); } while (0)
+    CALL(g_geom, GEOM_BindMaterial, P(thin)); square(5, 4, 4); WALL("through a wall of 0.5 1");
+    CALL(g_geom, GEOM_BindMaterial, P(thick)); square(5, 4, 4); WALL("through a wall of 0.5 0");
+    CALL(g_geom, GEOM_NewList, P(&l));
+    if (l) {
+        CALL(g_geom, GEOM_BindMaterial, P(thin)); CALL(l, LIST_Begin); square(5, 4, 4); CALL(l, LIST_End);
+        CALL(g_geom, GEOM_BindMaterial, P(thin)); CALL(l, LIST_Call); WALL("a list, 0.5 1 bound as it was made and as it is called");
+        CALL(g_geom, GEOM_BindMaterial, P(thick)); CALL(l, LIST_Call); WALL("a list, 0.5 1 bound as it was made, 0.5 0 as it is called");
+        CALL(l, 2);
+    }
+    CALL(g_geom, GEOM_BindMaterial, P(thin)); CALL(g_geom, GEOM_SetPolygonBloatFactor, F(4)); panel(3, 0, 5, 2, 1, 4); WALL("a wall beside the way, bloat 4");
+    CALL(g_geom, GEOM_SetPolygonBloatFactor, F(1)); panel(3, 0, 5, 2, 1, 4); WALL("a wall beside the way, bloat 1");
+
+    /* echoes: of a mono source, of one that is not to have any, without a Tag */
+    at(c, 0, 0, 1);
+    CALL(g_geom, GEOM_NewMaterial, P(&e)); CALL(e, MAT_SetReflectance, F(1), F(1)); CALL(e, MAT_SetTransmittance, F(0), F(0));
+    static const struct { DWORD mode; const char *n; } em[] = { { 0xc, "3D" }, { 0xd, "mono" }, { 0x2c, "native" }, { 8, "3D without them" }, { 0xc, "3D again" } };
+    for (int k = 0; k < 5; k++) {
+        CALL(c, SRC_SetRenderMode, D(em[k].mode)); CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(e)); wall_for(90, 0, 6); back(c, em[k].n);
+    }
+    CALL(c, SRC_SetGain, F(0.5f)); back(c, "3D, its gain 0.5"); CALL(c, SRC_SetGain, F(1));
+    CALL(c, SRC_SetCone, F(60), F(90), F(0.1f)); CALL(c, SRC_SetOrientation6f, F(0), F(0), F(1), F(0), F(1), F(0)); back(c, "3D, a cone of 60 90 0.1 that faces away");
+    CALL(c, SRC_SetCone, F(0), F(0), F(1));
+    /* "geometric reverb will automatically be enabled for any title that uses reflections" (3.0's manual): a tail after the six echoes? */
+    CALL(e, MAT_SetReflectance, F(0.9f), F(0.9f));
+    for (int k = 0; k < 2; k++) {
+        static const float half_[2][3] = { { 5, 2, 5 }, { 25, 10, 25 } };
+        CALL(g_root, ROOT_Clear); CALL(g_geom, GEOM_BindMaterial, P(e));
+        for (int j = 0; j < 6; j++) panel(j / 2 ? 0 : half_[k][0] * (j & 1 ? 1 : -1), j / 2 == 1 ? half_[k][1] * (j & 1 ? 1 : -1) : 0, j / 2 == 2 ? half_[k][2] * (j & 1 ? 1 : -1) : 0, j / 2, 60, 4);
+        flushes(1000); back(c, k ? "a room of 50 20 50" : "a room of 10 4 10"); flushes(1000);
+    }
+    CALL(e, 2); CALL(thin, 2); CALL(thick, 2); CALL(s, 2); CALL(c, 2);
+}
+static void manual(BOOL quiet)
+{
+    g_features = 0x4c2;
+    if (FAILED(open_a3d(NULL, &I_A3d4, &g_root)) || !g_root || !walls_on(1)) { printf("not made\n"); close_a3d(); return; }
+    CALL(g_geom, GEOM_Enable, D(2)); CALL(g_root, ROOT_SetMaxReflectionDelayTime, F(2)); CALL(g_root, ROOT_SetOutputMode, D(1), D(1), D(1));
+    manual_answers();
+    if (!quiet) { printf("-- to be heard\n"); manual_sounds(); }
+    close_a3d();
+}
 static void about(void)
 {
     static const char *const names[] = { "a3d.dll", "a3dapi.dll", "dsound.dll", "ddraw.dll", "a3dapi.dll" };
@@ -1283,7 +1462,7 @@ int main(int argc, char **argv)
     const BOOL sing = argc > 1 && !strcmp(argv[1], "play");
     g_nocoop = argc > 1 && !strcmp(argv[argc - 1], "nocoop");
     const BOOL refl = argc > 1 && !strcmp(argv[1], "reflect"), click = argc > 1 && !strcmp(argv[1], "echo");
-    const BOOL two = argc > 1 && !strcmp(argv[1], "beside"), echo2 = argc > 1 && !strncmp(argv[1], "echoes", 6), echo3 = argc > 1 && !strcmp(argv[1], "angles"), rec = echo2 || echo3 || (argc > 1 && !strcmp(argv[1], "record"));
+    const BOOL two = argc > 1 && !strcmp(argv[1], "beside"), echo2 = argc > 1 && !strncmp(argv[1], "echoes", 6), echo3 = argc > 1 && !strcmp(argv[1], "angles"), man = argc > 1 && !strcmp(argv[1], "manual"), rec = echo2 || echo3 || man || (argc > 1 && !strcmp(argv[1], "record"));
     if (argc > 1 && !strcmp(argv[1], "about")) { about(); return 0; }
     if (argc > 1 && !strcmp(argv[1], "quick")) { s_seen = TRUE; open_window(); come_to_front(); quick(); fflush(stdout); ExitProcess(0); }
     BOOL walls = FALSE;
@@ -1294,9 +1473,11 @@ int main(int argc, char **argv)
     CloseHandle(thread(watchdog, (void *)(ULONG_PTR)(rec ? 300000 : 60000)));
     if (gal) timeGetTime();                     /* (winmm.dll imported, as the game's) */
     else if (!dll) LoadLibraryA("dsound.dll");
-    s_seen = rec;
+    const BOOL quiet = man && argc > 2 && !strcmp(argv[2], "quiet");
+    s_seen = rec && !quiet;
     open_window();
-    if (rec) come_to_front();
+    if (rec && !quiet) come_to_front();
+    if (man) { manual(quiet); printf("done\n"); fflush(stdout); ExitProcess(0); }
     if (echo3) { angles(); printf("done\n"); fflush(stdout); ExitProcess(0); }
     if (echo2) {
         g_system = argv[1][6] != 0;

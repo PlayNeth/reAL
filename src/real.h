@@ -307,6 +307,7 @@ void rl_buffer_set_unlimited(rl_buffer *b, BOOL on);
 /* where the buffer's mix is (bytes): its play cursor is up to the resampler's taps behind it (rl_voice_cursor_bytes) */
 DWORD rl_buffer_position_bytes(rl_buffer *b);
 HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl_buffer **out);
+HRESULT rl_buffer_notify(rl_buffer *b, DWORD count, LPCDSBPOSITIONNOTIFY pos, BOOL playing);     /* SetNotificationPositions */
 rl_buffer *rl_buffer_from_iface(IDirectSoundBuffer *i);       /* a live reAL buffer, or NULL */
 void    rl_buffers_orphan(rl_device *dev, rl_dsound *owner);   /* owner released */
 /* SetCooperativeLevel: the owner's level, and what it does to its buffers (DSSCL_WRITEPRIMARY) */

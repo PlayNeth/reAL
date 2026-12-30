@@ -27,6 +27,7 @@ Send back: A3DOUT.IMG and a3d.wav.
 RUN2.BAT on the CD is a second recording, of three minutes: the echoes, and A3D 1.x step by step. The same steps, with RUN2.BAT in
 place of RUN.BAT.
 RUN3.BAT is a third: echoes from all round and of several walls, coming and going, and the rest of A3D 1.x.
+RUN4.BAT is a fourth, of three minutes: what the A3D SDK's manual says and the others have not tried.
 
 A program that crashes there says something too: close its message and let the rest go on.
 There is nothing of Aureal's in here.

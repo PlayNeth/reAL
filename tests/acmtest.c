@@ -10,7 +10,7 @@
 static const struct { WORD tag, ch, block, samples; BOOL good; } s_f[] = {
     { 2, 1, 256, 500, TRUE }, { 2, 1, 70, 128, TRUE }, { 2, 2, 512, 500, TRUE }, { 2, 2, 1024, 1012, TRUE }, { 17, 1, 256, 505, TRUE },
     { 17, 1, 1024, 2041, TRUE }, { 17, 2, 512, 505, TRUE }, { 17, 2, 2048, 2041, TRUE }, { 7, 1, 1, 0, TRUE }, { 7, 2, 2, 0, TRUE },
-    { 2, 1, 256, 501, FALSE }, { 2, 2, 512, 502, FALSE }, { 2, 1, 6, 2, FALSE }, { 2, 1, 256, 0, FALSE }, { 2, 0, 256, 500, FALSE }, { 2, 1, 0, 500, FALSE },
+    { 2, 1, 256, 501, FALSE }, { 2, 2, 512, 502, FALSE }, { 2, 1, 6, 2, FALSE }, { 2, 1, 256, 0, FALSE }, { 2, 0, 256, 500, FALSE }, { 2, 1, 0, 500, FALSE }, { 2, 1, 32785, 27, FALSE },
     { 17, 1, 256, 513, FALSE }, { 17, 1, 1024, 65533, FALSE }, { 17, 2, 516, 509, FALSE }, { 17, 2, 12, 5, FALSE }, { 17, 2, 7, 1, FALSE } };
 
 int main(void)

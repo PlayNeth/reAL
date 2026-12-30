@@ -709,12 +709,29 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
   source that starts or stops commit what the game has deferred. The metre for four or more speakers is A3D's
   (SetUnitsPerMeter). DSSCL_WRITEPRIMARY does not lose A3D's buffers, which have no Restore. A velocity that is not
   finite gives no Doppler shift (it gave 100 Hz).
-- SetHFAbsorbFactor is kept and read back, and changes nothing: what Aureal's does with it is not known here.
+- SetHFAbsorbFactor is kept and read back, and changes nothing: the 2.0 manual leaves it out, the 3.0 one calls it unsupported.
 - `a3dreflections=` scales their level. "Not to reflect" holds for the rest of a Begin block, with the fixes too: Nerf
   Arena Blast gives a wall as one block, small triangles not to reflect first, and with all walls reflecting its weapons
   had far too much echo. Unreal gives each triangle its own block.
 - `tests/a3d.sh` under Wine: the answers, walls, reflections (read from the log at `log=3`, and a click's as recorded), Galaxy's order of calls,
   a game's own DirectSound next to it, and sources released on other threads. `tests/test_echo.c`: the echoes against each worked out one by one.
+
+### Against the A3D SDK (3.4.0)
+
+Aureal's own manuals, headers and sample programs for A3D 1.2, 2.0 and 3.0 (github.com/sigmaco/a3d-sdk; none of it is in this
+repository). reAL's interfaces, identifiers and constants are those of the headers. All its 1.2 and 2.0 samples play. What the 2.0
+manual says and reAL did not do, now does; `a3dtest.exe manual` tries each, `tests/a3dtest_manual.txt` has the answers:
+- An outer cone angle of 0 is no cone. Such a source was as quiet as outside its cone wherever it was, silent with a gain of 0.
+- A source goes from 3D to native and back while it plays: one loaded as native had no direction once made 3D. It gets another
+  buffer at the next Flush.
+- SetWaveEvent: events at places in a sound, at its end and at Stop. It answered "unimplemented", and a game that waits for one hung.
+- Eq is not for native sources. GetAudibility and GetOcclusionFactor of a sound that does not play are 0.
+- The default distances are 1 and 5000 m, also when SetUnitsPerMeter comes after NewSource.
+- A3D 1.x's buffers are not lost to DSSCL_WRITEPRIMARY.
+- A program that loads neither dsound.dll nor winmm.dll (the SDK's `simple.exe`) gets A3D from a copy of reAL's `dsound.dll`
+  under the name `a3dapi.dll`, or `a3d.dll` for 1.x.
+- **A3D 3.0** (IA3d5: reverb, reflections given by hand, sources with a size, Dolby Digital) is not offered, and is written to the
+  log where a game asks for it. The one game known to have been made with it is Messiah, for its Dolby Digital sound.
 
 ### Measured with Aureal's own driver (3.4.0)
 

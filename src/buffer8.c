@@ -711,7 +711,11 @@ static ULONG WINAPI ntf_Release(IDirectSoundNotify *iface)
 
 static HRESULT WINAPI ntf_SetNotificationPositions(IDirectSoundNotify *iface, DWORD count, LPCDSBPOSITIONNOTIFY pos)
 {
-    rl_buffer *This = NOTIFY(iface);
+    return rl_buffer_notify(NOTIFY(iface), count, pos, FALSE);
+}
+/* (playing: a buffer that plays takes them too, as an A3D source does) */
+HRESULT rl_buffer_notify(rl_buffer *This, DWORD count, LPCDSBPOSITIONNOTIFY pos, BOOL playing)
+{
     if (count && !pos) return DSERR_INVALIDPARAM;
     /* more than DSBNOTIFICATIONS_MAX taken, as ALchemy (tests/alprobe.c notify; Windows refuses them), but none
      * whose size overflows the allocation below */
@@ -729,7 +733,7 @@ static HRESULT WINAPI ntf_SetNotificationPositions(IDirectSoundNotify *iface, DW
         }
     }
     rl_buffer_lock(This);
-    if (This->voice.playing) {
+    if (This->voice.playing && !playing) {
         LeaveCriticalSection(&This->dev->lock);
         HeapFree(GetProcessHeap(), 0, n);
         return DSERR_INVALIDCALL;

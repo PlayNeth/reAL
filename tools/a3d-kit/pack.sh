@@ -6,7 +6,7 @@ k=$(cd "$(dirname "$0")" && pwd)
 case $1 in /*) out=$1 ;; *) out=$PWD/$1 ;; esac
 T=$(mktemp -d); mkdir "$T/cd" "$T/a3d-kit"
 sh "$k/build98.sh" "$T/cd"
-cp "$k/run.bat" "$T/cd/RUN.BAT"; cp "$k/check.bat" "$T/cd/CHECK.BAT"; cp "$k/run2.bat" "$T/cd/RUN2.BAT"; cp "$k/run3.bat" "$T/cd/RUN3.BAT"
+cp "$k/run.bat" "$T/cd/RUN.BAT"; cp "$k/check.bat" "$T/cd/CHECK.BAT"; cp "$k/run2.bat" "$T/cd/RUN2.BAT"; cp "$k/run3.bat" "$T/cd/RUN3.BAT"; cp "$k/run4.bat" "$T/cd/RUN4.BAT"
 genisoimage -quiet -J -V A3DKIT -o "$T/a3d-kit/A3DKIT.ISO" "$T/cd"
 mformat -C -f 1440 -v A3DOUT -i "$T/a3d-kit/A3DOUT.IMG" ::
 cp "$k/record.bat" "$k/record.sh" "$k/../../build/kitrun.exe" "$T/a3d-kit/"

@@ -4,6 +4,8 @@
  *   a3d1test.exe            the answers
  *   a3d1test.exe record     noise around the listener and away from it, with SetHFAbsorbFactor
  *   a3d1test.exe sides      sounds to the right and the same to the left, short ones: for tests/a3d.sh, which listens to them
+ *   a3d1test.exe manual     what the SDK's manual says and none of these tries: levels by the version registered, a rolloff
+ *                           below 0.1, muting past the maximum, buffers in software, what happens when the card is full
  *   a3d1test.exe more       the rest, to be recorded too: rolloffs, Doppler, cones, modes, copies, buffers that are not 3D */
 #define COBJMACROS
 #define INITGUID
@@ -370,6 +372,109 @@ static void more(void)
     IDirectSound3DListener_Release(s_l); IDirectSoundBuffer_Release(prim); CALL(s_a, 2); IDirectSound_Release(s_ds);
 }
 
+/* "RegisterVersion: a program that does not is taken for one of 1.0", which A3D 1.2 treats in another way (the SDK's notes) */
+static void manual(void)
+{
+    static const char *const made[] = { "A3dCreate", "COM, no version", "COM, version 10", "COM, version 12" };
+    char t[100];
+    for (int way = 0; way < 4; way++) {
+        IDirectSoundBuffer *prim = NULL, *b;
+        IDirectSound3DBuffer *b3 = NULL;
+        DSBUFFERDESC d = { .dwSize = sizeof(DSBUFFERDESC1), .dwFlags = DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRL3D };
+        void *two = NULL;
+        HRESULT hr;
+        s_ds = NULL; s_a = NULL; s_l = NULL;
+        if (!way) hr = s_create(NULL, &s_ds, NULL);
+        else {                                      /* (as the SDK's own A3dCreate: registered before it is initialised) */
+            hr = CoCreateInstance(&C_A3d, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectSound, (void **)&s_ds);
+            if (SUCCEEDED(hr) && s_ds && way > 1) {
+                CALL(s_ds, 0, P(&I_A3d2), P(&two));
+                if (two) { SAY("version: %08lx\n", CALL(two, TWO_RegisterVersion, D(way == 2 ? 10 : 12))); CALL(two, 2); }
+            }
+            if (SUCCEEDED(hr)) hr = IDirectSound_Initialize(s_ds, NULL);
+        }
+        SAY("-- %s: %08lx\n", made[way], hr);
+        if (FAILED(hr) || !s_ds) continue;
+        IDirectSound_SetCooperativeLevel(s_ds, g_w, DSSCL_PRIORITY);
+        CALL(s_ds, 0, P(&I_A3d), P(&s_a));
+        if (SUCCEEDED(IDirectSound_CreateSoundBuffer(s_ds, &d, &prim, NULL))) IDirectSoundBuffer_QueryInterface(prim, &IID_IDirectSound3DListener, (void **)&s_l);
+        b = filled(DSBCAPS_CTRL3D | DSBCAPS_CTRLVOLUME, FALSE);
+        if (b) IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSound3DBuffer, (void **)&b3);
+        if (!s_a || !s_l || !b3) { SAY("no %s\n", !s_a ? "IA3d" : !s_l ? "listener" : "3D buffer"); return; }
+        Sleep(3000); come_to_front();                 /* (its splash screen, each time) */
+        IDirectSoundBuffer_Play(prim, 0, 0, DSBPLAY_LOOPING);
+        CALL(s_a, ONE_SetOutputMode, D(1), D(1), D(1));
+        POS(0, 0, 1); hear(b, "1 ahead");
+        POS(0, 0, 8); hear(b, "8 ahead");
+        IDirectSound3DBuffer_SetMinDistance(b3, 4, DS3D_IMMEDIATE); hear(b, "8 ahead, minimum 4");
+        IDirectSound3DBuffer_SetMinDistance(b3, 0.25f, DS3D_IMMEDIATE); hear(b, "8 ahead, minimum 0.25");
+        IDirectSound3DBuffer_SetMinDistance(b3, 4, DS3D_IMMEDIATE);
+        IDirectSound3DListener_SetDistanceFactor(s_l, 2, DS3D_IMMEDIATE); hear(b, "8 ahead, minimum 4, distance factor 2");
+        IDirectSound3DBuffer_SetMinDistance(b3, 1, DS3D_IMMEDIATE); hear(b, "8 ahead, minimum 1, distance factor 2");
+        IDirectSound3DListener_SetDistanceFactor(s_l, 0.25f, DS3D_IMMEDIATE); hear(b, "8 ahead, minimum 1, distance factor 0.25");
+        IDirectSound3DListener_SetDistanceFactor(s_l, 1, DS3D_IMMEDIATE);
+        if (!way) {
+            IDirectSoundBuffer *m = NULL;
+            IDirectSound3DBuffer *m3 = NULL;
+            POS(0, 0, 32);
+            static const float roll[] = { 1, 0.1f, 0.05f, 0.01f, 0 };
+            for (int k = 0; k < 5; k++) { ROLL(roll[k]); SOAK(1); sprintf(t, "32 ahead, rolloff %g, then absorb 1", roll[k]); hear(b, t); }
+            ROLL(1);
+            m = filled(DSBCAPS_CTRL3D | DSBCAPS_CTRLVOLUME | DSBCAPS_MUTE3DATMAXDISTANCE, FALSE);
+            if (m && SUCCEEDED(IDirectSoundBuffer_QueryInterface(m, &IID_IDirectSound3DBuffer, (void **)&m3))) {
+                IDirectSound3DBuffer_SetPosition(m3, 0, 0, 8, DS3D_IMMEDIATE); IDirectSound3DBuffer_SetMaxDistance(m3, 4, DS3D_IMMEDIATE);
+                hear(m, "8 ahead, maximum 4, to be mute there"); IDirectSound3DBuffer_Release(m3);
+            }
+            if (m) IDirectSoundBuffer_Release(m);
+            m = filled(DSBCAPS_CTRL3D | DSBCAPS_CTRLVOLUME | DSBCAPS_LOCSOFTWARE, FALSE); m3 = NULL;
+            if (m && SUCCEEDED(IDirectSoundBuffer_QueryInterface(m, &IID_IDirectSound3DBuffer, (void **)&m3))) {
+                IDirectSound3DBuffer_SetPosition(m3, 1, 0, 0, DS3D_IMMEDIATE); hear(m, "in software, 1 to the right");
+                IDirectSound3DBuffer_SetPosition(m3, 8, 0, 0, DS3D_IMMEDIATE); hear(m, "in software, 8 to the right"); IDirectSound3DBuffer_Release(m3);
+            }
+            if (m) IDirectSoundBuffer_Release(m);
+            m = filled(DSBCAPS_CTRL3D | DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN, FALSE);
+            if (m) {
+                hr = IDirectSoundBuffer_SetPan(m, -1500); LONG q = 1; IDirectSoundBuffer_GetPan(m, &q);
+                sprintf(t, "a 3D buffer, pan -1500 (%lx, reads %ld)", hr, q); hear(m, t);
+                if (SUCCEEDED(IDirectSoundBuffer_QueryInterface(m, &IID_IDirectSound3DBuffer, (void **)&m3))) {
+                    IDirectSound3DBuffer_SetMode(m3, DS3DMODE_DISABLE, DS3D_IMMEDIATE); hear(m, "the same, its 3D off"); IDirectSound3DBuffer_Release(m3);
+                }
+                IDirectSoundBuffer_Release(m);
+            }
+            /* more than the card has, by the manager's mode */
+            for (DWORD mode = 0; mode < 4; mode++) {
+                static IDirectSoundBuffer *many[140];
+                int made_ = 0, plays = 0, still = 0, moves = 0; HRESULT h1 = 0, h2 = 0; DSCAPS c = { .dwSize = sizeof(c) };
+                CALL(s_a, ONE_SetResourceManagerMode, D(mode));
+                WAVEFORMATEX f = { WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0 };
+                DSBUFFERDESC e = { .dwSize = sizeof(DSBUFFERDESC1), .dwFlags = DSBCAPS_CTRL3D | DSBCAPS_STATIC | DSBCAPS_LOCHARDWARE | DSBCAPS_GLOBALFOCUS, .dwBufferBytes = 22050, .lpwfxFormat = &f };
+                IDirectSound_GetCaps(s_ds, &c);
+                SAY("  manager %lu: 3D %lu, free %lu;", mode, c.dwMaxHw3DAllBuffers, c.dwFreeHw3DAllBuffers);
+                for (; made_ < 140; made_++) {      /* (silent: what is in them is 0) */
+                    void *p; DWORD n;
+                    if (FAILED(h1 = IDirectSound_CreateSoundBuffer(s_ds, &e, &many[made_], NULL))) break;
+                    if (SUCCEEDED(IDirectSoundBuffer_Lock(many[made_], 0, 22050, &p, &n, NULL, NULL, 0))) { memset(p, 0, n); IDirectSoundBuffer_Unlock(many[made_], p, n, NULL, 0); }
+                }
+                IDirectSound_GetCaps(s_ds, &c);
+                SAY(" made %d (then %08lx), free %lu;", made_, h1, c.dwFreeHw3DAllBuffers);
+                for (int k = 0; k < made_; k++) { const HRESULT h = IDirectSoundBuffer_Play(many[k], 0, 0, DSBPLAY_LOOPING); if (SUCCEEDED(h)) plays++; else if (!h2) h2 = h; }
+                Sleep(200);
+                for (int k = 0; k < made_; k++) { DWORD at = 0, st = 0; IDirectSoundBuffer_GetCurrentPosition(many[k], &at, NULL); IDirectSoundBuffer_GetStatus(many[k], &st); moves += at != 0; still += (st & DSBSTATUS_PLAYING) != 0; }
+                SAY(" played %d (then %08lx), %d say so, %d move\n", plays, h2, still, moves);
+                for (int k = 0; k < made_; k++) { IDirectSoundBuffer_Stop(many[k]); IDirectSoundBuffer_Release(many[k]); }
+            }
+            CALL(s_a, ONE_SetResourceManagerMode, D(0));
+            /* "buffers in A3D are never lost" */
+            hr = IDirectSound_SetCooperativeLevel(s_ds, g_w, DSSCL_WRITEPRIMARY);
+            DWORD st = 99; IDirectSoundBuffer_GetStatus(b, &st);
+            SAY("  to write the primary: %08lx, a buffer's status %lx, play %08lx\n", hr, st, IDirectSoundBuffer_Play(b, 0, 0, 0));
+            IDirectSoundBuffer_Stop(b); IDirectSound_SetCooperativeLevel(s_ds, g_w, DSSCL_PRIORITY);
+        }
+        IDirectSound3DBuffer_Release(b3); IDirectSoundBuffer_Release(b); IDirectSound3DListener_Release(s_l); IDirectSoundBuffer_Release(prim);
+        CALL(s_a, 2); IDirectSound_Release(s_ds);
+    }
+}
+
 /* pairs: what the right ear hears of the first is what the left ear hears of the second.  tests/a3d1_sides.py knows this order */
 static void sides(void)
 {
@@ -409,11 +514,11 @@ int main(int argc, char **argv)
     if (h && !s_create) s_create = (create_t)(void *)GetProcAddress(h, "A3dCreate");
     SAY(", A3dCreate %s\n", s_create ? "there" : "missing");
     if (!s_create) s_create = through_com;
-    const BOOL two = argc > 1 && !strcmp(argv[1], "more"), rec = two || (argc > 1 && !strcmp(argv[1], "record"));
+    const BOOL two = argc > 1 && !strcmp(argv[1], "more"), man = argc > 1 && !strcmp(argv[1], "manual"), rec = two || man || (argc > 1 && !strcmp(argv[1], "record"));
     s_seen = rec;
     open_window();
     if (rec) come_to_front();
-    if (argc > 1 && !strcmp(argv[1], "sides")) sides(); else if (two) more(); else if (rec) record(); else answers();
+    if (argc > 1 && !strcmp(argv[1], "sides")) sides(); else if (man) manual(); else if (two) more(); else if (rec) record(); else answers();
     SAY("done\n");
     ExitProcess(0);
 }

@@ -801,7 +801,7 @@ HRESULT rl_buffer_create(rl_device *dev, rl_dsound *owner, LPCDSBUFFERDESC desc,
     list_add_all(dev, b);
     if (!(b->desc.dwFlags & DSBCAPS_LOCSOFTWARE)) dev->n_hw_buffers++;
     rl_buffer_update_gains(b);
-    b->lost = owner && device_writeprimary(dev);    /* (made while an object writes the primary buffer; reAL's own never) */
+    b->lost = owner && !b->is_a3d1 && device_writeprimary(dev);    /* (made while an object writes the primary buffer; reAL's own never) */
     LeaveCriticalSection(&dev->lock);
 
     LOG_CALL("CreateSoundBuffer[%d] %lu bytes, %lu Hz %u ch %u bit: %s", b->id, (unsigned long)bytes,
@@ -860,7 +860,7 @@ HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl
         if (b->hrtf) rl_hrtf_voice_reset(b->hrtf);
     }
     rl_buffer_update_gains(b);
-    b->lost = owner && device_writeprimary(dev);
+    b->lost = owner && !b->is_a3d1 && device_writeprimary(dev);
     list_add_all(dev, b);
     if (!(b->desc.dwFlags & DSBCAPS_LOCSOFTWARE)) dev->n_hw_buffers++;
     LeaveCriticalSection(&dev->lock);
@@ -874,7 +874,7 @@ HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl
  * any object's (they stop; Lock, Play, Stop, Restore and the positions answer DSERR_BUFFERLOST, GetStatus
  * DSBSTATUS_BUFFERLOST), and stays lost after it leaves that level until Restore; leaving it stops the primary
  * buffer's own playing.  Not reAL's own, which no DirectSound object made: the waveOut streams and the music (nothing
- * would restore them), nor an A3D source's.  The level is set here, under the lock the buffers read it with. */
+ * would restore them), nor A3D's: a source has no Restore, and "Buffers in A3D are never lost" (the 1.2 SDK's notes).  The level is set here, under the lock the buffers read it with. */
 void rl_buffers_coop_level(rl_device *dev, rl_dsound *owner, DWORD level)
 {
     EnterCriticalSection(&dev->lock);
@@ -884,7 +884,7 @@ void rl_buffers_coop_level(rl_device *dev, rl_dsound *owner, DWORD level)
     int lost = 0;
     for (rl_buffer *b = dev->all; b; b = b->next_all) {
         if (!b->is_primary) {               /* (any object's, not only the owner's) */
-            if (level == DSSCL_WRITEPRIMARY && !b->lost && b->owner && !b->is_a3d) {
+            if (level == DSSCL_WRITEPRIMARY && !b->lost && b->owner && !b->is_a3d && !b->is_a3d1) {
                 b->lost = TRUE;
                 stop_locked(b);
                 lost++;

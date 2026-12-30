@@ -17,7 +17,10 @@
 #             velocities that are not finite
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
+#   manual    what the A3D SDK's manual says of sources: answers (tests/a3dtest_manual.txt), events, and as recorded
+#             (tests/a3d_manual.py): cones, Eq, a source that goes from 3D to native and back, echoes by mode
 #   late      DirectSound found by name through COM, as on Windows, and no winmm.dll: A3D not offered at all
+#   as a3dapi.dll  a program that loads nothing of reAL's but a copy of its dsound.dll under that name
 #   1.x       A3D 1.x's answers as Aureal's driver gave them on Windows 98 (tests/a3d1test_aureal.txt), however the game
 #             comes by it: from COM, from an a3d.dll of the game's own (build/a3dstub.dll), from reAL's dsound.dll under
 #             that name; and without a3d=true plain DirectSound from that a3d.dll
@@ -78,6 +81,17 @@ put off 'log=0\n[other.exe]\na3d=true\n'
 run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'
 run gal galaxy > "$T/g"; grep -q 'the sound plays' "$T/g" && grep -qx ok "$T/g"; say galaxy $?
+# what the SDK's manual says: the answers (of the events only whether they come), and how it sounds
+said() { sed '/(tenths/s/ [0-9][0-9]*/ yes/g' "$1"; }
+put man 'a3d=true\n'
+run man manual quiet > "$T/g"; said "$T/g" > "$T/a"; said "$here/a3dtest_manual.txt" > "$T/b"
+diff "$T/a" "$T/b" || touch "$T/unmanual"
+if command -v parecord >/dev/null && command -v python3 >/dev/null; then
+    parecord -d "$(pactl get-default-sink).monitor" --file-format=wav --format=s16le --rate=48000 --channels=2 --latency-msec=20 "$T/rec.wav" & rec=$!
+    sleep 2; run man manual to:rec8.txt > /dev/null; sleep 1; kill $rec
+    python3 "$here/a3d_manual.py" "$T/rec.wav" "$T/man/rec8.txt" || touch "$T/unmanual"
+fi
+[ ! -e "$T/unmanual" ]; say manual $?
 # what is reAL's own there: the caps, the largest distance, and that each interface of a buffer counts for itself
 one() { sed -e '/^a3d.dll /d' -e '/^  caps /d' -e 's/, distance 1 .*, mode/, mode/' -e '/^-- buffers/,$s/\(another\|the same\), then [01]$/then/' -e '/^  let go /d' "$1"; }
 ask() { (cd "$T/$1" && cp "$B/a3d1test.exe" . && timeout 120 wine a3d1test.exe </dev/null 2>/dev/null | tr -d '\r'); }
@@ -106,9 +120,16 @@ cp -a "$WINEPREFIX" "$T/pfx" && (
     done
     put late 'a3d=true\n' no
     run late galaxy > "$T/g"
+    # a program that loads neither dsound.dll nor reAL's winmm.dll: reAL's under the name of Aureal's a3dapi.dll
+    wine reg add 'HKLM\Software\Classes\CLSID\{92FA2C24-253C-11D2-90FB-006008A1F441}\InprocServer32' /ve /d a3dapi.dll /f </dev/null >/dev/null 2>&1
+    wine reg add 'HKLM\Software\Classes\Wow6432Node\CLSID\{92FA2C24-253C-11D2-90FB-006008A1F441}\InprocServer32' /ve /d a3dapi.dll /f </dev/null >/dev/null 2>&1
+    put alone 'a3d=true\n' no; mv "$T/alone/dsound.dll" "$T/alone/a3dapi.dll"
+    run alone galaxy > "$T/h"
     wineserver -k 2>/dev/null
+    grep -q 'the sound plays' "$T/h" && grep -qx ok "$T/h" || touch "$T/notalone"
     grep -q 'open: A3D no' "$T/g" && grep -qx ok "$T/g")
 say late $?
+[ ! -e "$T/notalone" ]; say "as a3dapi.dll" $?
 rm -rf "$T"
 [ $bad = 0 ] && echo "a3d: all passed$said" || echo "a3d: FAILED"
 exit $bad

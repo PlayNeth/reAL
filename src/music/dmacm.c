@@ -18,7 +18,8 @@ static BOOL sound(const WAVEFORMATEX *f)
     const DWORD samples = ((const IMAADPCMWAVEFORMAT *)f)->wSamplesPerBlock, head = (ms ? 7u : 4u) * f->nChannels;      /* (at the same place in both) */
     if (!samples || f->nBlockAlign < head) return FALSE;
     if (!ms && f->nChannels > 1) return samples <= (f->nBlockAlign - head) / head * 8u + 1;     /* (whole groups, 4 bytes to a channel) */
-    return samples <= (f->nBlockAlign - head) * 2u / f->nChannels + (ms ? 2 : 1);
+    const DWORD most = (f->nBlockAlign - head) * 2u / f->nChannels + (ms ? 2 : 1);
+    return samples <= most && (!ms || most <= 0xffff);          /* (a codec counts a block's samples in 16 bits) */
 }
 
 /* compressed waves (dswave decodes through ACM: 6c783750): the whole file to PCM, in the format 'wavu' named or

@@ -386,6 +386,7 @@ static void source_give(a3d_root *r, a3d_source *s, const float *at, BOOL flat, 
 static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL due)
 {
     if (!s->buf) return;
+    a3d_source_remake(r, s);
     const BOOL rel = s->transform == 1, flat = (s->render & (RM_MONO | RM_NATIVE)) != 0;
     const float zs = r->cs_hand ? 1.0f : -1.0f;                 /* (right-handed: DirectSound's z is the other way) */
     float pos[3], vel[3], front[3];
@@ -419,7 +420,7 @@ static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL du
     if (!flat) {
         occ[0] = s->occ[0]; occ[1] = s->occ[1];
         distance(r, s, d, &dist, &deq);
-        if (s->cone_gain < 1.0f && d > 0.0f) {                  /* (the angles are half ones: 0 to 180) */
+        if (s->cone_gain < 1.0f && s->cone_out > 0.0f && d > 0.0f) {    /* (the angles are half ones: 0 to 180; no outer one, no cone) */
             const float n = sqrtf(dot(front, front));
             float c = n > 0.0f ? -dot(front, to) / (n * d) : 1.0f;
             c = c > 1.0f ? 1.0f : c < -1.0f ? -1.0f : c;
@@ -444,6 +445,7 @@ static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL du
     if (inside) deq = 1.0f;
     float alpha = 1.0f - s->eq_curve * (inside && !g_cfg.fixes ? 1.0f : r->eq_curve) * deq * occ[1];
     alpha = alpha > 0.0f ? alpha < 0.99f ? alpha : 0.99f : 0.0f;    /* (NaN: 0) */
+    if (s->render & RM_NATIVE) alpha = 0.0f;                    /* (Eq is for 3D sources only) */
     const float gain = s->gain * dist * cone * occ[0] * r->out_gain;
     s->alpha = alpha;
     s->audibility = gain * 0.5f + (1.0f - alpha) * 0.5f;

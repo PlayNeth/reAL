@@ -37,7 +37,7 @@ G(IID_A3dMaterial,  0xc398e565, 0xd90b, 0x11d1, 0x90, 0xfb, 0x00, 0x60, 0x08, 0x
 #define ERR(n) ((HRESULT)(0x80040000u | (n)))
 enum { E_MEMORY = 1, E_OPENFILE = 9, E_CREATEBUF = 10, E_LOCKBUF = 12, E_BADWAVE = 14, E_NODATA = 15, E_STOP = 18, E_NEEDFMT = 19,
        E_NOTSOURCE = 21, E_DUPLICATE = 22, E_NOOUTPUT = 23, E_OUTSIDE = 26, E_NORMAL = 27, E_NOBEGIN = 28, E_BADBEGIN = 29,
-       E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_BOXLATE = 67, E_FMTSET = 68,
+       E_UNIMPL = 55, E_NOTREQ = 61, E_NOTSUP = 62, E_BEFOREINIT = 63, E_NATIVE = 65, E_BOXLATE = 67, E_FMTSET = 68, E_NOTIFY = 70,
        E_LISTCLOSED = 72, E_LISTNOTBEGUN = 73, E_CSONCE = 75 };
 
 static const float s_id[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
@@ -102,6 +102,8 @@ static void source_free_data(a3d_source *s)
     if (s->buf) IDirectSoundBuffer_Release(s->buf);
     s->b3d = NULL; s->buf = NULL;
     s->play = P_IDLE;
+    HeapFree(GetProcessHeap(), 0, s->marks);
+    s->marks = NULL; s->n_marks = 0;
 }
 static HRESULT WINAPI src_QueryInterface(void *p_, REFIID iid, void **out)
 {
@@ -135,26 +137,72 @@ static void source_mark(a3d_source *s)
     b->lost = FALSE;
     LeaveCriticalSection(&dev->lock);
 }
-static HRESULT src_alloc(a3d_root *r, a3d_source *s, INT bytes)
+/* s->size bytes of s->fmt, 3D or native as its mode is now */
+static BOOL src_buffer(a3d_root *r, a3d_source *s)
 {
-    if (bytes < 1) return E_INVALIDARG;
-    if (!s->has_fmt || !s->fmt.nSamplesPerSec) return ERR(E_NEEDFMT);
-    if (!r || !r->ds) return ERR(E_BEFOREINIT);
-    source_free_data(s);
     DSBUFFERDESC d;
     memset(&d, 0, sizeof(d));
     d.dwSize = sizeof(d);
     d.dwFlags = DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN | DSBCAPS_CTRLFREQUENCY;
     if (!(s->render & RM_NATIVE)) d.dwFlags = (d.dwFlags & ~DSBCAPS_CTRLPAN) | DSBCAPS_CTRL3D;
     if (!(s->type & 4)) d.dwFlags |= DSBCAPS_STATIC;
-    d.dwBufferBytes = (DWORD)bytes;
+    d.dwBufferBytes = s->size;
     d.lpwfxFormat = &s->fmt;
-    s->size = (DWORD)bytes;
-    if (FAILED(IDirectSound_CreateSoundBuffer(r->ds, &d, &s->buf, NULL))) { s->buf = NULL; return ERR(E_CREATEBUF); }
+    if (FAILED(IDirectSound_CreateSoundBuffer(r->ds, &d, &s->buf, NULL))) { s->buf = NULL; return FALSE; }
     if (d.dwFlags & DSBCAPS_CTRL3D) IDirectSoundBuffer_QueryInterface(s->buf, &IID_IDirectSound3DBuffer, (void **)&s->b3d);
     s->set_vol = 1; s->set_rate = 0; s->set_pan = 0;
     source_mark(s);
-    return S_OK;
+    return TRUE;
+}
+static HRESULT src_alloc(a3d_root *r, a3d_source *s, INT bytes)
+{
+    if (bytes < 1) return E_INVALIDARG;
+    if (!s->has_fmt || !s->fmt.nSamplesPerSec) return ERR(E_NEEDFMT);
+    if (!r || !r->ds) return ERR(E_BEFOREINIT);
+    source_free_data(s);
+    s->size = (DWORD)bytes;
+    s->flat_only = FALSE;
+    return src_buffer(r, s) ? S_OK : ERR(E_CREATEBUF);
+}
+/* "managed sources can be freely switched between native and A3D modes while they are playing" (the SDK): a sound loaded
+ * for one gets a buffer of the other kind at the next Flush, goes on where it was, and starts with that Flush's values */
+void a3d_source_remake(a3d_root *r, a3d_source *s)
+{
+    if (!s->buf || s->flat_only || !r->ds || !s->b3d == ((s->render & RM_NATIVE) != 0)) return;
+    IDirectSoundBuffer *was = s->buf;
+    IDirectSound3DBuffer *was3d = s->b3d;
+    void *from = NULL, *to = NULL;
+    DWORD n = 0, m = 0, at = 0, st = 0;
+    s->b3d = NULL;
+    if (!src_buffer(r, s)) {
+        s->buf = was; s->b3d = was3d;
+        s->flat_only = TRUE;                    /* (not tried again) */
+        return;
+    }
+    if (SUCCEEDED(IDirectSoundBuffer_Lock(was, 0, s->size, &from, &n, NULL, NULL, 0))) {
+        if (SUCCEEDED(IDirectSoundBuffer_Lock(s->buf, 0, s->size, &to, &m, NULL, NULL, 0))) {
+            memcpy(to, from, n < m ? n : m);
+            IDirectSoundBuffer_Unlock(s->buf, to, m, NULL, 0);
+        }
+        IDirectSoundBuffer_Unlock(was, from, 0, NULL, 0);
+    }
+    IDirectSoundBuffer_GetStatus(was, &st);
+    IDirectSoundBuffer_GetCurrentPosition(was, &at, NULL);
+    IDirectSoundBuffer_SetCurrentPosition(s->buf, at < s->size ? at : 0);
+    if (s->play == P_PLAYING) s->play = st & DSBSTATUS_PLAYING ? P_PENDING : P_IDLE;
+    rl_buffer *b = rl_buffer_from_iface(was);
+    if (b) {                                    /* (it is not the sound that ends) */
+        rl_device *dev = rl_buffer_lock(b);
+        rl_device_echo_drop(dev, b);
+        LeaveCriticalSection(&dev->lock);
+        rl_buffer_notify(b, 0, NULL, TRUE);
+    }
+    a3d_echoes_off(s);
+    b = rl_buffer_from_iface(s->buf);
+    if (b) rl_buffer_notify(b, s->n_marks, s->marks, TRUE);
+    IDirectSoundBuffer_Stop(was);
+    if (was3d) IDirectSound3DBuffer_Release(was3d);
+    IDirectSoundBuffer_Release(was);
 }
 /* a WAVE file in memory: its format and its data */
 static HRESULT src_load(a3d_root *r, a3d_source *s, const BYTE *p, DWORD n)
@@ -388,6 +436,7 @@ static HRESULT WINAPI src_SetMinMaxDistance(void *p_, float mn, float mx, DWORD 
     s->dmin = mn > 0.000001f ? mn : 0.000001f;
     s->dmax = mx > 0.000001f ? mx : 0.000002f;
     s->dmode = mode;
+    s->dist_set = TRUE;
     return NATIVE_OK;
 }
 static HRESULT WINAPI src_GetMinMaxDistance(void *p_, float *mn, float *mx, LPDWORD mode)
@@ -408,20 +457,57 @@ static HRESULT WINAPI src_SetEq(void *p_, float v)
 static HRESULT WINAPI src_GetEq(void *p_, float *v) { if (!v) return E_POINTER; *v = S(p_)->eq; return S_OK; }
 static HRESULT WINAPI src_SetRenderMode(void *p_, DWORD m) { S(p_)->render = m; return S_OK; }
 static HRESULT WINAPI src_GetRenderMode(void *p_, LPDWORD m) { if (!m) return E_POINTER; *m = S(p_)->render; return S_OK; }
-static HRESULT WINAPI src_GetAudibility(void *p_, float *v) { if (!v) return E_POINTER; *v = S(p_)->audibility; return S_OK; }
-static HRESULT WINAPI src_GetOcclusionFactor(void *p_, float *v) { if (!v) return E_POINTER; *v = S(p_)->occ_factor; return S_OK; }
+/* of a sound that plays; "if the source is not playing its audibility will be 0.0", and its occlusion factor too (the SDK) */
+static HRESULT src_heard(a3d_source *s, const float *is, float *v)
+{
+    DWORD st = 0;
+    if (!v) return E_POINTER;
+    ENTER();
+    if (s->play == P_PLAYING && s->buf) IDirectSoundBuffer_GetStatus(s->buf, &st);
+    *v = st & DSBSTATUS_PLAYING ? *is : 0.0f;
+    LEAVE();
+    return S_OK;
+}
+static HRESULT WINAPI src_GetAudibility(void *p_, float *v) { return src_heard(S(p_), &S(p_)->audibility, v); }
+static HRESULT WINAPI src_GetOcclusionFactor(void *p_, float *v) { return src_heard(S(p_), &S(p_)->occ_factor, v); }
 static HRESULT WINAPI src_SetPanValues(void *p_, DWORD n, float *v)
 { if (!v) return E_POINTER; for (DWORD k = 0; k < n && k < 2; k++) S(p_)->pan[k] = v[k]; return S_OK; }
 static HRESULT WINAPI src_GetPanValues(void *p_, DWORD n, float *v)
 { if (!v) return E_POINTER; for (DWORD k = 0; k < n && k < 2; k++) v[k] = S(p_)->pan[k]; return S_OK; }
+/* an event for a place in the sound (the last one given for it; none: taken away), or for its end or Stop (0xffffffff) */
+static HRESULT src_events(a3d_source *s)
+{
+    rl_buffer *b = rl_buffer_from_iface(s->buf);
+    return b && SUCCEEDED(rl_buffer_notify(b, s->n_marks, s->marks, TRUE)) ? S_OK : ERR(E_NOTIFY);
+}
 static HRESULT WINAPI src_SetWaveEvent(void *p_, DWORD at, HANDLE ev)
 {
     SB;
     if (!s->buf) SE(ERR(E_NODATA));
-    (void)at; (void)ev;
-    SE(ERR(E_UNIMPL));                          /* (the buffer would need DSBCAPS_CTRLPOSITIONNOTIFY; Unreal sets none) */
+    DWORD k = 0;
+    while (k < s->n_marks && s->marks[k].dwOffset != at) k++;
+    if (!ev) {
+        if (k == s->n_marks) SE(S_OK);
+        s->marks[k] = s->marks[--s->n_marks];
+    } else {
+        if (k == s->n_marks) {
+            const SIZE_T n = (k + 1) * sizeof(*s->marks);
+            DSBPOSITIONNOTIFY *m = s->marks ? HeapReAlloc(GetProcessHeap(), 0, s->marks, n) : HeapAlloc(GetProcessHeap(), 0, n);
+            if (!m) SE(E_OUTOFMEMORY);
+            s->marks = m;
+            s->marks[s->n_marks++].dwOffset = at;
+        }
+        s->marks[k].hEventNotify = ev;
+    }
+    SE(src_events(s));
 }
-static HRESULT WINAPI src_ClearWaveEvents(void *p_) { return S(p_)->buf ? S_OK : ERR(E_NODATA); }
+static HRESULT WINAPI src_ClearWaveEvents(void *p_)
+{
+    SB;
+    if (!s->buf) SE(ERR(E_NODATA));
+    s->n_marks = 0;
+    SE(src_events(s));
+}
 static HRESULT WINAPI src_SetTransformMode(void *p_, DWORD m) { if (m >= 2) return E_INVALIDARG; S(p_)->transform = m; return S_OK; }
 static HRESULT WINAPI src_GetTransformMode(void *p_, LPDWORD m) { if (!m) return E_POINTER; *m = S(p_)->transform; return S_OK; }
 
@@ -746,6 +832,7 @@ static HRESULT WINAPI root_DuplicateSource(void *p_, void *from, void **out)
         a3d_source *s = *out, *next = s->next;
         *s = *o;
         s->ref = 1; s->next = next; s->play = P_IDLE; s->buf = NULL; s->b3d = NULL; s->set_vol = 1; s->set_rate = 0; s->set_pan = 1;
+        s->marks = NULL; s->n_marks = 0;        /* (a copy has no events, the SDK) */
         s->occ[0] = s->occ[1] = s->occ_to[0] = s->occ_to[1] = 1.0f;
         s->occ_rate[0] = s->occ_rate[1] = s->occ_factor = 0.0f; s->occ_list = NULL; s->traces = 0;
         a3d_echoes_off(s); memset(s->wall, 0, sizeof(s->wall)); s->heard[0] = s->heard[1] = 0.0f;
@@ -782,7 +869,17 @@ static HRESULT WINAPI root_GetCoordinateSystem(void *p_, LPDWORD c) { if (!c) re
 NUM(root, a3d_root, MaxReflectionDelayTime, max_delay, 0.0f, BIG, S_OK)
 NUM(root, a3d_root, OutputGain, out_gain, 0.0f, 1.0f, S_OK)
 NUM(root, a3d_root, RMPriorityBias, bias, 0.0f, 1.0f, S_OK)
-NUM(root, a3d_root, UnitsPerMeter, units, 1e-30f, BIG, S_OK)
+static HRESULT WINAPI root_SetUnitsPerMeter(void *p_, float v)
+{
+    a3d_root *r = R(p_);
+    if (!(v >= 1e-30f && v <= BIG)) return E_INVALIDARG;
+    ENTER();
+    r->units = v;
+    for (a3d_source *s = r->sources; s; s = s->next) if (!s->dist_set) { s->dmin = v; s->dmax = 5000.0f * v; }
+    LEAVE();
+    return S_OK;
+}
+static HRESULT WINAPI root_GetUnitsPerMeter(void *p_, float *v) { if (!v) return E_POINTER; *v = R(p_)->units; return S_OK; }
 NUM(root, a3d_root, DopplerScale, doppler, 0.0f, BIG, S_OK)
 NUM(root, a3d_root, DistanceModelScale, dscale, 0.0f, BIG, S_OK)
 static HRESULT WINAPI root_SetNumFallbackSources(void *p_, DWORD n) { READY; R(p_)->fallback = n; return S_OK; }

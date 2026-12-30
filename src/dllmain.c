@@ -629,6 +629,12 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, LPVOID *out)
         rl_com_hook(1);                     /* from here on the COM hooks serve the game directly */
         return hook_cogetclass(clsid, CLSCTX_INPROC_SERVER, NULL, riid, out);
     }
+    /* Under the name of Aureal's own DLLs, for a program that loads nothing else of reAL's (a copy as a3dapi.dll or a3d.dll) */
+    if (g_cfg.enabled && com_handles(clsid) && (rl_a3d_handles(clsid) || rl_a3d1_handles(clsid))) {
+        rl_com_hook(1);
+        rl_midi_hook(1);
+        return hook_cogetclass(clsid, CLSCTX_INPROC_SERVER, NULL, riid, out);
+    }
     /* DirectSound's private device-enumeration class: ALchemy does not offer it (CLASS_E_CLASSNOTAVAILABLE).
      * Forwarding it hands games the real dsound's device GUIDs instead of reAL's */
     static const CLSID clsid_private = { 0x11ab3ec0, 0x25ec, 0x11d1, { 0xa4, 0xd8, 0x00, 0xc0, 0x4f, 0xc2, 0x8a, 0xca } };
