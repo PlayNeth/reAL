@@ -137,22 +137,20 @@ static void source_mark(a3d_source *s)
     b->lost = FALSE;
     LeaveCriticalSection(&dev->lock);
 }
-/* s->size bytes of s->fmt, 3D or native as its mode is now */
-static BOOL src_buffer(a3d_root *r, a3d_source *s)
+/* its buffer's flags, 3D or native as its mode is now */
+static DWORD src_flags(const a3d_source *s)
 {
-    DSBUFFERDESC d;
-    memset(&d, 0, sizeof(d));
-    d.dwSize = sizeof(d);
-    d.dwFlags = DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN | DSBCAPS_CTRLFREQUENCY;
-    if (!(s->render & RM_NATIVE)) d.dwFlags = (d.dwFlags & ~DSBCAPS_CTRLPAN) | DSBCAPS_CTRL3D;
-    if (!(s->type & 4)) d.dwFlags |= DSBCAPS_STATIC;
-    d.dwBufferBytes = s->size;
-    d.lpwfxFormat = &s->fmt;
-    if (FAILED(IDirectSound_CreateSoundBuffer(r->ds, &d, &s->buf, NULL))) { s->buf = NULL; return FALSE; }
-    if (d.dwFlags & DSBCAPS_CTRL3D) IDirectSoundBuffer_QueryInterface(s->buf, &IID_IDirectSound3DBuffer, (void **)&s->b3d);
+    return DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLFREQUENCY | (s->type & 4 ? 0 : DSBCAPS_STATIC) |
+           (s->render & RM_NATIVE ? DSBCAPS_CTRLPAN : DSBCAPS_CTRL3D);
+}
+/* a buffer just made is this source's */
+static void src_take(a3d_source *s, IDirectSoundBuffer *b)
+{
+    s->buf = b;
+    s->b3d = NULL;
+    if (!(s->render & RM_NATIVE)) IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSound3DBuffer, (void **)&s->b3d);
     s->set_vol = 1; s->set_rate = 0; s->set_pan = 0;
     source_mark(s);
-    return TRUE;
 }
 static HRESULT src_alloc(a3d_root *r, a3d_source *s, INT bytes)
 {
@@ -160,49 +158,45 @@ static HRESULT src_alloc(a3d_root *r, a3d_source *s, INT bytes)
     if (!s->has_fmt || !s->fmt.nSamplesPerSec) return ERR(E_NEEDFMT);
     if (!r || !r->ds) return ERR(E_BEFOREINIT);
     source_free_data(s);
-    s->size = (DWORD)bytes;
+    DSBUFFERDESC d;
+    memset(&d, 0, sizeof(d));
+    d.dwSize = sizeof(d);
+    d.dwFlags = src_flags(s);
+    d.dwBufferBytes = s->size = (DWORD)bytes;
+    d.lpwfxFormat = &s->fmt;
     s->flat_only = FALSE;
-    return src_buffer(r, s) ? S_OK : ERR(E_CREATEBUF);
+    IDirectSoundBuffer *b;
+    if (FAILED(IDirectSound_CreateSoundBuffer(r->ds, &d, &b, NULL))) return ERR(E_CREATEBUF);
+    src_take(s, b);
+    return S_OK;
 }
 /* "managed sources can be freely switched between native and A3D modes while they are playing" (the SDK): a sound loaded
- * for one gets a buffer of the other kind at the next Flush, goes on where it was, and starts with that Flush's values */
-void a3d_source_remake(a3d_root *r, a3d_source *s)
+ * for one gets a buffer of the other kind at the next Flush.  It shares the first one's data (the game may hold a Lock of it,
+ * and a copy of the source goes on sharing it), goes on where that was, and starts with that Flush's values */
+void a3d_source_remake(a3d_source *s)
 {
-    if (!s->buf || s->flat_only || !r->ds || !s->b3d == ((s->render & RM_NATIVE) != 0)) return;
-    IDirectSoundBuffer *was = s->buf;
+    if (!s->buf || s->flat_only || !s->b3d == ((s->render & RM_NATIVE) != 0)) return;
+    rl_buffer *was = rl_buffer_from_iface(s->buf), *b;
+    if (!was) return;
     IDirectSound3DBuffer *was3d = s->b3d;
-    void *from = NULL, *to = NULL;
-    DWORD n = 0, m = 0, at = 0, st = 0;
-    s->b3d = NULL;
-    if (!src_buffer(r, s)) {
-        s->buf = was; s->b3d = was3d;
+    rl_device *dev = rl_buffer_lock(was);       /* (all at once: the mixer is not to go on with it meanwhile) */
+    if (FAILED(rl_buffer_duplicate(dev, was->owner, was, src_flags(s), &b))) {
+        LeaveCriticalSection(&dev->lock);
         s->flat_only = TRUE;                    /* (not tried again) */
         return;
     }
-    if (SUCCEEDED(IDirectSoundBuffer_Lock(was, 0, s->size, &from, &n, NULL, NULL, 0))) {
-        if (SUCCEEDED(IDirectSoundBuffer_Lock(s->buf, 0, s->size, &to, &m, NULL, NULL, 0))) {
-            memcpy(to, from, n < m ? n : m);
-            IDirectSoundBuffer_Unlock(s->buf, to, m, NULL, 0);
-        }
-        IDirectSoundBuffer_Unlock(was, from, 0, NULL, 0);
-    }
-    IDirectSoundBuffer_GetStatus(was, &st);
-    IDirectSoundBuffer_GetCurrentPosition(was, &at, NULL);
-    IDirectSoundBuffer_SetCurrentPosition(s->buf, at < s->size ? at : 0);
-    if (s->play == P_PLAYING) s->play = st & DSBSTATUS_PLAYING ? P_PENDING : P_IDLE;
-    rl_buffer *b = rl_buffer_from_iface(was);
-    if (b) {                                    /* (it is not the sound that ends) */
-        rl_device *dev = rl_buffer_lock(b);
-        rl_device_echo_drop(dev, b);
-        LeaveCriticalSection(&dev->lock);
-        rl_buffer_notify(b, 0, NULL, TRUE);
-    }
+    b->voice.pos = was->voice.pos;
+    b->locks = was->locks;
+    if (s->play == P_PLAYING) s->play = was->voice.playing ? P_PENDING : P_IDLE;
+    rl_device_echo_drop(dev, was);
     a3d_echoes_off(s);
-    b = rl_buffer_from_iface(s->buf);
-    if (b) rl_buffer_notify(b, s->n_marks, s->marks, TRUE);
-    IDirectSoundBuffer_Stop(was);
+    rl_buffer_notify(was, 0, NULL, TRUE);       /* (it is not the sound that ends) */
+    rl_buffer_notify(b, s->n_marks, s->marks, TRUE);
+    IDirectSoundBuffer_Stop(s->buf);
+    LeaveCriticalSection(&dev->lock);
     if (was3d) IDirectSound3DBuffer_Release(was3d);
-    IDirectSoundBuffer_Release(was);
+    IDirectSoundBuffer_Release(s->buf);
+    src_take(s, (IDirectSoundBuffer *)&b->IDirectSoundBuffer8_iface);
 }
 /* a WAVE file in memory: its format and its data */
 static HRESULT src_load(a3d_root *r, a3d_source *s, const BYTE *p, DWORD n)
@@ -469,7 +463,13 @@ static HRESULT src_heard(a3d_source *s, const float *is, float *v)
     return S_OK;
 }
 static HRESULT WINAPI src_GetAudibility(void *p_, float *v) { return src_heard(S(p_), &S(p_)->audibility, v); }
-static HRESULT WINAPI src_GetOcclusionFactor(void *p_, float *v) { return src_heard(S(p_), &S(p_)->occ_factor, v); }
+static HRESULT WINAPI src_GetOcclusionFactor(void *p_, float *v)
+{
+    static const float none;
+    const BOOL native = (S(p_)->render & RM_NATIVE) != 0;
+    const HRESULT hr = src_heard(S(p_), native ? &none : &S(p_)->occ_factor, v);
+    return native && SUCCEEDED(hr) ? ERR(E_NATIVE) : hr;
+}
 static HRESULT WINAPI src_SetPanValues(void *p_, DWORD n, float *v)
 { if (!v) return E_POINTER; for (DWORD k = 0; k < n && k < 2; k++) S(p_)->pan[k] = v[k]; return S_OK; }
 static HRESULT WINAPI src_GetPanValues(void *p_, DWORD n, float *v)

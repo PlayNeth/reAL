@@ -1069,7 +1069,7 @@ static void redm_register(int on)
      * that starts another out of sight with those rights is what virus scanners look for) */
     SHELLEXECUTEINFOW x = { .cbSize = sizeof(x), .fMask = SEE_MASK_NOCLOSEPROCESS, .hwnd = s_wnd, .lpVerb = s_wine ? L"open" : L"runas",
                             .lpFile = L"regsvr32.exe", .lpParameters = args, .nShow = SW_SHOWNORMAL };
-    status(L"Windows asks for the administrator's rights, then regsvr32 says how it went...");
+    if (!s_wine) status(L"Windows asks for the administrator's rights, then regsvr32 says how it went...");
     if (!ShellExecuteExW(&x) || !x.hProcess) {
         status(GetLastError() == ERROR_CANCELLED ? L"Not done: the administrator's rights were not given" : L"Could not start regsvr32");
         return;
@@ -1323,7 +1323,8 @@ static void make_fonts(void)
 static void size_window(void)
 {
     RECT area = { 0, 0, 0, 0 }, r, now;
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+    MONITORINFO on = { .cbSize = sizeof(on) };                  /* (the screen the window is on) */
+    if (GetMonitorInfoW(MonitorFromWindow(s_wnd, MONITOR_DEFAULTTONEAREST), &on)) area = on.rcWork;
     for (s_dpi = s_sysdpi; ; s_dpi = s_dpi - 12 < 96 ? 96 : s_dpi - 12) {
         make_fonts();
         s_wide = width_needed();
@@ -1334,8 +1335,8 @@ static void size_window(void)
     /* (where it is, but whole on the screen where it grew) */
     GetWindowRect(s_wnd, &now);
     const int w = r.right - r.left, h = r.bottom - r.top;
-    if (area.right > area.left && now.left < area.right && now.left + w > area.right) now.left = larger(area.right - w, area.left);
-    if (area.bottom > area.top && now.top < area.bottom && now.top + h > area.bottom) now.top = larger(area.bottom - h, area.top);
+    if (area.right > area.left && now.left + w > area.right) now.left = larger(area.right - w, area.left);
+    if (area.bottom > area.top && now.top + h > area.bottom) now.top = larger(area.bottom - h, area.top);
     SetWindowPos(s_wnd, NULL, now.left, now.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
@@ -1485,7 +1486,6 @@ static void create(void)
     WCHAR here[MAX_PATH];
     fmt(here, MAX_PATH, L"%ls\\dsound.dll", s_dir);
     real_info(here, s_here, 32);
-    games_load();
     list_fill(s_ngames ? 0 : -1);
     settings_load();
     game_load(selected());
@@ -1519,6 +1519,8 @@ static void relang(int lang)
     ini_path(ini);
     WritePrivateProfileStringW(L"reALcfg", L"language", lang == windows_lang() ? NULL : s_langs[lang].code, ini);
     s_lang = lang;
+    RECT was;
+    GetWindowRect(s_wnd, &was);
     SendMessageW(s_wnd, WM_SETREDRAW, FALSE, 0);
     while (s_nctl) DestroyWindow(s_ctl[--s_nctl].h);
     s_focus = NULL;
@@ -1538,6 +1540,7 @@ static void relang(int lang)
     xpnote_update();
     SendMessageW(s_wnd, WM_SETREDRAW, TRUE, 0);
     RedrawWindow(s_wnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    RedrawWindow(NULL, &was, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);      /* (what a narrower window leaves free) */
     SetFocus(s_langbox);
 }
 
@@ -1703,6 +1706,7 @@ static void find_out(HINSTANCE inst)
     }
     s_sysdpi = s_dpi;
     lang_load();
+    games_load();
 }
 static HWND open_window(void)
 {

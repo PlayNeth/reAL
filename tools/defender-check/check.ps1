@@ -1,15 +1,15 @@
 # What does Microsoft Defender say of these files, and which part of them does it take for something bad?
 #   Right-click: "Run with PowerShell".  Better as administrator (see below).
 #   Every .dll, .exe and .zip in the folder "files" beside this is scanned with Defender's own command line (MpCmdRun.exe, nothing is
-#   removed or sent by this script), and what it says is written to defender.txt.
+#   removed or sent by this script; Defender itself asks Microsoft as its settings say), and what it says is written to defender.txt.
 #   A name that ends in "!ml" is a judgement of the file as a whole, by a model on Microsoft's side: there is no single part to point
 #   at.  For any other name the file is cut shorter and shorter until Defender no longer minds, which gives the place.  The pieces are
 #   written to a folder of their own in %TEMP%, which goes again; as administrator that folder is left out of Defender's live
 #   protection meanwhile (and put back at the end), or it would take the pieces away before they can be scanned.
 param([string]$Folder = (Join-Path $PSScriptRoot 'files'), [string]$Tool = '')
 $out = Join-Path $PSScriptRoot 'defender.txt'
-Set-Content $out ("defender-check, " + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
-function Say($t) { Write-Host $t; Add-Content $out $t }
+Set-Content -LiteralPath $out ("defender-check, " + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
+function Say($t) { Write-Host $t; Add-Content -LiteralPath $out $t }
 
 if (-not $Tool) {
     $platform = Join-Path $env:ProgramData 'Microsoft\Windows Defender\Platform'
@@ -42,8 +42,12 @@ try { $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.Windows
 Say ("as administrator: {0}" -f $admin)
 $left_out = $false
 try {
+    # (what a window closed halfway through left behind)
+    if ($admin) { try { (Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ -like '*\defender-check-*' } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ } } catch { } }
+    Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter 'defender-check-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $pieces | Out-Null
     if ($admin) { try { Add-MpPreference -ExclusionPath $pieces -ErrorAction Stop; $left_out = $true } catch { Say 'The folder for the pieces could not be left out of the live protection.' } }
+    if (-not $admin) { Say 'Not as administrator: Defender may announce "EICAR_Test_File" now. That is the harmless test file of this script.' }
     # is it scanning at all?  The harmless file every scanner is made to find (EICAR's), put together here so that this script is not taken for it
     $eicar = Join-Path $pieces 'eicar.com'
     $t = $null
@@ -90,8 +94,9 @@ try {
         }
     } catch { }
 } finally {
-    if ($left_out) { Remove-MpPreference -ExclusionPath $pieces }
-    Remove-Item -Recurse -Force -LiteralPath $pieces -ErrorAction SilentlyContinue
+    # (the pieces first: the live protection looks into the folder again after the other)
+    try { Remove-Item -Recurse -Force -LiteralPath $pieces -ErrorAction SilentlyContinue }
+    finally { if ($left_out) { Remove-MpPreference -ExclusionPath $pieces } }
 }
 Say 'done'
 Read-Host "Enter to close.  It is all in $out"

@@ -574,9 +574,22 @@ static HRESULT music_forward(REFCLSID clsid, REFIID riid, LPVOID *out)
     return fn ? fn(clsid, riid, out) : CLASS_E_CLASSNOTAVAILABLE;
 }
 
+/* a copy of reAL under the name of one of Aureal's DLLs: the SDK's A3dInitialize has a3d.dll and a3dapi.dll register
+ * themselves, and that is not to make them DirectMusic's.  There is nothing for them to do: a game has written A3D's classes
+ * itself, or gets them from the reAL that is in the process */
+static BOOL as_aureals(void)
+{
+    char self[MAX_PATH];
+    GetModuleFileNameA(g_self, self, MAX_PATH);
+    self[MAX_PATH - 1] = 0;
+    const char *n = strrchr(self, '\\');
+    n = n ? n + 1 : self;
+    return !_stricmp(n, "a3d.dll") || !_stricmp(n, "a3dapi.dll");
+}
 HRESULT WINAPI DllRegisterServer(void)
 {
     char self[MAX_PATH], key[128], cur[MAX_PATH], prev[MAX_PATH];
+    if (as_aureals()) return S_OK;
     GetModuleFileNameA(g_self, self, MAX_PATH);
     self[MAX_PATH - 1] = 0;
     for (size_t i = 0; i < sizeof(s_music_classes) / sizeof(s_music_classes[0]); i++) {
@@ -604,6 +617,7 @@ HRESULT WINAPI DllRegisterServer(void)
 HRESULT WINAPI DllUnregisterServer(void)
 {
     char key[128], prev[MAX_PATH];
+    if (as_aureals()) return S_OK;
     for (size_t i = 0; i < sizeof(s_music_classes) / sizeof(s_music_classes[0]); i++) {
         HKEY k;
         clsid_key(s_music_classes[i].clsid, key, sizeof(key));

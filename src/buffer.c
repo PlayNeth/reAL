@@ -810,7 +810,8 @@ HRESULT rl_buffer_create(rl_device *dev, rl_dsound *owner, LPCDSBUFFERDESC desc,
     return DS_OK;
 }
 
-HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl_buffer **out)
+/* (flags: the copy's own, where they are not to be the original's, which shares its data all the same; 0: as the original) */
+HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, DWORD flags, rl_buffer **out)
 {
     *out = NULL;
     /* (an effects buffer too, as ALchemy duplicates it, tests/dsfuzz.c against it; Windows refuses: the copy plays
@@ -844,6 +845,7 @@ HRESULT rl_buffer_duplicate(rl_device *dev, rl_dsound *owner, rl_buffer *src, rl
         const LONG64 p = (LONG64)src->pan * 65536 / 100;
         b->pan = p < DSBPAN_LEFT || p > DSBPAN_RIGHT ? 0 : (LONG)p;
     }
+    if (flags) { b->desc.dwFlags = flags; b->pan = 0; }
     b->freq = src->freq;
     b->freq_zero = src->freq_zero;
     b->src3d = src->src3d;

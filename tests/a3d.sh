@@ -15,6 +15,7 @@
 #   heard     (with PulseAudio) the echoes of a click as recorded: at their times, after a Stop, a Play and a Release
 #   beside    the game's own DirectSound and a second A3D object next to A3D: its listener, DSSCL_WRITEPRIMARY; and
 #             velocities that are not finite
+#   switch    a source made native and 3D again while it is locked, copied and played
 #   off       without a3d=true, or with it for another game: no A3D
 #   galaxy    Unreal's order: A3D found the first time it looks, and heard
 #   manual    what the A3D SDK's manual says of sources: answers (tests/a3dtest_manual.txt), events, and as recorded
@@ -77,6 +78,11 @@ for v in true false; do
     run bes$v beside > "$T/g"; grep -qx ok "$T/g" || { cat "$T/g"; touch "$T/besides"; }
 done
 [ ! -e "$T/besides" ]; say beside $?
+for v in true false; do
+    put turn$v "a3d=true\nfixes=$v\n"
+    run turn$v switch > "$T/g"; grep -qx ok "$T/g" || { cat "$T/g"; touch "$T/unturned"; }
+done
+[ ! -e "$T/unturned" ]; say switch $?
 put off 'log=0\n[other.exe]\na3d=true\n'
 run off galaxy | grep -q 'open: A3D no'; say off $?
 put gal '[A3DTEST.exe]\na3d = on\n'

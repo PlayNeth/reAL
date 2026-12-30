@@ -15,6 +15,8 @@
  *   a3dtest.exe echoes | echoes2               whether there are any, and clicks with some, to be recorded as well:
  *                                              with the a3dapi.dll beside this, with the one registered
  *   a3dtest.exe angles                        echoes from all round, of several walls, coming and going: to be recorded too
+ *   a3dtest.exe switch                        a source that goes from 3D to native and back while it is locked, copied and played, and
+ *                                              the DLL's registering itself under Aureal's name (reAL's only)
  *   a3dtest.exe manual                        what the SDK's manual says and none of the others tries; the second half to be
  *                                              recorded ("manual quiet": only the answers)
  *   a3dtest.exe play [seconds]                 a sound around the listener, as Unreal's Galaxy sets its own up
@@ -1198,6 +1200,68 @@ static void manual(BOOL quiet)
     if (!quiet) { printf("-- to be heard\n"); manual_sounds(); }
     close_a3d();
 }
+#define SAY(what, is) do { const BOOL y_ = (is); printf("  %s: %s\n", what, y_ ? "yes" : "NO"); bad += !y_; } while (0)
+/* 3D to native and back: the same data all along, whoever has it, and a sound that ends once */
+static void switched(void)
+{
+    int bad = 0;
+    if (!walls_on(1)) { printf("not made\n"); return; }
+    void *s = sound(1, 500), *copy = NULL;
+    DWORD n = 0, m = 0;
+    short *p = s ? lock_all(s, &n) : NULL;
+    if (!p) { printf("no source\n"); return; }
+    CALL(s, SRC_SetRenderMode, D(0x20)); CALL(g_root, ROOT_Flush);
+    void *others[8];
+    for (int k = 0; k < 8; k++) { others[k] = malloc(n); memset(others[k], 0, n); }     /* (that would take the place of what was let go) */
+    for (DWORD k = 0; k < n / 2; k++) p[k] = (short)k;
+    int hurt = 0;
+    for (int k = 0; k < 8; k++) { for (DWORD j = 0; j < n; j += 2) hurt |= ((char *)others[k])[j]; free(others[k]); }
+    CALL(s, SRC_Unlock, P(p), D(n), P(NULL), D(0));
+    short *q = lock_all(s, &m);
+    int same = q && m == n;
+    for (DWORD k = 0; same && k < n / 2; k++) same = q[k] == (short)k;
+    if (q) CALL(s, SRC_Unlock, P(q), D(m), P(NULL), D(0));
+    SAY("written while it is locked and switched, and there", same && !hurt);
+
+    CALL(g_root, ROOT_DuplicateSource, P(s), P(&copy));
+    CALL(s, SRC_SetRenderMode, D(0xc)); CALL(g_root, ROOT_Flush);
+    if ((p = lock_all(s, &n))) { p[100] = 12345; CALL(s, SRC_Unlock, P(p), D(n), P(NULL), D(0)); }
+    q = copy ? lock_all(copy, &m) : NULL;
+    SAY("a copy goes on sharing its data", q && q[100] == 12345);
+    if (q) CALL(copy, SRC_Unlock, P(q), D(m), P(NULL), D(0));
+    if (copy) CALL(copy, 2);
+    CALL(s, 2);
+
+    HANDLE end = CreateEventA(NULL, FALSE, FALSE, NULL);
+    int twice = 0, never = 0;
+    s = sound(1, 50);
+    CALL(s, SRC_SetWaveEvent, D(0xffffffff), P(end));
+    for (int k = 0; k < 60; k++) {              /* (switched at every Flush, up to and past its end) */
+        int ends = 0;
+        CALL(s, SRC_Rewind); CALL(s, SRC_Play, D(0));
+        const DWORD t0 = GetTickCount();
+        for (int j = 0; GetTickCount() - t0 < 150; j++) { CALL(s, SRC_SetRenderMode, D(j & 1 ? 0xc : 0x20)); CALL(g_root, ROOT_Flush); ends += WaitForSingleObject(end, 1) == WAIT_OBJECT_0; }
+        twice += ends > 1; never += !ends;
+    }
+    if (twice || never) printf("  (of 60: %d ended twice, %d never)\n", twice, never);
+    SAY("a sound switched all the time ends once", !twice && !never);
+    CALL(s, 2); CloseHandle(end);
+
+    /* as the SDK's A3dInitialize has both of Aureal's DLLs do: DirectMusic's classes are not to become theirs */
+    static const char loader[] = "CLSID\\{D2AC2892-B39B-11D1-8704-00600893B1BD}\\InprocServer32";
+    char was[MAX_PATH] = "", is[MAX_PATH] = "";
+    LONG l = sizeof(was);
+    RegQueryValueA(HKEY_CLASSES_ROOT, loader, was, &l);
+    CopyFileA("dsound.dll", "a3dapi.dll", FALSE);
+    HMODULE h = LoadLibraryA("a3dapi.dll");
+    HRESULT (WINAPI *reg)(void) = h ? (void *)GetProcAddress(h, "DllRegisterServer") : NULL;
+    const HRESULT hr = reg ? reg() : E_FAIL;
+    l = sizeof(is);
+    RegQueryValueA(HKEY_CLASSES_ROOT, loader, is, &l);
+    SAY("registered as a3dapi.dll, DirectMusic is as it was", hr == S_OK && !strcmp(was, is));
+    if (strcmp(was, is)) RegSetValueA(HKEY_CLASSES_ROOT, loader, REG_SZ, was, 0);
+    printf("%s\n", bad ? "FAILED" : "ok");
+}
 static void about(void)
 {
     static const char *const names[] = { "a3d.dll", "a3dapi.dll", "dsound.dll", "ddraw.dll", "a3dapi.dll" };
@@ -1326,7 +1390,6 @@ static DWORD moved(void *s, int ms)
 static void beside(void)
 {
     int bad = 0;
-#define SAY(what, is) do { const BOOL y_ = (is); printf("  %s: %s\n", what, y_ ? "yes" : "NO"); bad += !y_; } while (0)
     IDirectSound *ds = NULL;
     IDirectSoundBuffer *prim = NULL;
     IDirectSound3DListener *l = NULL;
@@ -1462,7 +1525,7 @@ int main(int argc, char **argv)
     const BOOL sing = argc > 1 && !strcmp(argv[1], "play");
     g_nocoop = argc > 1 && !strcmp(argv[argc - 1], "nocoop");
     const BOOL refl = argc > 1 && !strcmp(argv[1], "reflect"), click = argc > 1 && !strcmp(argv[1], "echo");
-    const BOOL two = argc > 1 && !strcmp(argv[1], "beside"), echo2 = argc > 1 && !strncmp(argv[1], "echoes", 6), echo3 = argc > 1 && !strcmp(argv[1], "angles"), man = argc > 1 && !strcmp(argv[1], "manual"), rec = echo2 || echo3 || man || (argc > 1 && !strcmp(argv[1], "record"));
+    const BOOL turn = argc > 1 && !strcmp(argv[1], "switch"), two = turn || (argc > 1 && !strcmp(argv[1], "beside")), echo2 = argc > 1 && !strncmp(argv[1], "echoes", 6), echo3 = argc > 1 && !strcmp(argv[1], "angles"), man = argc > 1 && !strcmp(argv[1], "manual"), rec = echo2 || echo3 || man || (argc > 1 && !strcmp(argv[1], "record"));
     if (argc > 1 && !strcmp(argv[1], "about")) { about(); return 0; }
     if (argc > 1 && !strcmp(argv[1], "quick")) { s_seen = TRUE; open_window(); come_to_front(); quick(); fflush(stdout); ExitProcess(0); }
     BOOL walls = FALSE;
@@ -1488,7 +1551,7 @@ int main(int argc, char **argv)
     HRESULT hr = open_a3d(dll, &I_A3d4, &g_root);
     printf("made %08lx\n", hr);
     if (FAILED(hr) || !g_root) { fflush(stdout); ExitProcess(1); }     /* (a plain return never ended on Windows 98) */
-    if (sing) play(argc > 2 ? atoi(argv[2]) : 8); else if (walls) occlude(); else if (refl) reflect(); else if (click) echo(); else if (two) beside(); else if (rec) record(); else compare();
+    if (sing) play(argc > 2 ? atoi(argv[2]) : 8); else if (walls) occlude(); else if (refl) reflect(); else if (click) echo(); else if (turn) switched(); else if (two) beside(); else if (rec) record(); else compare();
     if (g_geom) CALL(g_geom, 2);
     if (g_lst) CALL(g_lst, 2);
     printf("released %ld\n", CALL(g_root, 2));

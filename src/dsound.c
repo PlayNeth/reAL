@@ -152,7 +152,7 @@ static HRESULT WINAPI ds_DuplicateSoundBuffer(IDirectSound8 *iface, LPDIRECTSOUN
     if (!s) return DSERR_INVALIDPARAM;
     if (s->is_primary) return DSERR_INVALIDCALL;
     rl_buffer *b;
-    HRESULT hr = rl_buffer_duplicate(This->dev, This, s, &b);
+    HRESULT hr = rl_buffer_duplicate(This->dev, This, s, 0, &b);
     if (FAILED(hr)) return hr;
     *out = (LPDIRECTSOUNDBUFFER)&b->IDirectSoundBuffer8_iface;
     return DS_OK;

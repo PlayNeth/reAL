@@ -386,7 +386,7 @@ static void source_give(a3d_root *r, a3d_source *s, const float *at, BOOL flat, 
 static void source_update(a3d_root *r, a3d_source *s, const a3d_ears *l, BOOL due)
 {
     if (!s->buf) return;
-    a3d_source_remake(r, s);
+    a3d_source_remake(s);
     const BOOL rel = s->transform == 1, flat = (s->render & (RM_MONO | RM_NATIVE)) != 0;
     const float zs = r->cs_hand ? 1.0f : -1.0f;                 /* (right-handed: DirectSound's z is the other way) */
     float pos[3], vel[3], front[3];

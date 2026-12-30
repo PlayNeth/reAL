@@ -24,7 +24,6 @@ static const struct trial *s_t = s_trial;
 static LANGID s_ui = MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US);
 static BOOL WINAPI made_up_spi(UINT a, UINT b, void *p, UINT d)
 {
-    if (a == SPI_GETWORKAREA) { *(RECT *)p = (RECT){ 0, 0, s_t->w, s_t->h }; return TRUE; }
     if (!SystemParametersInfoW(a, b, p, d)) return FALSE;
     if (a == SPI_GETNONCLIENTMETRICS) {
         LOGFONTW *f = &((NONCLIENTMETRICSW *)p)->lfMessageFont;
@@ -33,11 +32,14 @@ static BOOL WINAPI made_up_spi(UINT a, UINT b, void *p, UINT d)
     }
     return TRUE;
 }
+static BOOL WINAPI made_up_screen(HMONITOR m, MONITORINFO *i) { (void)m; i->rcWork = i->rcMonitor = (RECT){ 0, 0, s_t->w, s_t->h }; return TRUE; }
 static int WINAPI made_up_caps(HDC dc, int i) { return i == LOGPIXELSX ? s_t->dpi : GetDeviceCaps(dc, i); }
 static LANGID WINAPI made_up_lang(void) { return s_ui; }
 #undef SystemParametersInfoW
 #define SystemParametersInfoW made_up_spi
 #define GetDeviceCaps made_up_caps
+#undef GetMonitorInfoW
+#define GetMonitorInfoW made_up_screen
 #define GetUserDefaultUILanguage made_up_lang
 #define wWinMain configurator
 #include "../config/reALcfg.c"
@@ -260,6 +262,11 @@ static void fields(void)
         settings_save();
         for (int i = 0; i < NSET; i++) if (ini_get_in(s_ini, L"default", s_set[i].key, v)) field_bad("still in the file", s_set[i].key, v, L"");
     }
+    ini_path(ini);                                      /* (the list of games is the window's, not read again from a file that may be gone) */
+    WritePrivateProfileStringW(L"games", NULL, NULL, ini);
+    const int games = s_ngames;
+    relang(LANG_DE);
+    if (s_ngames != games || !games || ListView_GetItemCount(s_list) != games) { s_bad++; printf("the list of games is lost with another language\n"); }
     relang(LANG_EN);
     if (s_lang != LANG_EN || SendMessageW(s_langbox, CB_GETCURSEL, 0, 0) != LANG_EN) { s_bad++; printf("the language is not back\n"); }
     ini_path(ini);
@@ -346,6 +353,7 @@ int main(int argc, char **argv)
             WCHAR ini[MAX_PATH];                /* (a game to pick) */
             ini_path(ini);
             WritePrivateProfileStringW(L"games", L"game0", self, ini);
+            games_load();
             HWND w = open_window();
             if (!w) { printf("no window\n"); return 1; }
             if (shots && !k && wine) { ShowWindow(w, SW_SHOW); SetForegroundWindow(w); }

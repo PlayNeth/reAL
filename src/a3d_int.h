@@ -58,7 +58,7 @@ struct a3d_source {
     LONG set_vol, set_pan;
     BOOL by_ang;                /* the orientation was given as angles */
     BOOL dist_set;              /* SetMinMaxDistance called: the default is 1 and 5000 m in whatever unit there is */
-    BOOL flat_only;             /* no 3D buffer to be had for this sound */
+    BOOL flat_only;             /* no buffer of the other kind to be had for this sound */
     DSBPOSITIONNOTIFY *marks;   /* SetWaveEvent's */
     DWORD n_marks;
 };
@@ -128,6 +128,6 @@ static inline void unit(float *v)
 void a3d_frame(a3d_root *r);                    /* a Flush: every source worked out and given to its buffer */
 void a3d_echoes_off(a3d_source *s);             /* no reflections any more */
 /* a3d.c, under its lock */
-void a3d_source_remake(a3d_root *r, a3d_source *s);     /* its buffer again, now that it is to be 3D or no longer */
+void a3d_source_remake(a3d_source *s);         /* its buffer again, now that it is to be 3D or no longer */
 
 #endif

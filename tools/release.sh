@@ -14,7 +14,10 @@ cp -p LICENSE LICENSE-HRTF README.md install.sh reAL.ini.example "$T/$N/"
 cp -p src/sofa/LICENSE "$T/$N/LICENSE-libmysofa"
 for f in listen.exe hrtfprobe.exe; do cp -p build/$f "$T/$N/tools/"; done
 for f in clicks_to_npz.py hrtf_build.py hrtf_extract.py dsound-com-redirect.reg dsound-com-redirect-undo.reg; do cp -p tools/$f "$T/$N/tools/"; done
-grep -aq "$V" build/dsound.dll || { echo "release.sh: the build is not $V's: build.sh first" >&2; exit 1; }
+# (each has it in its version resource, two bytes to a letter)
+for f in dsound.dll winmm.dll reALcfg.exe listen.exe hrtfprobe.exe; do
+    tr -d '\000' < build/$f | grep -aq "ProductVersion$V" || { echo "release.sh: build/$f is not $V's: build.sh first" >&2; exit 1; }
+done
 rm -f "$OUT/$N.zip"
 (cd "$T" && zip -qrXD "$OUT/$N.zip" "$N")
 (cd "$OUT" && sha256sum "$N.zip" && cd "$T" && sha256sum "$N"/*.dll "$N"/*.exe "$N"/tools/*.exe) > "$OUT/SHA256SUMS.txt"
