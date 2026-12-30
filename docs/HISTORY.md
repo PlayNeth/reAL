@@ -35,8 +35,9 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
     - [What of ALchemy's is not copied, on purpose](#what-of-alchemys-is-not-copied-on-purpose)
 - [DirectSound effects (SetFX)](#directsound-effects-setfx)
 - [Aureal A3D](#aureal-a3d)
-  - [Measured with Aureal's own driver (3.4.0)](#measured-with-aureals-own-driver-340)
-  - [A3D 1.x (3.4.0)](#a3d-1x-340)
+  - [Against the A3D SDK (4.0.0)](#against-the-a3d-sdk-400)
+  - [Measured with Aureal's own driver (4.0.0)](#measured-with-aureals-own-driver-400)
+  - [A3D 1.x (4.0.0)](#a3d-1x-400)
 - [Configurator and ini files](#configurator-and-ini-files)
   - [reALcfg.exe](#realcfgexe)
     - [Games page](#games-page)
@@ -716,7 +717,7 @@ played by reAL's own buffers. Unreal and Nerf Arena Blast (both through Galaxy) 
 - `tests/a3d.sh` under Wine: the answers, walls, reflections (read from the log at `log=3`, and a click's as recorded), Galaxy's order of calls,
   a game's own DirectSound next to it, and sources released on other threads. `tests/test_echo.c`: the echoes against each worked out one by one.
 
-### Against the A3D SDK (3.4.0)
+### Against the A3D SDK (4.0.0)
 
 Aureal's own manuals, headers and sample programs for A3D 1.2, 2.0 and 3.0 (github.com/sigmaco/a3d-sdk; none of it is in this
 repository). reAL's interfaces, identifiers and constants are those of the headers. All its 1.2 and 2.0 samples play. What the 2.0
@@ -734,7 +735,7 @@ manual says and reAL did not do, now does; `a3dtest.exe manual` tries each, `tes
 - **A3D 3.0** (IA3d5: reverb, reflections given by hand, sources with a size, Dolby Digital) is not offered, and is written to the
   log where a game asks for it. The one game known to have been made with it is Messiah, for its Dolby Digital sound.
 
-### Measured with Aureal's own driver (3.4.0)
+### Measured with Aureal's own driver (4.0.0)
 
 Windows 98 in 86Box, whose Aureal Vortex 2 runs Aureal's own driver (3.2 of the driver, 3.02 and 3.3 of a3dapi.dll). `tools/a3d-kit` makes
 the CD: the two test programs' answers go to a floppy, what they play is recorded on the host. `look.py` says whether a
@@ -750,7 +751,7 @@ recording is whole, `fit.py` takes the rules from it. In headphone mode, as the 
   walls with and without a Tag. The 0.5% steps of the card's gain are not copied.
 - reAL recorded with the same programs afterwards: the same poles and levels, the echoes within about 1 dB.
 
-### A3D 1.x (3.4.0)
+### A3D 1.x (4.0.0)
 
 `src/a3d1.c` and `src/a3dlaw.c`, `a3d=true` as for 2.0. An A3D 1.x object is an IDirectSound with IA3d and IA3d2 beside it, so
 it is reAL's own, its 3D buffers placed by A3D's rules.
@@ -836,7 +837,7 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
 
 - The two COM registrations, both of the DLLs beside the configurator: DirectSound's two classes under the user's
   `Software\Classes\CLSID` (undone only where they point, by a full path, at a reAL or at a file that is gone), and `reDM.dll`, a
-  copy of `dsound.dll`, registered through `regsvr32` (elevated on Windows), whose exit code is reported. Since 3.4.0 it is not
+  copy of `dsound.dll`, registered through `regsvr32` (elevated on Windows), whose exit code is reported. Since 4.0.0 it is not
   started hidden and silent: that is what virus scanners look for, and regsvr32 says itself how it went.
 - The manifest asks to run as the user who starts it, which also keeps Windows from quietly redirecting writes
   into a protected folder.
@@ -865,7 +866,7 @@ one C file, no runtime beside it, built by `build.sh` with everything else; it r
   typed values refused and saved on both kinds of page (out of range, not a number, spaces round, a field
   emptied), the page of a refused field brought up, the sections shown, the XP notes.
 
-#### Languages, and a window that fits them (3.4.0)
+#### Languages, and a window that fits them (4.0.0)
 
 - Twelve: English, Brazilian Portuguese, Spanish, French, German, Italian, Polish, Russian, Japanese, Simplified and Traditional
   Chinese, Arabic. Windows' own to begin with (Taiwan's, Hong Kong's and Macau's Chinese is the Traditional), another by the box at
@@ -1352,7 +1353,7 @@ the start of a file no longer spoils its first line.
   IDirectMusicDownloadedInstrument (the same object, counted, for the same instrument and patch without ranges;
   UnloadInstrument S_FALSE until the last, then DMUS_E_NOT_DOWNLOADED_TO_PORT), and Performance::DownloadInstrument
   through the PChannel's port, with its group and channel (porttest `inst`).
-- **Compressed waves in a collection** (3.4.0; Gothic 2's are MS ADPCM) are decoded by the system's codecs as they are loaded, as
+- **Compressed waves in a collection** (4.0.0; Gothic 2's are MS ADPCM) are decoded by the system's codecs as they are loaded, as
   dmusic.dll does: up to 3.3.1 the synth refused them, and their instruments were silent. `tests/dlsacm.sh` compares the
   downloads with Microsoft's: 48 such waves and 12 plain ones in six collections, MS ADPCM and IMA ADPCM, some with a format to
   decode to ('wavu'), the same to the byte. A format that would stop a codec (a block of 0, more samples than a block has) is refused
@@ -2671,7 +2672,7 @@ set its sends up with the same lines again; 3.2.2 fixed two mistakes there. It i
   and those held what they had when it last went that way, which was heard for a moment. They start empty
   (`tests/test_mixcore.c`, `test_eax_way`).
 
-### 3.4.0: releases, virus scanners and the log
+### 4.0.0: releases, virus scanners and the log
 
 - Some scanners took 3.3.1 for a virus (issue #8), by its looks alone: the released zip was the same as a build of its tag.
   A release's files now carry their maker, description and checksum in the header and no symbols, the configurator starts nothing out of

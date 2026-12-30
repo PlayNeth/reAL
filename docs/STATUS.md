@@ -75,7 +75,7 @@ The version is 3.3.1. The other documents:
 **A3D** ([history](HISTORY.md#aureal-a3d)), `a3d=true`, off by default
 - Aureal's A3D 2.0 over reAL's own buffers: sources, occlusion and reflections (`a3dreflections=`). Unreal, Unreal
   Tournament and Nerf Arena Blast use it. A3D 1.x: DirectSound with A3D's distance, treble, cones and Doppler. Both
-  [measured with Aureal's own driver](HISTORY.md#measured-with-aureals-own-driver-340).
+  [measured with Aureal's own driver](HISTORY.md#measured-with-aureals-own-driver-400).
 
 **Configurator** ([history](HISTORY.md#configurator-and-ini-files))
 - `reALcfg.exe` installs reAL into a game's folder, and edits a game's settings, every game's settings
@@ -119,7 +119,7 @@ From Microsoft's DirectMusic:
 Nothing is left of [what was agreed to remain](HISTORY.md#what-was-agreed-to-remain). Smaller things the history leaves
 open:
 - EAX 5 is reported unsupported on purpose: games used it through OpenAL, which OpenAL Soft covers.
-- A3D: [measured](HISTORY.md#measured-with-aureals-own-driver-340) in headphone mode only, so on more than two speakers and
+- A3D: [measured](HISTORY.md#measured-with-aureals-own-driver-400) in headphone mode only, so on more than two speakers and
   with an HRTF the echoes' levels by direction are reAL's own. A3D 1.x has not been played in a game yet.
 - waveOut: of the compressed formats only mu-law and IMA ADPCM were run.
 - `midisynth=xp` does not have swmidi's [DLS level 1 limits](HISTORY.md#midisynthxp-where-swmidisys-differs), which
@@ -135,6 +135,6 @@ open:
     [refuse it](HISTORY.md#scripts-and-the-loaders-lock-initaudio-wave-files-described-322).
   - Two cases of tracks played on their own call rand() in
     [another order](HISTORY.md#track-objects-on-their-own) than dmstyle.
-- The configurator is in [twelve languages](HISTORY.md#languages-and-a-window-that-fits-them-340), the
+- The configurator is in [twelve languages](HISTORY.md#languages-and-a-window-that-fits-them-400), the
   translations not yet read by native speakers; [the games it knows](HISTORY.md#where-a-games-settings-are-kept-and-known-games-330)
   are five.
