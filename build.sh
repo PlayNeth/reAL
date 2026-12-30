@@ -256,6 +256,7 @@ program build/listen.exe "tools/listen/listen.c $RES_LISTEN" "$SHIP -mwindows -l
 # reference renders from Microsoft's DirectMusic (run under Wine, see tools/dmgt/dmgt.c)
 program build/dmgt/dmgt.exe tools/dmgt/dmgt.c
 program build/dlsacm.exe "tests/test_dls.c src/music/dmdls.c src/music/dmacm.c" "" "src/music/dmdls.h src/music/dmi.h"      # (tests/dlsacm.sh)
+program build/acmtest.exe "tests/acmtest.c src/music/dmacm.c" "" src/music/dmdls.h
 program build/dmtrace/dmtest.exe dmtrace/dmtest.c
 # a tool class of its own for tooltest's file tool graph (put it next to tooltest.exe), fxtest's effect, and what closes
 # wotest's stream as it ends

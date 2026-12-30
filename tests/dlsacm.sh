@@ -8,7 +8,7 @@
 here=$(cd "$(dirname "$0")" && pwd); B=$(cd "${BUILD:-$here/../build}" && pwd) || exit 2
 export WINEPREFIX=${MS_PREFIX:-/tmp/real/sp/msprefix} WINEDEBUG=-all
 [ -d "$WINEPREFIX/drive_c" ] || { echo "no Microsoft prefix: see tests/mkprefix.sh"; exit 2; }
-for f in dmgt/dmgt.exe dlsacm.exe; do [ -e "$B/$f" ] || { echo "no $f in $B"; exit 2; }; done
+for f in dmgt/dmgt.exe dlsacm.exe acmtest.exe; do [ -e "$B/$f" ] || { echo "no $f in $B"; exit 2; }; done
 T=$(mktemp -d); bad=0
 cd "$T" || exit 2
 echo "0 90 3c 64" > s.txt
@@ -32,5 +32,6 @@ for what in "2 2 0" "4 4 0" "12 2 0" "18 2 0" "18 2 65533"; do
     then echo "ok    compressed DLS waves, their format with ${what##* } at byte ${what%% *}"
     else echo "FAIL  compressed DLS waves, their format with ${what##* } at byte ${what%% *}"; bad=1; fi
 done
+if timeout 60 wine "$B/acmtest.exe" 2> /dev/null | tr -d '\r' > a && grep -qx ok a; then echo "ok    the decoder: what it takes and refuses"; else echo "FAIL  the decoder"; cat a; bad=1; fi
 rm -rf "$T"
 exit $bad

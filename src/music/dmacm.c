@@ -17,6 +17,7 @@ static BOOL sound(const WAVEFORMATEX *f)
     if (f->cbSize < 2) return FALSE;
     const DWORD samples = ((const IMAADPCMWAVEFORMAT *)f)->wSamplesPerBlock, head = (ms ? 7u : 4u) * f->nChannels;      /* (at the same place in both) */
     if (!samples || f->nBlockAlign < head) return FALSE;
+    if (!ms && f->nChannels > 1) return samples <= (f->nBlockAlign - head) / head * 8u + 1;     /* (whole groups, 4 bytes to a channel) */
     return samples <= (f->nBlockAlign - head) * 2u / f->nChannels + (ms ? 2 : 1);
 }
 
