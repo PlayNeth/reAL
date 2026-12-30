@@ -540,16 +540,18 @@ static void list_remove_all(rl_device *dev, rl_buffer *b)
  * they referenced it, and so let the buffer go under another interface they still use (Fallout 3, Fallout: New Vegas),
  * live with that; a freed buffer took their later calls into freed memory (the heap corrupted, or a crash).  So a
  * buffer that goes keeps its interfaces, shrunk to them, with these tables. */
+static volatile LONG s_late;            /* the game has called one */
 #define ZDECL(n, ...) static HRESULT WINAPI z##n(void *t, ##__VA_ARGS__) \
-    { if (g_cfg.log_level >= 1) rl_refused_zombie(t, __builtin_return_address(0)); return DSERR_INVALIDPARAM; }
+    { s_late = 1; if (g_cfg.log_level >= 1) rl_refused_zombie(t, __builtin_return_address(0)); return DSERR_INVALIDPARAM; }
 ZDECL(0)
 ZDECL(1, DWORD a) ZDECL(2, DWORD a, DWORD b) ZDECL(3, DWORD a, DWORD b, DWORD c)
 ZDECL(4, DWORD a, DWORD b, DWORD c, DWORD d) ZDECL(6, DWORD a, DWORD b, DWORD c, DWORD d, DWORD e, DWORD f)
 ZDECL(7, DWORD a, DWORD b, DWORD c, DWORD d, DWORD e, DWORD f, DWORD g)
-static ULONG WINAPI zref(void *t) { (void)t; return 0xffffffffu; }
+static ULONG WINAPI zref(void *t) { (void)t; s_late = 1; return 0xffffffffu; }
 static HRESULT WINAPI zqi(void *t, REFIID riid, void **out)
 {
     (void)riid;
+    s_late = 1;
     if (g_cfg.log_level >= 1) rl_refused_zombie(t, __builtin_return_address(0));
     if (out) *out = NULL;
     return DSERR_INVALIDPARAM;
@@ -581,6 +583,12 @@ static void zombify(rl_buffer *b)
     b->IKsPropertySet_iface.lpVtbl = (void *)z_ks;
     b->IDirectSound3DListener_iface.lpVtbl = (void *)z_lst;
     HeapReAlloc(GetProcessHeap(), HEAP_REALLOC_IN_PLACE_ONLY, b, offsetof(rl_buffer, ref));    /* (kept as it is if not) */
+    /* the last 1024 of them, or from the first late call on all: one for every sound a game ever let go of was memory that
+     * only grew, and what is left of each stands in the way of using the rest of its block for another buffer */
+    static rl_buffer *volatile kept[1024];
+    static volatile LONG at;
+    b = InterlockedExchangePointer((void *volatile *)&kept[(ULONG)InterlockedIncrement(&at) % 1024], b);
+    if (b && !s_late) HeapFree(GetProcessHeap(), 0, b);
 }
 
 /* =========================================================== creation */

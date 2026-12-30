@@ -12,6 +12,7 @@ How to run each test and what it needs. What the tests found is in [HISTORY.md](
 - [Effects sample by sample](#effects-sample-by-sample)
 - [waveOut, MIDI and A3D under Wine](#waveout-midi-and-a3d-under-wine)
 - [Locks and reloads](#locks-and-reloads)
+- [Everything at once: realstress](#everything-at-once-realstress)
 - [Mutated files](#mutated-files)
 - [Benchmarks](#benchmarks)
 - [Known reference races](#known-reference-races)
@@ -28,6 +29,7 @@ with Microsoft's DLLs. Its parts can be run by themselves:
 | `tests/a3d.sh` | A3D 1.x and 2.0 | Aureal's answers (`tests/a3dtest_*.txt`, `tests/a3d1test_aureal.txt`) |
 | `tests/dlsacm.sh` | compressed waves in DLS collections | Microsoft's dmusic.dll |
 | `tests/dsreg.sh` | DirectSound, DirectMusic, waveOut, MIDI and threads, under Wine | what a good run prints (`tests/expected/dsreg.txt`) |
+| `tests/stress.sh` | everything at once for 3 minutes (`realstress.exe`), under Wine | leaks, hangs, crashes, calls that fail, the mixer's clock |
 | `tests/cfgui.sh` | the configurator's Games page, used through its buttons, under Wine | the files it leaves |
 | `tests/cfgcheck.sh` | the configurator's texts, settings and pages: each page in each language for eight screens and fonts, every field saved and read again | reAL's own keys, limits and defaults; what fits |
 | `tests/move.sh` | the output following the default device, under Wine with PulseAudio | the moves in reAL's log |
@@ -208,6 +210,21 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
   (`vbs`).
 - `TP_RELOAD=<ms>` makes `test_perf` load every track of the playing segment again from its own chunk.
   Build it with `-fsanitize=address` to check the reload path.
+
+## Everything at once: realstress
+
+`realstress.exe [minutes] [seed=N] [voices=N] [threads=N] [only=ds,eax,music,a3d,wave,midi] [cycle=SECONDS] [log:file]` runs
+DirectSound, EAX, DirectMusic, A3D, waveOut and MIDI together from about 18 threads. On Windows put it in a folder with reAL's
+`dsound.dll` and `winmm.dll` and a `reAL.ini` with `a3d=true`, `redm=true` and `midi=true`; it needs no other file, and says
+which parts reAL serves. The sounds are soft tones, many of them.
+
+- It goes round by round (12 s): all made, used, let go of, and then what the process still holds is counted. Growth is the
+  middle slope between rounds, from the ninth on: 16 rounds are needed. The limits and where they come from are in the source,
+  at `leaks`.
+- Exit code 0: `realstress: ok`; 1: `realstress: FAILED (why)`; 3: a hang; 4: a crash. The last two say where every thread was.
+- The same `seed=` makes the same choices again, though not at the same moments. `voices=600 threads=12` loads it more,
+  `only=` tells the parts apart, `cycle=3` finds small leaks sooner.
+- Under Wine GDI and USER objects are not counted.
 
 ## Mutated files
 

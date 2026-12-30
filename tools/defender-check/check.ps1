@@ -43,8 +43,10 @@ Say ("as administrator: {0}" -f $admin)
 $left_out = $false
 try {
     # (what a window closed halfway through left behind)
-    if ($admin) { try { (Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ -like '*\defender-check-*' } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ } } catch { } }
-    Get-ChildItem ([IO.Path]::GetTempPath()) -Directory -Filter 'defender-check-*' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    $temp = [IO.Path]::GetTempPath().TrimEnd('\', '/')
+    $ours = { param($path) (Split-Path $path) -eq $temp -and (Split-Path $path -Leaf) -match '^defender-check-(\d+)$' -and -not (Get-Process -Id $Matches[1] -ErrorAction SilentlyContinue) }
+    Get-ChildItem -LiteralPath $temp -Directory -ErrorAction SilentlyContinue | Where-Object { & $ours $_.FullName } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+    if ($admin) { try { (Get-MpPreference -ErrorAction Stop).ExclusionPath | Where-Object { $_ -and (& $ours $_) } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ } } catch { } }
     New-Item -ItemType Directory -Force $pieces | Out-Null
     if ($admin) { try { Add-MpPreference -ExclusionPath $pieces -ErrorAction Stop; $left_out = $true } catch { Say 'The folder for the pieces could not be left out of the live protection.' } }
     if (-not $admin) { Say 'Not as administrator: Defender may announce "EICAR_Test_File" now. That is the harmless test file of this script.' }
@@ -53,7 +55,7 @@ try {
     $t = $null
     try { [IO.File]::WriteAllText($eicar, 'X5O!P%@AP[4\PZX54(P^)7CC)7}$' + 'EICAR-STANDARD-ANTI' + 'VIRUS-TEST-FILE!$H+H*'); $t = Scan $eicar } catch { }
     if ($t) { Say "test file: found ($t), so the scans work" } else { Say 'test file: NOT found, so "nothing found" below says nothing (as administrator?)' }
-    $files = @(Get-ChildItem $Folder -Recurse -File | Where-Object { $_.Extension -in '.dll', '.exe', '.zip' } | Sort-Object FullName)
+    $files = @(Get-ChildItem -LiteralPath $Folder -Recurse -File | Where-Object { $_.Extension -in '.dll', '.exe', '.zip' } | Sort-Object FullName)
     if (-not $files) { Say "There is nothing in $Folder." }
     foreach ($f in $files) {
         $name = $f.FullName.Substring($Folder.Length).TrimStart('\', '/')

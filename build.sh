@@ -46,7 +46,7 @@ SOFA_SRCS="src/sofa/hdf/btree.c src/sofa/hdf/dataobject.c src/sofa/hdf/fractalhe
 PROGRAMS="dstest movetest surround hrtfprobe eaxtest streamtest wotest a3dtest a3d1test voltest wocomp dmplay waveloop segtest playtest
     rmidtest edgetest clocktest notiftest aptest dopptest comtest tooltest fxtest cfgtest porttest acttest dx6test primtest dsfuzz
     alprobe applyprobe levelprobe spkprobe eaxprobe dsprobe kitrun cfgui dmcheck banktest speedtest vertest dx7test theorytest styletest stylecom cmapcom comptest trktest scrtest ldfuzz
-    lockstress lockorder multiperf miditest dsreload alblock unloadtest mc2sim cfgcheck"
+    lockstress lockorder multiperf miditest dsreload alblock unloadtest mc2sim cfgcheck realstress"
 CFLAGS_BASE="-O2 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -msse2 -mfpmath=sse"
 UBSAN_FLAGS=""
 if [ "${UBSAN:-0}" = "1" ]; then
