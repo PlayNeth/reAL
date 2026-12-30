@@ -1,4 +1,6 @@
 #include "real.h"
+#include <fcntl.h>
+#include <io.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -10,6 +12,22 @@ static int s_inited;
 void rl_ansi(char *out, int n, const WCHAR *in)
 {
     if (!WideCharToMultiByte(CP_ACP, 0, in, -1, out, n, NULL, NULL)) lstrcpynA(out, "(a long name)", n);
+}
+
+/* the log, every write at its end as Windows sees it: two copies of reAL write to it, each with a place of its own in the
+ * file, and up to 3.3.1 the first one's next lines went over the second one's (Gothic 2, reDM registered and dsound.dll
+ * beside the game) */
+static FILE *open_end(const char *name, const WCHAR *beside)
+{
+    const DWORD access = FILE_APPEND_DATA | SYNCHRONIZE, share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    HANDLE h = name ? CreateFileA(name, access, share, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)
+                    : CreateFileW(beside, access, share, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    const int fd = _open_osfhandle((intptr_t)h, _O_APPEND | _O_TEXT);
+    if (fd == -1) { CloseHandle(h); return NULL; }
+    FILE *f = _fdopen(fd, "a");
+    if (!f) _close(fd);
+    return f;
 }
 
 void rl_log_init(const WCHAR *beside)
@@ -24,7 +42,11 @@ void rl_log_init(const WCHAR *beside)
         snprintf(name, sizeof(name), "Local\\reAL.log.%lu", (unsigned long)GetCurrentProcessId());
         HANDLE m = CreateMutexA(NULL, FALSE, name);    /* (kept open: a load after a FreeLibrary appends too) */
         int second = m && GetLastError() == ERROR_ALREADY_EXISTS;
-        s_log = g_cfg.log_file[0] ? fopen(g_cfg.log_file, second ? "a" : "w") : _wfopen(beside, second ? L"a" : L"w");
+        if (!second) {                              /* (emptied, then as the others have it) */
+            FILE *f = g_cfg.log_file[0] ? fopen(g_cfg.log_file, "w") : _wfopen(beside, L"w");
+            if (f) fclose(f);
+        }
+        s_log = open_end(g_cfg.log_file[0] ? g_cfg.log_file : NULL, beside);
         /* buffered: the 3D and call logs run to thousands of lines a second, often from inside the device lock, and a
          * write per line (a syscall each, slow under Wine) stalled the game thread and the mixer.  Lines are flushed
          * at most every 100 ms; info and crash lines (levels 0 and 1) are flushed at once. */
