@@ -1074,7 +1074,7 @@ static void a3d_two(thr *t)
                 case 4: A3(s[n], SRC_SetRenderMode, D(ONE_IN(t, 2) ? 0x20 : 0xc)); break;
                 case 5: A3(s[n], SRC_SetPitch, F(rf(t, 0.25f, 4))); break;
                 case 6: A3E(s[n], SRC_SetEq, NATIVE, F(v[0])); break;
-                case 7: A3(s[n], SRC_GetStatus, P(&st)); A3(s[n], SRC_GetOcclusionFactor, P(&o)); A3(s[n], SRC_GetAudibility, P(&o)); break;
+                case 7: A3(s[n], SRC_GetStatus, P(&st)); A3E(s[n], SRC_GetOcclusionFactor, NATIVE, P(&o)); A3(s[n], SRC_GetAudibility, P(&o)); break;
                 case 8: A3(s[n], SRC_SetPanValues, D(2), P(v)); break;
                 case 9: A3E(s[n], SRC_SetCone, NATIVE, F(v[0] * 60), F(60 + v[1] * 120), F(v[0])); break;
                 case 10: if (ONE_IN(t, 2)) A3(s[n], SRC_ClearWaveEvents); else A3(s[n], SRC_SetWaveEvent, D(rn(t, 1000) * 2), P(ev)); break;
