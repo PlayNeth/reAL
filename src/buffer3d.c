@@ -129,7 +129,7 @@ static HRESULT WINAPI b3d_SetAllParameters(IDirectSound3DBuffer *iface, LPCDS3DB
     if (distance_ok(p->flMinDistance) && p->flMinDistance != 0.0f) s->min_dist = p->flMinDistance;
     if (distance_ok(p->flMaxDistance)) s->max_dist = p->flMaxDistance;
     if (p->dwMode <= DS3DMODE_DISABLE) s->mode = p->dwMode;
-    This->a3d1_flat = FALSE;
+    This->src3d_pending.a3d1_flat = FALSE;
     LOG_3D("Buffer[%d]::SetAllParameters pos %.3f,%.3f,%.3f min %.3f max %.3f mode %lu (%s)", This->id,
            s->pos.x, s->pos.y, s->pos.z, s->min_dist, s->max_dist, (unsigned long)s->mode, apply ? "deferred" : "immediate");
     B3D_SET_END(apply);
@@ -184,7 +184,7 @@ static HRESULT WINAPI b3d_SetMode(IDirectSound3DBuffer *iface, DWORD mode, DWORD
     if (mode > DS3DMODE_DISABLE) return DSERR_INVALIDPARAM;
     B3D_SET_BEGIN(iface);
     This->src3d_pending.mode = mode;
-    if (mode == DS3DMODE_DISABLE) This->a3d1_flat = This->is_a3d1;      /* (Aureal's: until it is given a position) */
+    if (mode == DS3DMODE_DISABLE) This->src3d_pending.a3d1_flat = TRUE;      /* (Aureal's: until it is given a position) */
     LOG_3D("Buffer[%d]::SetMode %lu", This->id, (unsigned long)mode);
     B3D_SET_END(apply);
 }
@@ -194,7 +194,7 @@ static HRESULT WINAPI b3d_SetPosition(IDirectSound3DBuffer *iface, D3DVALUE x, D
     if (!finite3(x, y, z)) return DSERR_INVALIDPARAM;     /* (ALchemy 0x10042800) */
     B3D_SET_BEGIN(iface);
     This->src3d_pending.pos = to_v(x, y, z);
-    This->a3d1_flat = FALSE;
+    This->src3d_pending.a3d1_flat = FALSE;
     LOG_3D("Buffer[%d]::SetPosition %.3f,%.3f,%.3f (%s)", This->id, x, y, z, apply ? "deferred" : "immediate");
     B3D_SET_END(apply);
 }

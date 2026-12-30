@@ -23,7 +23,7 @@ export REAL_PREFIX=${REAL_PREFIX:-/tmp/real/sp/realprefix} MS_PREFIX=${MS_PREFIX
 O=$(cd "${OUT:-/tmp/real/sp/suite}" 2>/dev/null && pwd)
 case "$B/" in "${O:-/nowhere}"/*) echo "BUILD is inside OUT, which is emptied first"; exit 2 ;; esac
 OUT=$(fresh "${OUT:-/tmp/real/sp/suite}") || exit 2
-mkdir "$OUT/build" && cp "$B"/*.dll "$B"/*.exe "$OUT/build/" || exit 2
+mkdir "$OUT/build" "$OUT/build/dmgt" && cp "$B"/*.dll "$B"/*.exe "$OUT/build/" && cp "$B"/dmgt/*.exe "$OUT/build/dmgt/" || exit 2
 export BUILD=$OUT/build
 echo "dsound.dll $(sha256sum "$BUILD/dsound.dll" | cut -c1-16), winmm.dll $(sha256sum "$BUILD/winmm.dll" | cut -c1-16)"
 xv=

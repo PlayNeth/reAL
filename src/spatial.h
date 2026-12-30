@@ -22,6 +22,7 @@ typedef struct rl_source3d {
     float    min_dist, max_dist;
     uint32_t mode;                        /* DS3DMODE_* */
     int      mute_at_max;                 /* DSBCAPS_MUTE3DATMAXDISTANCE */
+    int      a3d1_flat;                   /* A3D 1.x: 3D was turned off, and no position set since (no direction then, with fixes=false) */
 } rl_source3d;
 
 #define RL_DS3DMODE_NORMAL       0

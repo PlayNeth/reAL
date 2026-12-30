@@ -70,7 +70,7 @@ else
 fi
 # what is given out: without symbols, and with the checksum Windows' own files have in their header (lld's option)
 SHIP=
-# (lld honours the .def names as-is: dsound.dll's _A3dCreate@12 is to keep its number.  A MinGW gcc's ld leaves that one out)
+# (lld honours the .def names as-is: dsound.dll's _A3dCreate@12 is to keep its number.  A MinGW gcc's ld, which needs the option, cuts it off there)
 case "$CC" in *clang) LDFLAGS="$(echo "$LDFLAGS" | sed 's/-Wl,--kill-at //') -Wl,-Xlink=-release"; [ "${UBSAN:-0}" = 1 ] || SHIP="-s -Wl,-Xlink=-release" ;; esac
 # the commit built, in the log's first line (so a report's log says which build it came from):
 # only config.c has it, or each commit would build everything again

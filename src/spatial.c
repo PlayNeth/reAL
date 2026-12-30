@@ -29,7 +29,7 @@ void rl_source_defaults(rl_source3d *s)
     s->pos = v3(0, 0, 0); s->vel = v3(0, 0, 0); s->cone_orient = v3(0, 0, 1);
     s->cone_inside = 360; s->cone_outside = 360; s->cone_outside_volume = 0;
     s->min_dist = 1.0f; s->max_dist = 1000000000.0f;
-    s->mode = RL_DS3DMODE_NORMAL; s->mute_at_max = 0;
+    s->mode = RL_DS3DMODE_NORMAL; s->mute_at_max = 0; s->a3d1_flat = 0;
 }
 
 void rl_spatial_geometry(const rl_listener3d *l, const rl_source3d *s, rl_geom *g)

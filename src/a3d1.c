@@ -113,36 +113,30 @@ HRESULT rl_a3d1_create(REFIID iid, void **out)
     return hr;
 }
 
-/* a3d.dll's one function: 1 where there is A3D, and DirectSound with DirectSound's answer where there is none */
-HRESULT WINAPI A3dCreate(LPGUID dev, LPDIRECTSOUND *out, LPUNKNOWN outer)
-{
-    if (!g_cfg.enabled || !g_cfg.a3d) return DirectSoundCreate(dev, out, NULL);
-    if (!out) return E_INVALIDARG;
-    *out = NULL;
-    if (outer) return CLASS_E_NOAGGREGATION;
-    LOG_CALL("A3dCreate");
-    HRESULT hr = rl_a3d1_create(&IID_IDirectSound, (void **)out);
-    if (FAILED(hr)) return hr;
-    hr = IDirectSound_Initialize(*out, dev);
-    if (SUCCEEDED(hr)) return 1;
-    IDirectSound_Release(*out);
-    return DirectSoundCreate(dev, out, NULL);
-}
-
 /* The a3d.dll in a game's folder looks for Aureal's driver, finds none and gives DirectSound, so the game never gets to
- * COM's: its A3dCreate is made to jump to reAL's, now if it is there already, or as it is loaded */
+ * COM's: its A3dCreate is made to jump to reAL's (dllmain.c), now if it is there already, or as it is loaded */
+static BYTE *exported(BYTE *m, const char *name)       /* (by hand: within the loader's callback its own functions are not to be called) */
+{
+    const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(m + ((const IMAGE_DOS_HEADER *)m)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY *d = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (!d->VirtualAddress || !d->Size) return NULL;
+    const IMAGE_EXPORT_DIRECTORY *e = (const IMAGE_EXPORT_DIRECTORY *)(m + d->VirtualAddress);
+    const DWORD *names = (const DWORD *)(m + e->AddressOfNames), *at = (const DWORD *)(m + e->AddressOfFunctions);
+    const WORD *ord = (const WORD *)(m + e->AddressOfNameOrdinals);
+    for (DWORD k = 0; k < e->NumberOfNames; k++)
+        if (!strcmp((const char *)m + names[k], name)) return ord[k] < e->NumberOfFunctions && at[ord[k]] ? m + at[ord[k]] : NULL;
+    return NULL;
+}
 static void take(HMODULE m)
 {
-    BYTE *f = (BYTE *)GetProcAddress(m, "_A3dCreate@12");
+    BYTE *f = m == g_self || exported((BYTE *)m, "reAL_winmm_bind") ? NULL : exported((BYTE *)m, "_A3dCreate@12");     /* (not reAL's dsound.dll under that name) */
     DWORD old;
-    if (!f || m == g_self || GetProcAddress(m, "reAL_winmm_bind")) return;      /* (reAL's dsound.dll under that name) */
-    if (!VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &old)) { LOG_INFO("A3D: cannot take over the game's a3d.dll (%lu)", GetLastError()); return; }
+    if (!f || !VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &old)) return;
     const DWORD dist = (DWORD)((BYTE *)A3dCreate - (f + 5));
     f[0] = 0xE9;
     memcpy(f + 1, &dist, 4);
     VirtualProtect(f, 5, old, &old);
     FlushInstructionCache(GetCurrentProcess(), f, 5);
-    LOG_INFO("A3D: the game's a3d.dll taken over");
 }
 typedef struct { USHORT len, max; WCHAR *s; } nt_string;
 typedef struct { ULONG flags; const nt_string *path, *name; void *base; ULONG size; } nt_loaded;

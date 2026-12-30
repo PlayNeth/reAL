@@ -138,6 +138,12 @@ static float damping(float gain, float f)
 }
 
 static void route_speakers(rl_buffer *b, BOOL spatial, BOOL everywhere, BOOL use_hrtf, const float pan[2], float level);
+/* where a 3D buffer is heard from */
+static void direction(const rl_buffer *b, float *az, float *el)
+{
+    if (b->a3d1_here) *az = *el = 0.0f;
+    else rl_spatial_direction(&b->dev->listener, &b->src3d, az, el);
+}
 
 /* (lock held, voice.pitch the Doppler shift) ALchemy keeps a sound's speed, the frequency set over its own times that shift,
  * between a tenth and ten times (0x10034201), and SetFrequency(0) is a speed of 0 there, not the original (0x1001e5b0):
@@ -260,7 +266,7 @@ static void update_gains(rl_buffer *b)
     float base = rl_db100_to_gain(b->volume);
     BOOL is3d = !b->is_primary && (b->desc.dwFlags & DSBCAPS_CTRL3D) != 0;   /* (the primary's: plain 2D, unpanned) */
     BOOL spatial = is3d && b->src3d.mode != RL_DS3DMODE_DISABLE;
-    const BOOL stuck = spatial && b->a3d1_flat && !g_cfg.fixes;
+    const BOOL stuck = spatial && b->is_a3d1 && b->src3d.a3d1_flat && !g_cfg.fixes;
     BOOL use_hrtf = spatial && !stuck && b->hrtf && dev->hrtf.dirs;
     /* a 3D buffer with 3D disabled, without the fixes: ALchemy plays it in mono on every speaker there is, the centre and
      * the subwoofer too, and with EAX takes the treble its occlusion, obstruction or direct path loses but not the level
@@ -283,8 +289,10 @@ static void update_gains(rl_buffer *b)
         if (spatial) rl_a3d1_place(lis, &b->src3d, rl_a3d1_absorb(), &at);
         if (stuck) at.ear[1] = at.ear[0];       /* (Aureal's: both ears have the left one's, and no direction) */
         geo.dist_gain = 0.5f * (at.ear[0] + at.ear[1]); geo.cone_gain = 1.0f;
+        if (geo.muted && g_cfg.fixes) geo.dist_gain = 0.0f;     /* (DSBCAPS_MUTE3DATMAXDISTANCE, newer than A3D 1.x) */
         for (int k = 0; k < 2; k++) at.ear[k] = geo.dist_gain > 0.0f ? at.ear[k] / geo.dist_gain : 1.0f;
-        b->a3d_pole = at.pole;
+        b->a3d1_here = at.flat || stuck;
+        b->a3d_pole = at.pole > 0.992f && !g_cfg.fixes ? 1.0f : at.pole;
     }
     if (spatial) { pan[0] = geo.pan[0]; pan[1] = geo.pan[1]; }
     else rl_pan_gains(b->is_primary ? 0 : b->pan, pan);
@@ -295,10 +303,9 @@ static void update_gains(rl_buffer *b)
      * (route_speakers; measured: tests/spkprobe.c) */
     if (spatial && !use_hrtf) {
         float az, el;
-        rl_spatial_direction(&dev->listener, &b->src3d, &az, &el);
-        if (at.flat) az = el = 0.0f;
-        if (stuck) pan[0] = pan[1] = 1.0f; else
+        direction(b, &az, &el);
         rl_spatial_stereo_pan(az, el, b->sink, pan);  /* (a DirectMusic sink buffer: Microsoft's, Windows' levels) */
+        if (stuck) pan[0] = pan[1] = 1.0f;
     }
 
     /* the direct path's level and filter and the reverb send; a 2D buffer has no distance or cone (its 3D state is the
@@ -334,7 +341,7 @@ static void update_gains(rl_buffer *b)
         /* HRTF carries the direction; only distance/cone attenuation and volume are gains */
         float az, el;
         rl_hrtf_filter f;
-        rl_spatial_direction(&dev->listener, &b->src3d, &az, &el);
+        direction(b, &az, &el);
         rl_hrtf_lookup(&dev->hrtf, az, el, &f);
         rl_hrtf_voice_set(b->hrtf, &f);
         pan[0] = pan[1] = 1.0f;
@@ -347,7 +354,7 @@ static void update_gains(rl_buffer *b)
      * buffer that way with 3D disabled too (tests/levelprobe.c near: both speakers the same, 3.5 dB below the 2D buffer);
      * with the fixes it stays stereo, as a DirectMusic sink buffer, Microsoft's, does */
     b->voice.mono3d = !(spatial || everywhere) || b->voice.channels < 2 ? 0 : b->voice.channels > 2 && !g_cfg.fixes ? 2 : 1;
-    pan[0] *= at.ear[0]; pan[1] *= at.ear[1];
+    if (!use_hrtf) { pan[0] *= at.ear[0]; pan[1] *= at.ear[1]; }        /* (an HRTF has one level for both: their mean) */
     b->voice.gain[0] = pan[0] * p.direct * base;
     b->voice.gain[1] = pan[1] * p.direct * base;
     /* (a fix: a NaN gain would carry into the mix, the reverb and every later block) */
@@ -438,7 +445,7 @@ static void route_speakers(rl_buffer *b, BOOL spatial, BOOL everywhere, BOOL use
     /* a 3D source on four or more speakers (fn 0x10034900): its pair (HRTF or panned) on the front and rear
      * speakers, its mono sum on the centre, LFE and side ones */
     float az, el, g[12];
-    rl_spatial_direction(&dev->listener, &b->src3d, &az, &el);
+    direction(b, &az, &el);
     if (az > 180.0f) az -= 360.0f;
     double dist = (double)rl_spatial_distance(&dev->listener, &b->src3d) * (b->is_a3d ? b->a3d_metre : dev->listener.distance_factor);
     rl_speaker_gains3d(lay->mask, lay->n, az, el, dist, g);

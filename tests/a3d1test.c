@@ -3,6 +3,7 @@
  *
  *   a3d1test.exe            the answers
  *   a3d1test.exe record     noise around the listener and away from it, with SetHFAbsorbFactor
+ *   a3d1test.exe sides      sounds to the right and the same to the left, short ones: for tests/a3d.sh, which listens to them
  *   a3d1test.exe more       the rest, to be recorded too: rolloffs, Doppler, cones, modes, copies, buffers that are not 3D */
 #define COBJMACROS
 #define INITGUID
@@ -369,6 +370,33 @@ static void more(void)
     IDirectSound3DListener_Release(s_l); IDirectSoundBuffer_Release(prim); CALL(s_a, 2); IDirectSound_Release(s_ds);
 }
 
+/* pairs: what the right ear hears of the first is what the left ear hears of the second.  tests/a3d1_sides.py knows this order */
+static void sides(void)
+{
+    static const struct { float x, z, min, max; int cone; } at[] = { { 0, 1, 1, 1e9f, 0 }, { 0.06f, 0, 0.02f, 1e9f, 0 }, { -0.06f, 0, 0.02f, 1e9f, 0 },
+        { 0.02f, 0.01f, 1, 1e9f, 0 }, { -0.02f, 0.01f, 1, 1e9f, 0 }, { 0.05f, 1, 1, 1e9f, 60 }, { -0.05f, 1, 1, 1e9f, -60 }, { 3, 3, 1, 1e9f, 0 },
+        { -3, 3, 1, 1e9f, 0 }, { 0, 8, 1, 1e9f, 0 }, { 0, 8, 1, 4, 0 } };
+    IDirectSoundBuffer *prim = NULL, *b;
+    IDirectSound3DBuffer *b3 = NULL;
+    DSBUFFERDESC d = { .dwSize = sizeof(DSBUFFERDESC1), .dwFlags = DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRL3D };
+    if (FAILED(s_create(NULL, &s_ds, NULL)) || !s_ds) { SAY("not made\n"); return; }
+    IDirectSound_SetCooperativeLevel(s_ds, g_w, DSSCL_PRIORITY);
+    IDirectSound_CreateSoundBuffer(s_ds, &d, &prim, NULL);
+    b = filled(DSBCAPS_CTRL3D, FALSE);
+    if (!b || FAILED(IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSound3DBuffer, (void **)&b3))) { SAY("no 3D buffer\n"); return; }
+    IDirectSoundBuffer_Play(prim, 0, 0, DSBPLAY_LOOPING);
+    for (int k = 0; k < 11; k++) {
+        const float a = at[k].cone * 0.017453293f;
+        IDirectSound3DBuffer_SetMinDistance(b3, at[k].min, DS3D_DEFERRED); IDirectSound3DBuffer_SetMaxDistance(b3, at[k].max, DS3D_DEFERRED);
+        IDirectSound3DBuffer_SetConeAngles(b3, at[k].cone ? 60 : 360, at[k].cone ? 180 : 360, DS3D_DEFERRED);
+        IDirectSound3DBuffer_SetConeOutsideVolume(b3, at[k].cone ? -2000 : 0, DS3D_DEFERRED);
+        IDirectSound3DBuffer_SetConeOrientation(b3, sinf(a), 0, -cosf(a), DS3D_DEFERRED);
+        IDirectSound3DBuffer_SetPosition(b3, at[k].x, 0, at[k].z, DS3D_IMMEDIATE);
+        IDirectSoundBuffer_SetCurrentPosition(b, 0); IDirectSoundBuffer_Play(b, 0, 0, 0); Sleep(500);
+        IDirectSoundBuffer_Stop(b); Sleep(400);
+    }
+}
+
 int main(int argc, char **argv)
 {
     argc = output_to(argc, argv);
@@ -385,7 +413,7 @@ int main(int argc, char **argv)
     s_seen = rec;
     open_window();
     if (rec) come_to_front();
-    if (two) more(); else if (rec) record(); else answers();
+    if (argc > 1 && !strcmp(argv[1], "sides")) sides(); else if (two) more(); else if (rec) record(); else answers();
     SAY("done\n");
     ExitProcess(0);
 }

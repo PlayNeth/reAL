@@ -377,6 +377,25 @@ HRESULT WINAPI DirectSoundCreate8(LPCGUID guid, LPDIRECTSOUND8 *out, LPUNKNOWN o
     return DS_OK;
 }
 
+/* a3d.dll's one function, exported for a copy of reAL under that name (and see rl_a3d1_watch): 1 where there is A3D, and
+ * DirectSound with DirectSound's answer where there is none */
+HRESULT WINAPI A3dCreate(LPGUID dev, LPDIRECTSOUND *out, LPUNKNOWN outer)
+{
+    if (!g_cfg.enabled || !g_cfg.a3d) return DirectSoundCreate(dev, out, NULL);
+    LOG_CALL("A3dCreate");
+    rl_com_hook(1);
+    rl_midi_hook(1);
+    if (!out) return E_INVALIDARG;
+    *out = NULL;
+    if (outer) return CLASS_E_NOAGGREGATION;
+    IDirectSound *ds;
+    HRESULT hr = rl_a3d1_create(&IID_IDirectSound, (void **)&ds);
+    if (FAILED(hr)) return hr;
+    if (FAILED(IDirectSound_Initialize(ds, dev))) { IDirectSound_Release(ds); return DirectSoundCreate(dev, out, NULL); }
+    *out = ds;
+    return 1;
+}
+
 static const char  DEV_DESC_A[] = "reAL (Creative ALchemy compatible)";
 static const WCHAR DEV_DESC_W[] = L"reAL (Creative ALchemy compatible)";
 

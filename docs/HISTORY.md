@@ -741,10 +741,11 @@ it is reAL's own, its 3D buffers placed by A3D's rules.
   is loaded (`LdrRegisterDllNotification`). Where the game has none and wants one, reAL's `dsound.dll` copied as `a3d.dll` is one.
 - **The rules**, as recorded (`tests/test_a3dlaw.c`): the level is distance to the power 0.5 + R/2 up to a rolloff R of 1 and
   1 + (R - 1) / 18 above, none at 0; the treble as above with 17 / SetHFAbsorbFactor (to 0.001), which SetRolloffFactor and
-  SetDopplerFactor set back to R; the cone in steps of 0.4 dB, each ear by its own angle; Doppler at 340.5 m/s, an octave
+  SetDopplerFactor set back to R; the cone in steps of 0.4 dB, each ear by its own angle (with an HRTF their mean); Doppler at 340.5 m/s, an octave
   at most; within 2.5 cm no direction.
 - **The answers** are Aureal's (`tests/a3d1test_aureal.txt`) but for the caps. No EAX on its buffers, as there.
 - With `fixes=false` a buffer whose 3D was turned off and on again has no direction until it is given a position, as Aureal's.
+- DSBCAPS_MUTE3DATMAXDISTANCE, which came after A3D 1.x, is kept with the fixes; what Aureal's does with it was not measured.
 - Not copied: the splash screen, and that a buffer with its 3D off plays 1.7 dB softer than one without 3D. Pan on a 3D buffer
   was not measured.
 
@@ -1317,7 +1318,8 @@ the start of a file no longer spoils its first line.
   through the PChannel's port, with its group and channel (porttest `inst`).
 - **Compressed waves in a collection** (3.4.0; Gothic 2's are MS ADPCM) are decoded by the system's codecs as they are loaded, as
   dmusic.dll does: up to 3.3.1 the synth refused them, and their instruments were silent. `tests/dlsacm.sh` compares the
-  downloads with Microsoft's: 60 waves in six collections, MS ADPCM, IMA ADPCM and with a table of loops, the same to the byte. They take
+  downloads with Microsoft's: 48 such waves and 12 plain ones in six collections, MS ADPCM and IMA ADPCM, some with a format to
+  decode to ('wavu'), the same to the byte. A format no codec can take (a block of 0) is refused before it gets to one. They take
   their decoded size in memory: about 15 MB if all of Gothic 2's were loaded.
 
 #### CreatePort, AddPort and music buffers

@@ -7,6 +7,19 @@
 #include <string.h>
 #include "dmdls.h"
 
+/* The format of a file as given can stop the program: codecs divide by its block and by the samples in one (Wine's MS ADPCM
+ * does, unchecked), and take a block to hold at least its header */
+static BOOL sound(const WAVEFORMATEX *f)
+{
+    if (!f->nChannels || !f->nSamplesPerSec || !f->nBlockAlign) return FALSE;
+    if (f->wFormatTag != WAVE_FORMAT_ADPCM && f->wFormatTag != WAVE_FORMAT_IMA_ADPCM) return TRUE;
+    const BOOL ms = f->wFormatTag == WAVE_FORMAT_ADPCM;
+    if (f->cbSize < 2) return FALSE;
+    const DWORD samples = ((const IMAADPCMWAVEFORMAT *)f)->wSamplesPerBlock, head = (ms ? 7u : 4u) * f->nChannels;      /* (at the same place in both) */
+    if (!samples || f->nBlockAlign < head) return FALSE;
+    return !ms || samples <= (f->nBlockAlign - head) * 2u / f->nChannels + 2;
+}
+
 /* compressed waves (dswave decodes through ACM: 6c783750): the whole file to PCM, in the format 'wavu' named or
  * acmFormatSuggest picks; and a DLS collection's (dmdls.c) */
 int rm_acm_decode(const uint8_t *wfx, uint32_t wfxlen, const uint8_t *in, uint32_t inlen, uint8_t **out,
@@ -18,6 +31,7 @@ int rm_acm_decode(const uint8_t *wfx, uint32_t wfxlen, const uint8_t *in, uint32
     memcpy(src, wfx, wfxlen);
     if (wfxlen < 18) src->cbSize = 0;
     else if (src->cbSize > wfxlen - 18) src->cbSize = (WORD)(wfxlen - 18);    /* (the codec reads only what the file has) */
+    if (!sound(src)) { free(src); return 0; }
     WAVEFORMATEX dst;
     memset(&dst, 0, sizeof(dst));
     dst.wFormatTag = WAVE_FORMAT_PCM;

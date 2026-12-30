@@ -63,7 +63,10 @@ void rl_a3d1_place(const rl_listener3d *l, const rl_source3d *s, float absorb, r
         o->ear[i] = (float)pow(min / c, e) * cone_gain(s, q, de);
     }
     const double x = (d > max ? max : d) - min, f = absorb;
-    if (x > 0.0 && f > 0.0) o->pole = rl_a3d_pole((float)(x / (min * (17.0 / f + 1.0) + x)));
+    if (x > 0.0 && f > 0.0) {
+        const double a = x / (min * (17.0 / f + 1.0) + x);
+        o->pole = rl_a3d_pole(a < 0.99 ? (float)a : 0.99f);     /* (as 2.0's: a3dwalk.c) */
+    }
 }
 
 float rl_a3d1_doppler(const rl_listener3d *l, const rl_source3d *s)

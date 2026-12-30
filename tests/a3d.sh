@@ -85,6 +85,14 @@ one "$here/a3d1test_aureal.txt" > "$T/b"
 put com 'a3d=true\n'; put stub 'a3d=true\n'; cp "$B/a3dstub.dll" "$T/stub/a3d.dll"; put name 'a3d=true\n' no; cp "$B/dsound.dll" "$T/name/a3d.dll"
 # (from COM the program's own A3dCreate answers, 0)
 for w in com stub name; do ask $w > "$T/g"; [ $w = com ] && sed -i '/^-- A3dCreate/,/^  0*$/s/^  00000000$/  00000001/' "$T/g"; one "$T/g" > "$T/a"; diff "$T/a" "$T/b" || touch "$T/not1"; done
+if command -v parec >/dev/null && command -v python3 >/dev/null; then
+    for v in off builtin; do            # (and heard: reAL's own directions, with A3D's levels for each ear)
+        put sides "a3d=true\\nhrtf=$v\\n"; cp "$B/a3d1test.exe" "$T/sides/"
+        parec -d "$(pactl get-default-sink).monitor" --format=float32le --rate=48000 --channels=2 --latency-msec=20 > "$T/rec" & rec=$!
+        sleep 2; (cd "$T/sides" && timeout 60 wine a3d1test.exe sides </dev/null >/dev/null 2>&1); sleep 1; kill $rec
+        python3 "$here/a3d1_sides.py" "$T/rec" || { echo "(hrtf=$v)"; touch "$T/not1"; }
+    done
+fi
 put none ''; cp "$B/a3dstub.dll" "$T/none/a3d.dll"
 ask none > "$T/g"; [ "$(grep -A3 '^-- A3dCreate' "$T/g" | sed -n '3p;4p' | tr -d '\n')" = '  00000000  IUnknown 00000000, the same, then 1' ] && grep -q '^  IA3d 80004002' "$T/g" || touch "$T/not1"
 [ ! -e "$T/not1" ]; say 1.x $?
