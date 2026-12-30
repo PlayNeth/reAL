@@ -59,12 +59,15 @@ static double s_hz;
 static double ms_now(void) { LARGE_INTEGER t; QueryPerformanceCounter(&t); return (double)t.QuadPart * 1000 / s_hz; }
 static double g_t0;
 static HANDLE s_out, s_log = INVALID_HANDLE_VALUE;
+static volatile LONG s_over;            /* the end has been told: nothing is a hang any more, and nobody but the thread that */
+static DWORD s_teller;                  /* told it says anything after it (a crash is not to be followed by "ok") */
 /* (straight to the file: a thread that crashed or hangs may have the C library's lock) */
 static void say(const char *fmt, ...)
 {
     char b[1024];
     DWORD n;
     va_list ap;
+    if (s_over && GetCurrentThreadId() != s_teller) Sleep(INFINITE);
     va_start(ap, fmt); int k = _vsnprintf(b, sizeof(b) - 1, fmt, ap); va_end(ap);
     if (k < 0) k = sizeof(b) - 1;
     WriteFile(s_out, b, k, &n, NULL);
@@ -248,11 +251,11 @@ static void who_is_where(void)
 }
 /* (started with a double click, its window would go with the answer in it.  Not getchar: a thread that crashed or hangs may
  * have the lock that takes) */
-static volatile LONG s_over;            /* all is said: no hang is one any more */
 static void before_the_window_goes(void)
 {
     DWORD ids[2], n;
     char c[16];
+    s_teller = GetCurrentThreadId();
     s_over = 1;
     if (GetConsoleProcessList(ids, 2) != 1) return;
     say("Press Enter to close this window.\n");
@@ -1491,7 +1494,7 @@ static DWORD WINAPI watch(void *x)
         }
     }
 }
-static BOOL WINAPI on_ctrl(DWORD type) { (void)type; if (InterlockedExchange(&g_quit, 1)) return FALSE; say("(stopping: once more to stop at once)\n"); return TRUE; }
+static BOOL WINAPI on_ctrl(DWORD type) { (void)type; if (s_over || InterlockedExchange(&g_quit, 1)) return FALSE; say("(stopping: once more to stop at once)\n"); return TRUE; }
 
 /* ------------------------------------------------------------------ whose DLLs are these? */
 static BOOL is_reals(void *object)         /* made by reAL: its methods are in reAL's DLL */
