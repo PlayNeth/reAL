@@ -384,7 +384,7 @@ What keeps it honest is that every part is checked against the originals:
 
 ## License
 
-MIT, see [`LICENSE`](LICENSE). A personal project; ALchemy is © Creative Technology, and this repository contains no Creative or Microsoft code or binaries.
+MIT, see [`LICENSE`](LICENSE). A personal project; ALchemy is © Creative Technology. This repository contains no Creative or Microsoft binaries. Parts of the code were written or translated from the disassembly of their DLLs, and those files say so.
 
 SOFA files are read with [libmysofa](https://github.com/hoene/libmysofa)'s reader, © 2016-2017 Symonics GmbH, Christian Hoene, BSD licence: its notice is in [`src/sofa/LICENSE`](src/sofa/LICENSE).
 
