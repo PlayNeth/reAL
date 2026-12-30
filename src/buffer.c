@@ -583,11 +583,11 @@ static void zombify(rl_buffer *b)
     b->IKsPropertySet_iface.lpVtbl = (void *)z_ks;
     b->IDirectSound3DListener_iface.lpVtbl = (void *)z_lst;
     HeapReAlloc(GetProcessHeap(), HEAP_REALLOC_IN_PLACE_ONLY, b, offsetof(rl_buffer, ref));    /* (kept as it is if not) */
-    /* the last 1024 of them, or from the first late call on all: one for every sound a game ever let go of was memory that
+    /* the last 4096 of them, or from the first late call on all: one for every sound a game ever let go of was memory that
      * only grew, and what is left of each stands in the way of using the rest of its block for another buffer */
-    static rl_buffer *volatile kept[1024];
+    static rl_buffer *volatile kept[4096];
     static volatile LONG at;
-    b = InterlockedExchangePointer((void *volatile *)&kept[(ULONG)InterlockedIncrement(&at) % 1024], b);
+    b = InterlockedExchangePointer((void *volatile *)&kept[(ULONG)InterlockedIncrement(&at) % 4096], b);
     if (b && !s_late) HeapFree(GetProcessHeap(), 0, b);
 }
 

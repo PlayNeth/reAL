@@ -2684,7 +2684,7 @@ set its sends up with the same lines again; 3.2.2 fixed two mistakes there. It i
 - miditrace had no line for a message in running status that is refused.
 - Every DirectSound buffer a game let go of left 20 bytes behind for good, so that a game that calls one too late gets an answer
   (Fallout 3). `tests/realstress.c`, everything reAL does at once for as long as it is told, found the process growing by some 370
-  bytes a sound: what is left of each also stood in the way of using its place again. The last 1024 are kept now, and all of them
+  bytes a sound: what is left of each also stood in the way of using its place again. The last 4096 are kept now, and all of them
   once a game has made a late call.
 - An ini with a UTF-8 mark whose first line is `a3d=true` was read by reAL's `dsound.dll` and not by its `winmm.dll`.
 - `dsound.dll` is 76 KB smaller: GUIDs of the import libraries that nothing used.

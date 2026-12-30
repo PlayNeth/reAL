@@ -185,7 +185,8 @@ void a3d_source_remake(a3d_source *s)
         s->flat_only = TRUE;                    /* (not tried again) */
         return;
     }
-    b->voice.pos = was->voice.pos;
+    b->voice.pos = was->voice.pos;              /* (and how far behind that it is heard: the events between are still to come) */
+    b->voice.hist = was->voice.hist;
     b->locks = was->locks;
     if (s->play == P_PLAYING) s->play = was->voice.playing ? P_PENDING : P_IDLE;
     rl_device_echo_drop(dev, was);

@@ -1245,6 +1245,24 @@ static void switched(void)
     }
     if (twice || never) printf("  (of 60: %d ended twice, %d never)\n", twice, never);
     SAY("a sound switched all the time ends once", !twice && !never);
+    CALL(s, 2);
+    /* and its events come, those just before the end of a mix (10 ms) too: what is heard of a sound at another rate than
+     * the output's is a little behind what is mixed */
+    static WAVEFORMATEX low = { WAVE_FORMAT_PCM, 1, 22050, 44100, 2, 16, 0 };
+    HANDLE mark[9];
+    int lost = 0;
+    s = NULL;
+    CALL(g_root, ROOT_NewSource, D(0), P(&s)); CALL(s, SRC_SetWaveFormat, P(&low)); CALL(s, SRC_AllocateWaveData, D(4410));
+    for (int k = 0; k < 9; k++) { mark[k] = CreateEventA(NULL, TRUE, FALSE, NULL); CALL(s, SRC_SetWaveEvent, D(2 * (441 * (k + 1) / 2 - 5)), P(mark[k])); }
+    for (int k = 0; k < 20; k++) {
+        CALL(s, SRC_Rewind); CALL(s, SRC_Play, D(0)); CALL(g_root, ROOT_Flush);
+        const DWORD t0 = GetTickCount();
+        for (int j = 0; GetTickCount() - t0 < 220; j++) { CALL(s, SRC_SetRenderMode, D(j & 1 ? 0xc : 0x20)); CALL(g_root, ROOT_Flush); Sleep(5); }
+        for (int j = 0; j < 9; j++) { lost += WaitForSingleObject(mark[j], 0) != WAIT_OBJECT_0; ResetEvent(mark[j]); }
+    }
+    if (lost) printf("  (of 180: %d never came)\n", lost);
+    SAY("and its events come", !lost);
+    for (int k = 0; k < 9; k++) CloseHandle(mark[k]);
     CALL(s, 2); CloseHandle(end);
 
     /* as the SDK's A3dInitialize has both of Aureal's DLLs do: DirectMusic's classes are not to become theirs */
