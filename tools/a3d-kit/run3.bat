@@ -1,7 +1,7 @@
 @echo off
 rem Runs in Windows 98: echoes from all round, coming and going, and the rest of A3D 1.x.
 cls
-echo A3D test, third and last part. Put the floppy image in drive A:.
+echo A3D test, third part. Put the floppy image in drive A:.
 pause
 if not exist c:\a3dkit\nul md c:\a3dkit
 copy *.exe c:\a3dkit > nul

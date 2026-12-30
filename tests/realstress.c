@@ -240,13 +240,25 @@ static void stack_of(const CONTEXT *c)
 }
 static void who_is_where(void)
 {
-    const DWORD now = GetTickCount();
     for (int k = 0; k < s_nthr; k++) if (s_thr[k].alive) {
+        const LONG ago = (LONG)(GetTickCount() - s_thr[k].beat);        /* (the others go on meanwhile: it can be below 0) */
         const char *in = s_thr[k].call, *last = s_thr[k].last;
-        say("    %-5s %-22s %s %s, %.1f s\n", part_of(&s_thr[k]), s_thr[k].name, in ? "in" : "after", in ? in : last ? last : "nothing yet", (now - s_thr[k].beat) / 1000.0);
+        say("    %-5s %-22s %s %s, %.1f s\n", part_of(&s_thr[k]), s_thr[k].name, in ? "in" : "after", in ? in : last ? last : "nothing yet", ago > 0 ? ago / 1000.0 : 0.0);
     }
 }
-static void the_end(DWORD code) { Sleep(50); TerminateProcess(GetCurrentProcess(), code); Sleep(INFINITE); }
+/* (started with a double click, its window would go with the answer in it.  Not getchar: a thread that crashed or hangs may
+ * have the lock that takes) */
+static volatile LONG s_over;            /* all is said: no hang is one any more */
+static void before_the_window_goes(void)
+{
+    DWORD ids[2], n;
+    char c[16];
+    s_over = 1;
+    if (GetConsoleProcessList(ids, 2) != 1) return;
+    say("Press Enter to close this window.\n");
+    ReadFile(GetStdHandle(STD_INPUT_HANDLE), c, sizeof(c), &n, NULL);
+}
+static void the_end(DWORD code) { before_the_window_goes(); Sleep(50); TerminateProcess(GetCurrentProcess(), code); Sleep(INFINITE); }
 
 static LONG WINAPI crashed(EXCEPTION_POINTERS *e)
 {
@@ -286,7 +298,7 @@ static void hung(void)
     say("\n%s HANG: no move for %d s in\n", at_time(t), HANG_MS / 1000);
     for (int k = 0; k < s_nthr; k++) {
         thr *h = &s_thr[k];
-        if (!h->alive || now - h->beat < HANG_MS) continue;
+        if (!h->alive || (LONG)(now - h->beat) < HANG_MS) continue;     /* (it may have moved since `now`) */
         if (!first || (LONG)(h->beat - first->beat) < 0) first = h;
         say("    the thread \"%s\" of part %s, %s %s\n", h->name, part_of(h), h->call ? "in" : "after", h->call ? h->call : h->last ? h->last : "nothing yet");
         if (h->h && WaitForSingleObject(h->h, 0) == WAIT_OBJECT_0) { say("      it is gone: ended by the system or by a DLL (Wine does so to one that runs out of stack)\n"); continue; }
@@ -1423,7 +1435,7 @@ static void leaks(void)
     }
 }
 
-/* reAL keeps a little of the last 1024 sounds let go of (src/buffer.c, zombify): so many made and let go of first, or it would
+/* reAL keeps a little of the last 4096 sounds let go of (src/buffer.c, zombify): so many made and let go of first, or it would
  * look like a leak until there have been that many */
 static void prepare(void)
 {
@@ -1431,7 +1443,7 @@ static void prepare(void)
     DSBUFFERDESC d = { .dwSize = sizeof(d), .dwBufferBytes = 200, .lpwfxFormat = &f, .dwFlags = DSBCAPS_GLOBALFOCUS };
     IDirectSound8 *ds = NULL;
     if (FAILED(C("DirectSoundCreate8", DirectSoundCreate8(NULL, &ds, NULL)))) return;
-    for (int k = 0; k < 1100; k++) { IDirectSoundBuffer *b = NULL; C("CreateSoundBuffer", IDirectSound8_CreateSoundBuffer(ds, &d, &b, NULL)); LET(b); }
+    for (int k = 0; k < 4200; k++) { IDirectSoundBuffer *b = NULL; C("CreateSoundBuffer", IDirectSound8_CreateSoundBuffer(ds, &d, &b, NULL)); LET(b); }
     LET(ds);
 }
 
@@ -1464,6 +1476,7 @@ static DWORD WINAPI watch(void *x)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     for (;;) {
         Sleep(250);
+        if (s_over) return 0;
         const DWORD now = GetTickCount();
         /* (the machine slept, or this thread did not run either: nobody's hang) */
         if (now - last > 3000) for (int k = 0; k < s_nthr; k++) s_thr[k].beat = now;
@@ -1616,9 +1629,7 @@ int main(int argc, char **argv)
         }
     }
 done:;
-    /* (started with a double click, its window would go with the answer in it) */
-    DWORD ids[2];
-    if (GetConsoleProcessList(ids, 2) == 1) { say("Press Enter to close this window.\n"); getchar(); }
+    before_the_window_goes();
     if (s_log != INVALID_HANDLE_VALUE) CloseHandle(s_log);
     ExitProcess(code);
 }

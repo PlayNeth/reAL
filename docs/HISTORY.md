@@ -45,6 +45,7 @@ when it was written, and a later one can overtake it: [STATUS.md](STATUS.md) has
     - [Sound, reDM and reAL pages](#sound-redm-and-real-pages)
     - [COM registrations and the manifest](#com-registrations-and-the-manifest)
     - [Looks, resources, scaling and tests](#looks-resources-scaling-and-tests)
+    - [Languages, and a window that fits them (4.0.0)](#languages-and-a-window-that-fits-them-400)
     - [Not in the configurator yet](#not-in-the-configurator-yet)
   - [The user's own ini](#the-users-own-ini)
 - [winmm.dll, waveOut and install.sh](#winmmdll-waveout-and-installsh)
