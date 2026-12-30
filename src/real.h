@@ -279,7 +279,7 @@ struct rl_buffer {
     BOOL          listener_ok;      /* the primary: made with CTRL3D (its listener is given only then) */
     BOOL          is_a3d;           /* an A3D source's (a3d.c): a3d_pole damps its high frequencies, not EAX */
     BOOL          is_a3d1;          /* made by an A3D 1.x object: placed by its rules (a3d1.c), and no EAX */
-    BOOL          a3d1_flat;        /* 3D was turned off, and no position set since (fixes=false) */
+    BOOL          a3d1_flat;        /* 3D was turned off, and no position set since: Aureal's has no direction then (fixes=false) */
     float         a3d_pole;         /* the feedback of a one-pole low-pass at 48 kHz, run twice: 0 none, 1 nothing gets through */
     float         a3d_metre;        /* metres to one of A3D's units */
     rl_echo      *echo;             /* its echoes, once it has had any (the device's: rl_device_echo_drop) */

@@ -259,8 +259,9 @@ static void update_gains(rl_buffer *b)
     b->eax4_pending = FALSE;            /* (its EAX 4 values, set deferred or not, are read now) */
     float base = rl_db100_to_gain(b->volume);
     BOOL is3d = !b->is_primary && (b->desc.dwFlags & DSBCAPS_CTRL3D) != 0;   /* (the primary's: plain 2D, unpanned) */
-    BOOL spatial = is3d && b->src3d.mode != RL_DS3DMODE_DISABLE && !(b->a3d1_flat && !g_cfg.fixes);
-    BOOL use_hrtf = spatial && b->hrtf && dev->hrtf.dirs;
+    BOOL spatial = is3d && b->src3d.mode != RL_DS3DMODE_DISABLE;
+    const BOOL stuck = spatial && b->a3d1_flat && !g_cfg.fixes;
+    BOOL use_hrtf = spatial && !stuck && b->hrtf && dev->hrtf.dirs;
     /* a 3D buffer with 3D disabled, without the fixes: ALchemy plays it in mono on every speaker there is, the centre and
      * the subwoofer too, and with EAX takes the treble its occlusion, obstruction or direct path loses but not the level
      * (measured: tests/spkprobe.c).  With them it plays as a 2D buffer, with all of its EAX; so do a
@@ -280,6 +281,7 @@ static void update_gains(rl_buffer *b)
     rl_a3d1_at at = { { 1.0f, 1.0f }, 0.0f, 0 };
     if (b->is_a3d1 && is3d) {
         if (spatial) rl_a3d1_place(lis, &b->src3d, rl_a3d1_absorb(), &at);
+        if (stuck) at.ear[1] = at.ear[0];       /* (Aureal's: both ears have the left one's, and no direction) */
         geo.dist_gain = 0.5f * (at.ear[0] + at.ear[1]); geo.cone_gain = 1.0f;
         for (int k = 0; k < 2; k++) at.ear[k] = geo.dist_gain > 0.0f ? at.ear[k] / geo.dist_gain : 1.0f;
         b->a3d_pole = at.pole;
@@ -295,6 +297,7 @@ static void update_gains(rl_buffer *b)
         float az, el;
         rl_spatial_direction(&dev->listener, &b->src3d, &az, &el);
         if (at.flat) az = el = 0.0f;
+        if (stuck) pan[0] = pan[1] = 1.0f; else
         rl_spatial_stereo_pan(az, el, b->sink, pan);  /* (a DirectMusic sink buffer: Microsoft's, Windows' levels) */
     }
 

@@ -1012,25 +1012,36 @@ static void redm_register(int on)
     s_cut = 0;
     fmt(dll, MAX_PATH, L"%ls\\dsound.dll", s_dir);
     fmt(redm, MAX_PATH, L"%ls\\reDM.dll", s_dir);
-    fmt(args, MAX_PATH + 16, L"/s %ls\"%ls\"", on ? L"" : L"/u ", redm);
+    fmt(args, MAX_PATH + 16, L"%ls\"%ls\"", on ? L"" : L"/u ", redm);
     if (s_cut) { status(L"The configurator's folder has too long a name"); return; }
     if (on) {
         if (!is_real(dll)) { status(L"reAL's dsound.dll is not beside the configurator"); return; }
         unlock(redm);
         if (!CopyFileW(dll, redm, FALSE)) { status(L"Could not make reDM.dll (%ls) in %ls", why(GetLastError()), s_dir); return; }
     } else if (!exists(redm)) { status(L"There is no reDM.dll beside the configurator: nothing was registered from here"); return; }
+    /* (seen, and not silent: Windows asks for the rights by regsvr32's name, and it says itself how it went.  A program
+     * that starts another out of sight with those rights is what virus scanners look for) */
     SHELLEXECUTEINFOW x = { .cbSize = sizeof(x), .fMask = SEE_MASK_NOCLOSEPROCESS, .hwnd = s_wnd, .lpVerb = s_wine ? L"open" : L"runas",
-                            .lpFile = L"regsvr32.exe", .lpParameters = args, .nShow = SW_HIDE };
+                            .lpFile = L"regsvr32.exe", .lpParameters = args, .nShow = SW_SHOWNORMAL };
+    status(L"Windows asks for the administrator's rights, then regsvr32 says how it went...");
     if (!ShellExecuteExW(&x) || !x.hProcess) {
         status(GetLastError() == ERROR_CANCELLED ? L"Not done: the administrator's rights were not given" : L"Could not start regsvr32");
         return;
     }
     DWORD code = 1;
-    const DWORD waited = WaitForSingleObject(x.hProcess, 30000);
-    if (waited == WAIT_OBJECT_0) GetExitCodeProcess(x.hProcess, &code);
+    EnableWindow(s_wnd, FALSE);         /* (its message is up until it is answered: this window goes on being drawn) */
+    while (MsgWaitForMultipleObjects(1, &x.hProcess, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) {
+        MSG m;
+        while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+            if (m.message == WM_QUIT) { PostQuitMessage((int)m.wParam); CloseHandle(x.hProcess); return; }
+            TranslateMessage(&m); DispatchMessageW(&m);
+        }
+    }
+    EnableWindow(s_wnd, TRUE);
+    SetForegroundWindow(s_wnd);
+    GetExitCodeProcess(x.hProcess, &code);
     CloseHandle(x.hProcess);
-    if (waited != WAIT_OBJECT_0) status(L"regsvr32 has not finished after half a minute: it is not known how it went");
-    else if (code) status(L"regsvr32 could not %ls reDM.dll (it gave %lu)", on ? L"register" : L"unregister", code);
+    if (code) status(L"regsvr32 could not %ls reDM.dll (it gave %lu)", on ? L"register" : L"unregister", code);
     else status(on ? L"%ls is DirectMusic's server now (register again after putting a newer reAL here)"
                    : L"DirectMusic's server is what it was before %ls", redm);
 }
