@@ -1,6 +1,6 @@
 /* realstress - everything reAL does, all at once, for as long as it is told: a game's sound and worse.
  *
- *   realstress.exe [minutes] [seed=N] [voices=N] [threads=N] [only=ds,eax,music,a3d,wave,midi] [cycle=SECONDS] [log:file]
+ *   realstress.exe [minutes] [soak] [seed=N] [voices=N] [threads=N] [only=ds,eax,music,a3d,wave,midi] [cycle=SECONDS] [log:file]
  *
  * 5 minutes, 96 voices, 4 threads and all the parts unless told otherwise.  It goes beside reAL's dsound.dll and winmm.dll
  * and a reAL.ini with a3d=true, redm=true and midi=true, on Windows or under Wine, and needs no other file: its songs are
@@ -22,6 +22,11 @@
  *   crashes                 exit code 4, with where
  *   the mixer stopping      the position of one long sound against the clock, 100 times a second
  *   what does not come back notifications, waveOut's and midiStream's buffers
+ * soak: for long runs, a night's.  Beside the rounds some of each part is made once and plays from the beginning to the end, as in
+ * a game that is left on: loops, a stream, a song that repeats for ever, A3D sources, a waveOut and a MIDI stream, each looked
+ * at all the time (does it still play, and is it where the clock says?).  The clocks reAL reads are set so that they run over (the PC
+ * on for 49.7 days) a minute after the start.  What is kept is told every ten minutes, and the longer the run, the
+ * less may have grown in it.  Nobody takes the primary buffer then: it would stop what is to play on.
  * The last line is "realstress: ok" (exit code 0) or "realstress: FAILED (why)" (1).
  *
  * What it does is chosen by the seed, which it prints: the choices are made afresh from it for every thread, round and frame,
@@ -50,6 +55,8 @@ static int g_parts = ALL, g_served, g_voices = 96, g_workers = 4;
 static double g_minutes = 5, g_cycle_s = 12;
 static u64 g_seed;
 static volatile LONG g_stop, g_quit;    /* this round ends; all of it does */
+static volatile LONG g_end;             /* what plays from the beginning to the end ends */
+static int g_soak;
 static int g_round;
 static HMODULE g_real;                  /* reAL's dsound.dll */
 #define HANG_MS 10000
@@ -104,6 +111,7 @@ typedef struct thr {
     int id;
     HANDLE h;
     volatile LONG alive;
+    int lasts;                          /* from the beginning to the end (soak), not for a round */
     volatile DWORD beat;                /* when it last moved */
     const char *volatile call;          /* the call it is in, or NULL */
     const char *volatile last;          /* the one before */
@@ -113,7 +121,7 @@ typedef struct thr {
     double next;
 } thr;
 static thr s_thr[80];
-static int s_nthr;
+static int s_nthr, s_nlast;             /* (the main one, those that last, the round's) */
 static DWORD s_tls;
 static thr *self(void) { return TlsGetValue(s_tls); }
 static const char *part_of(const thr *t)
@@ -134,6 +142,7 @@ static void reseed(thr *t)
     x ^= x >> 30; x *= 0xbf58476d1ce4e5b9ull; x ^= x >> 27; x *= 0x94d049bb133111ebull; x ^= x >> 31;
     t->rng = x ? x : 1;
 }
+static BOOL over(const thr *t) { return t->lasts ? g_end : g_stop; }
 /* the next frame of a thread that does something every `ms`: FALSE when the round is over */
 static BOOL next_frame(thr *t, double ms)
 {
@@ -144,7 +153,7 @@ static BOOL next_frame(thr *t, double ms)
     t->beat = GetTickCount();
     t->frame++;
     reseed(t);
-    return !g_stop;
+    return !over(t);
 }
 
 /* calls that failed: by name and answer */
@@ -326,7 +335,7 @@ static void hung(void)
 }
 
 /* ------------------------------------------------------------------ what the process holds */
-typedef struct { double v[7]; } held;               /* KB, heap KB, heap blocks, handles, threads, GDI, USER */
+typedef struct { double v[7]; int round; } held;               /* KB, heap KB, heap blocks, handles, threads, GDI, USER */
 typedef BOOL (WINAPI *meminfo_t)(HANDLE, PROCESS_MEMORY_COUNTERS *, DWORD);
 static double private_kb(void)
 {
@@ -363,7 +372,7 @@ static LONG s_size[2][SIZES];
  * only while nothing else runs) */
 static held holds(BOOL deep)
 {
-    held h = { { private_kb(), 0, 0, 0, 0, GetGuiResources(GetCurrentProcess(), 0), GetGuiResources(GetCurrentProcess(), 1) } };
+    held h = { .round = g_round, .v = { private_kb(), 0, 0, 0, 0, GetGuiResources(GetCurrentProcess(), 0), GetGuiResources(GetCurrentProcess(), 1) } };
     DWORD n = 0;
     GetProcessHandleCount(GetCurrentProcess(), &n);
     h.v[4] = thread_count();
@@ -372,7 +381,7 @@ static held holds(BOOL deep)
     h.v[3] = s_handles;
     if (deep) {
         HANDLE heap[64];
-        LONG *size = s_size[g_round > 2];
+        LONG *size = s_size[g_round > 1];
         memset(size, 0, sizeof(s_size[0]));
         const DWORD k = GetProcessHeaps(64, heap);
         for (DWORD i = 0; i < k && i < 64; i++) {
@@ -386,7 +395,7 @@ static held holds(BOOL deep)
 }
 
 /* ------------------------------------------------------------------ DirectSound */
-static IDirectSound8 *g_ds;
+static IDirectSound8 *g_ds, *g_lds;     /* the round's, and the one that lasts */
 static IDirectSoundBuffer *g_prim;
 static IDirectSound3DListener *g_ear;
 typedef struct {
@@ -600,7 +609,7 @@ static double s_late_most;              /* the latest refill, in ms after its bl
 static LONG s_late;                     /* those too late: the sound had come round to what was not yet written */
 static volatile LONG s_ref_still;       /* the mixer stands still now (ds_reference) */
 typedef struct { IDirectSoundBuffer *b; DWORD block, bits, ms_bytes; int next; double due, came; } stream;
-static BOOL stream_open(thr *t, stream *s, HANDLE ev)
+static BOOL stream_open(thr *t, IDirectSound8 *ds, stream *s, HANDLE ev)
 {
     WAVEFORMATEX f = pcm(PICK(t, ((DWORD[]){ 11025, 22050, 44100, 48000 })), (WORD)(1 + rn(t, 2)), 16);
     memset(s, 0, sizeof(*s));
@@ -609,7 +618,7 @@ static BOOL stream_open(thr *t, stream *s, HANDLE ev)
         .dwFlags = DSBCAPS_GLOBALFOCUS | DSBCAPS_CTRLPOSITIONNOTIFY | DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLVOLUME };
     IDirectSoundNotify *n = NULL;
     DSBPOSITIONNOTIFY at[BLOCKS];
-    if (FAILED(C("CreateSoundBuffer", IDirectSound8_CreateSoundBuffer(g_ds, &d, &s->b, NULL)))) return FALSE;
+    if (FAILED(C("CreateSoundBuffer", IDirectSound8_CreateSoundBuffer(ds, &d, &s->b, NULL)))) return FALSE;
     for (int k = 0; k < BLOCKS; k++) at[k] = (DSBPOSITIONNOTIFY){ (k + 1) * s->block - 1, ev };
     if (SUCCEEDED(C("QueryInterface", IDirectSoundBuffer_QueryInterface(s->b, &IID_IDirectSoundNotify, (void **)&n)))) {
         C("SetNotificationPositions", IDirectSoundNotify_SetNotificationPositions(n, BLOCKS, at));
@@ -627,10 +636,10 @@ static void ds_streams(thr *t)
     stream s[STREAMS];
     memset(s, 0, sizeof(s));
     for (int k = 0; k < STREAMS; k++) ev[k] = CreateEventA(NULL, FALSE, FALSE, NULL);
-    while (!g_stop) {
+    while (!over(t)) {
         t->frame++; reseed(t); t->beat = GetTickCount();
         const DWORD r = WaitForMultipleObjects(STREAMS, ev, FALSE, 50);
-        for (int k = 0; k < STREAMS; k++) if (!s[k].b) stream_open(t, &s[k], ev[k]);
+        for (int k = 0; k < STREAMS; k++) if (!s[k].b) stream_open(t, t->lasts ? g_lds : g_ds, &s[k], ev[k]);
         const double now = ms_now();
         for (int k = 0; k < STREAMS; k++) {
             stream *x = &s[k];
@@ -665,7 +674,7 @@ static void ds_streams(thr *t)
             x->next = (x->next + 1) % BLOCKS;
             COUNT(n_refilled);
         }
-        if (ONE_IN(t, 150)) LET(x->b);                                          /* (made again next time) */
+        if (!t->lasts && ONE_IN(t, 150)) LET(x->b);                                          /* (made again next time) */
     }
     for (int k = 0; k < STREAMS; k++) { LET(s[k].b); CloseHandle(ev[k]); }
 }
@@ -683,7 +692,7 @@ static void ds_second(thr *t)
         if (FAILED(C("DirectSoundCreate", rn(t, 2) ? DirectSoundCreate8(NULL, &ds, NULL) : DirectSoundCreate(NULL, (IDirectSound **)&ds, NULL)))) continue;
         C("SetCooperativeLevel", IDirectSound8_SetCooperativeLevel(ds, g_w, DSSCL_PRIORITY));
         for (int k = 0; k < 4; k++) if (make_voice(t, ds, &v[k], FALSE)) play(t, &v[k]);
-        if (!took && ms_now() > half) {
+        if (!took && !g_soak && ms_now() > half) {
             took = TRUE;
             InterlockedExchange(&s_taken, 1);
             C("SetCooperativeLevel", IDirectSound8_SetCooperativeLevel(ds, g_w, DSSCL_WRITEPRIMARY));
@@ -711,6 +720,62 @@ static void ds_second(thr *t)
         for (int k = 0; k < 4; k++) let(&v[k]);
         LET(ds);
     }
+}
+
+/* soak: four loops that play from the beginning to the end, one with effects, one moving round.  How far they are from this
+ * program's clock is told in the report: the output has a clock of its own, some 0.1 ms a second off (100 ms in a quarter of an hour) */
+static double s_loop_off;                   /* ms from the clock now, the one furthest off */
+static void ds_loops(thr *t)
+{
+    static const struct { DWORD rate, ch, bits, ms, flags; } is[4] = {
+        { 44100, 2, 16, 3700, DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN }, { 22050, 1, 16, 2900, DSBCAPS_CTRLVOLUME | DSBCAPS_CTRL3D }, { 11025, 1, 8, 5300, DSBCAPS_CTRLVOLUME },
+        { 48000, 2, 16, 4100, DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLFX } };
+    IDirectSoundBuffer *b[4] = { NULL };
+    IDirectSound3DBuffer *b3 = NULL;
+    DWORD bytes[4], last[4] = { 0 }, a_sec[4];
+    double played[4] = { 0 }, began[4], moved[4], base[4];
+    BOOL based[4] = { FALSE }, told[4] = { FALSE };
+    for (int k = 0; k < 4; k++) {
+        WAVEFORMATEX f = pcm(is[k].rate, (WORD)is[k].ch, (WORD)is[k].bits);
+        a_sec[k] = f.nAvgBytesPerSec; bytes[k] = is[k].rate / 100 * (is[k].ms / 10) * f.nBlockAlign;
+        DSBUFFERDESC d = { .dwSize = sizeof(d), .dwBufferBytes = bytes[k], .lpwfxFormat = &f, .dwFlags = is[k].flags | DSBCAPS_GLOBALFOCUS | DSBCAPS_GETCURRENTPOSITION2 };
+        if (FAILED(C("CreateSoundBuffer", IDirectSound8_CreateSoundBuffer(g_lds, &d, &b[k], NULL)))) { fail("a sound for the whole run could not be made"); continue; }
+        write_part(b[k], 0, bytes[k], (int)is[k].bits, 40 + 17 * k);
+        C("SetVolume", IDirectSoundBuffer_SetVolume(b[k], -3500));
+        if (is[k].flags & DSBCAPS_CTRL3D) C("QueryInterface", IDirectSoundBuffer_QueryInterface(b[k], &IID_IDirectSound3DBuffer, (void **)&b3));
+        if (is[k].flags & DSBCAPS_CTRLFX) {
+            IDirectSoundBuffer8 *b8 = NULL;
+            DSEFFECTDESC e[2] = { { .dwSize = sizeof(DSEFFECTDESC), .guidDSFXClass = GUID_DSFX_STANDARD_CHORUS }, { .dwSize = sizeof(DSEFFECTDESC), .guidDSFXClass = GUID_DSFX_STANDARD_ECHO } };
+            DWORD res[2];
+            if (SUCCEEDED(C("QueryInterface", IDirectSoundBuffer_QueryInterface(b[k], &IID_IDirectSoundBuffer8, (void **)&b8)))) { C("SetFX", IDirectSoundBuffer8_SetFX(b8, 2, e, res)); LET(b8); }
+        }
+        C("Play", IDirectSoundBuffer_Play(b[k], 0, 0, DSBPLAY_LOOPING));
+        began[k] = moved[k] = ms_now();
+    }
+    while (next_frame(t, 100)) {
+        double worst = 0;
+        if (b3) C("SetPosition", IDirectSound3DBuffer_SetPosition(b3, 6 * sinf(t->frame / 40.0f), 0, 6 * cosf(t->frame / 40.0f), DS3D_IMMEDIATE));
+        if (b[0] && t->frame % 20 == 0) C("SetPan", IDirectSoundBuffer_SetPan(b[0], rn(t, 4000) - 2000));
+        for (int k = 0; k < 4; k++) if (b[k]) {
+            DWORD at = 0, st = 0;
+            if (FAILED(C("GetCurrentPosition", IDirectSoundBuffer_GetCurrentPosition(b[k], &at, NULL))) || FAILED(C("GetStatus", IDirectSoundBuffer_GetStatus(b[k], &st)))) continue;
+            const double now = ms_now();
+            const DWORD step = (at + bytes[k] - last[k]) % bytes[k];
+            if (step) { played[k] += step * 1000.0 / a_sec[k]; moved[k] = now; told[k] = FALSE; }
+            last[k] = at;
+            if (!told[k] && ((st & (DSBSTATUS_PLAYING | DSBSTATUS_LOOPING)) != (DSBSTATUS_PLAYING | DSBSTATUS_LOOPING) || now - moved[k] > 2000)) {
+                told[k] = TRUE;
+                fail("loop %d, played since the start, %s", k, st & DSBSTATUS_PLAYING ? "stands still" : "has stopped");
+            }
+            const double off = played[k] - (now - began[k]);
+            if (now - began[k] < 3000 || is[k].flags & DSBCAPS_CTRL3D) continue;    /* (3D: the listener's speed, a round's, bends its pitch) */
+            if (!based[k]) { based[k] = TRUE; base[k] = off; }
+            if (fabs(off - base[k]) > fabs(worst)) worst = off - base[k];
+        }
+        s_loop_off = worst;
+    }
+    LET(b3);
+    for (int k = 0; k < 4; k++) LET(b[k]);
 }
 
 /* one long sound, its position looked at 100 times a second: is the mixer in time? */
@@ -1004,6 +1069,42 @@ static void music_changer(thr *t)
     }
 }
 
+/* soak: a song that repeats for ever, on a loader and a performance of its own */
+static void music_forever(thr *t)
+{
+    IDirectMusicLoader8 *l = NULL;
+    IDirectMusicPerformance8 *p = NULL;
+    IDirectMusicSegment8 *s = NULL;
+    long v = -1800;
+    DMUS_OBJECTDESC d = { .dwSize = sizeof(d), .dwValidData = DMUS_OBJ_CLASS | DMUS_OBJ_MEMORY, .guidClass = CLSID_DirectMusicSegment };
+    d.llMemLength = s_song_n[0]; d.pbMemData = s_song[0];
+    BOOL ok = SUCCEEDED(C("make the loader", CoCreateInstance(&CLSID_DirectMusicLoader, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicLoader8, (void **)&l))) &&
+              SUCCEEDED(C("make the performance", CoCreateInstance(&CLSID_DirectMusicPerformance, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectMusicPerformance8, (void **)&p))) &&
+              SUCCEEDED(C("InitAudio", IDirectMusicPerformance8_InitAudio(p, NULL, NULL, g_w, DMUS_APATH_SHARED_STEREOPLUSREVERB, 64, DMUS_AUDIOF_ALL, NULL))) &&
+              SUCCEEDED(C("SetGlobalParam", IDirectMusicPerformance8_SetGlobalParam(p, &GUID_PerfMasterVolume, &v, sizeof(v)))) &&
+              SUCCEEDED(C("GetObject", IDirectMusicLoader8_GetObject(l, &d, &IID_IDirectMusicSegment8, (void **)&s))) &&
+              SUCCEEDED(C("Download", IDirectMusicSegment8_Download(s, (IUnknown *)p))) &&
+              SUCCEEDED(C("SetRepeats", IDirectMusicSegment8_SetRepeats(s, DMUS_SEG_REPEAT_INFINITE))) &&
+              SUCCEEDED(C("PlaySegmentEx", IDirectMusicPerformance8_PlaySegmentEx(p, (IUnknown *)s, NULL, NULL, 0, 0, NULL, NULL, NULL)));
+    if (!ok) fail("a song for the whole run could not be played");
+    MUSIC_TIME was = 0, first = 0;
+    REFERENCE_TIME rt = 0, rfirst = 0;
+    double began = ms_now();
+    while (ok && next_frame(t, 1000)) {
+        MUSIC_TIME now = 0;
+        if (FAILED(C("GetTime", IDirectMusicPerformance8_GetTime(p, &rt, &now)))) continue;
+        if (t->frame == 4) { first = now; rfirst = rt; began = ms_now(); }
+        if (t->frame > 5 && now <= was) { fail("the music's time stood still or went back (%ld after %ld)", now, was); ok = FALSE; }
+        if (t->frame > 5 && fabs((double)(rt - rfirst) / 10000 - (ms_now() - began)) > 1000) { fail("the music's clock is over a second off after %.0f s", (ms_now() - began) / 1000); ok = FALSE; }
+        was = now;
+        if (t->frame > 5 && (HRESULT)N("IsPlaying", IDirectMusicPerformance8_IsPlaying(p, (IDirectMusicSegment *)s, NULL)) != S_OK) { fail("the song that repeats for ever has stopped (%ld ticks after its start)", now - first); ok = FALSE; }
+    }
+    if (s && p) C("Unload", IDirectMusicSegment8_Unload(s, (IUnknown *)p));
+    LET(s);
+    if (p) C("CloseDown", IDirectMusicPerformance8_CloseDown(p));
+    LET(p); LET(l);
+}
+
 /* ------------------------------------------------------------------ A3D */
 DEFINE_GUID(C_A3dApi, 0x92fa2c24, 0x253c, 0x11d2, 0x90, 0xfb, 0x00, 0x60, 0x08, 0xa1, 0xf4, 0x41);
 DEFINE_GUID(I_A3d4, 0xe4c40280, 0xccba, 0x11d2, 0x9d, 0xcf, 0x00, 0x50, 0x04, 0x11, 0x58, 0x2f);
@@ -1049,7 +1150,7 @@ static void *a3d_source(thr *t, void *r, HANDLE ev)
     if (FAILED(A3(s, SRC_AllocateWaveData, D(bytes)))) { LET(s); return NULL; }
     if (SUCCEEDED(A3(s, SRC_Lock, D(0), D(0), P(&p), P(&n), P(NULL), P(NULL), D(DSBLOCK_ENTIREBUFFER)))) { tone(p, n, f.wBitsPerSample, 20 + rn(t, 300)); A3(s, SRC_Unlock, P(p), D(n), P(NULL), D(0)); }
     A3(s, SRC_SetGain, F(rf(t, 0.02f, 0.2f)));
-    if (ONE_IN(t, 2)) A3(s, SRC_SetWaveEvent, D(ONE_IN(t, 2) ? 0xffffffffu : bytes / 2), P(ev));
+    if (ev && ONE_IN(t, 2)) A3(s, SRC_SetWaveEvent, D(ONE_IN(t, 2) ? 0xffffffffu : bytes / 2), P(ev));
     COUNT(n_sources);
     return s;
 }
@@ -1139,6 +1240,33 @@ static void a3d_two(thr *t)
     for (int k = 0; k < 32; k++) { void *o = InterlockedExchangePointer((void *volatile *)&s_give[k], NULL); LET(o); }
     CloseHandle(ev);
 }
+/* soak: a room with four sources that play from the beginning to the end */
+static void a3d_forever(thr *t)
+{
+    void *r = NULL, *lst = NULL, *g = NULL, *mat = NULL, *s[4] = { NULL };
+    BOOL told = FALSE;
+    if (SUCCEEDED(C("make A3D 2.0", CoCreateInstance(&C_A3dApi, NULL, CLSCTX_INPROC_SERVER, &I_A3d4, &r))) && r && SUCCEEDED(A3(r, ROOT_Init, P(NULL), D(0xc2), D(0))) &&
+        SUCCEEDED(A3(r, ROOT_SetCooperativeLevel, P(g_w), D(1))) && SUCCEEDED(A3(r, 0, P(&I_Listener), P(&lst))) && SUCCEEDED(A3(r, 0, P(&I_Geom), P(&g)))) {
+        A3(g, GEOM_Enable, D(0x40)); A3(g, GEOM_Enable, D(2));
+        if (SUCCEEDED(A3(g, GEOM_NewMaterial, P(&mat)))) { A3(mat, MAT_SetReflectance, F(0.6f), F(0.4f)); A3(mat, MAT_SetTransmittance, F(0.3f), F(0.1f)); }
+        for (int k = 0; k < 4; k++) if ((s[k] = a3d_source(t, r, NULL))) { A3(s[k], SRC_ClearWaveEvents); A3(s[k], SRC_SetRenderMode, D(0xc)); A3(s[k], SRC_SetGain, F(0.05f)); A3(s[k], SRC_Play, D(1)); }
+        while (next_frame(t, 1000.0 / 30)) {
+            const float a = t->frame / 60.0f;
+            A3(lst, LST_SetPosition3f, F(3 * sinf(a)), F(0), F(3 * cosf(a)));
+            for (int k = 0; k < 4; k++) if (s[k]) {
+                DWORD st = 0;
+                A3(s[k], SRC_SetPosition3f, F(8 * sinf(a / 3 + k)), F(0), F(8 * cosf(a / 3 + k)));
+                if (t->frame > 30 && t->frame % 30 == 0 && SUCCEEDED(A3(s[k], SRC_GetStatus, P(&st))) && !(st & 1) && !told) { told = TRUE; fail("an A3D source played since the start has stopped (status %lx)", st); }
+            }
+            A3(r, ROOT_Clear);
+            A3(g, GEOM_BindMaterial, P(mat));
+            A3(g, GEOM_Tag, D(1)); wall(g, 0, 12, 12, 0); A3(g, GEOM_Tag, D(2)); wall(g, 12, 0, 12, 1); A3(g, GEOM_Tag, D(0)); wall(g, 0, 4, 2, 0);
+            A3(r, ROOT_Flush);
+        }
+    } else fail("A3D for the whole run could not be made");
+    for (int k = 0; k < 4; k++) LET(s[k]);
+    LET(mat); LET(g); LET(lst); LET(r);
+}
 static void a3d_releaser(thr *t)
 {
     while (next_frame(t, 3)) { void *o = InterlockedExchangePointer((void *volatile *)&s_give[t->frame % 32], NULL); LET(o); }
@@ -1176,7 +1304,7 @@ static void a3d_one(thr *t)
 
 /* ------------------------------------------------------------------ waveOut */
 enum { WAVES = 3, HEADERS = 4 };
-typedef struct { HWAVEOUT h; WAVEHDR hd[HEADERS]; BYTE *data; volatile LONG back; LONG given; double came, paused; int how; } wave;
+typedef struct { HWAVEOUT h; WAVEHDR hd[HEADERS]; BYTE *data; volatile LONG back; LONG given; double came, paused; int how; DWORD frames; } wave;
 static void CALLBACK wave_cb(HWAVEOUT h, UINT msg, DWORD_PTR inst, DWORD_PTR p1, DWORD_PTR p2)
 {
     wave *w = (wave *)inst;
@@ -1192,6 +1320,7 @@ static void wave_open(thr *t, wave *w)
     const BOOL coded = ONE_IN(t, 6);
     DWORD len = f.nSamplesPerSec / 20 * f.nBlockAlign;
     if (coded) len = 1024;
+    w->frames = coded ? len / 256 * 505 : len / f.nBlockAlign;
     w->how = coded || rn(t, 2);
     if (coded ? WE("waveOutOpen, ADPCM", WAVERR_BADFORMAT, waveOutOpen(&w->h, WAVE_MAPPER, &ima.wfx, (DWORD_PTR)wave_cb, (DWORD_PTR)w, CALLBACK_FUNCTION))   /* (no codec on this machine) */
               : W("waveOutOpen", waveOutOpen(&w->h, WAVE_MAPPER, &f, w->how ? (DWORD_PTR)wave_cb : 0, (DWORD_PTR)w, w->how ? CALLBACK_FUNCTION : CALLBACK_NULL))) { w->h = NULL; return; }
@@ -1222,13 +1351,14 @@ static void wave_close(wave *w)
 }
 static void wave_thread(thr *t)
 {
-    static wave w[WAVES];
-    memset(w, 0, sizeof(w));
+    wave *w = calloc(WAVES, sizeof(*w));
+    BOOL told = FALSE;
+    if (!w) return;
     while (next_frame(t, 10)) {
         const double now = ms_now();
         for (int n = 0; n < WAVES; n++) {
             wave *x = &w[n];
-            if (!x->h) { if (ONE_IN(t, 20)) wave_open(t, x); continue; }
+            if (!x->h) { if (t->lasts || ONE_IN(t, 20)) wave_open(t, x); continue; }
             for (int k = 0; k < HEADERS; k++) if (x->hd[k].dwFlags & WHDR_DONE) {
                 x->hd[k].dwFlags &= ~WHDR_DONE;
                 if (!W("waveOutWrite", waveOutWrite(x->h, &x->hd[k], sizeof(WAVEHDR)))) x->given++;
@@ -1239,13 +1369,20 @@ static void wave_thread(thr *t)
             if (now - x->came > 1000) { fail("a waveOut stream gave no buffer back for 1 s"); x->came = now; }
             if (x->paused && now > x->paused) { x->paused = 0; W("waveOutRestart", waveOutRestart(x->h)); }
             MMTIME m = { .wType = TIME_SAMPLES };
-            if (ONE_IN(t, 4)) W("waveOutGetPosition", waveOutGetPosition(x->h, &m, sizeof(m)));
+            if (ONE_IN(t, 4)) {
+                const DWORD given = (DWORD)x->given * x->frames;
+                W("waveOutGetPosition", waveOutGetPosition(x->h, &m, sizeof(m)));
+                /* (never reset: what has been given, but for what is still queued) */
+                if (t->lasts && g_served & WAVE && m.wType == TIME_SAMPLES && given - m.u.sample > (HEADERS + 1) * x->frames && !told) { told = TRUE; fail("a waveOut stream played since the start is at %lu of the %lu samples it was given", m.u.sample, given); }
+            }
+            if (t->lasts) continue;
             if (ONE_IN(t, 400)) { W("waveOutReset", waveOutReset(x->h)); x->paused = 0; wave_all_back(x, "waveOutReset"); }
             else if (ONE_IN(t, 200)) { W("waveOutPause", waveOutPause(x->h)); x->paused = now + 20 + rn(t, 300); }
             else if (ONE_IN(t, 400)) wave_close(x);
         }
     }
     for (int n = 0; n < WAVES; n++) if (w[n].h) wave_close(&w[n]);
+    free(w);
 }
 
 /* ------------------------------------------------------------------ MIDI */
@@ -1280,14 +1417,16 @@ static void midi_notes(thr *t)
 }
 static void midi_stream(thr *t)
 {
-    static DWORD ev[2][3 * 32];
+    static DWORD both[2][2][3 * 32];
+    DWORD (*const ev)[3 * 32] = both[t->lasts];
+    DWORD tick = 0;
     MIDIHDR m[2];
     HMIDISTRM h = NULL;
     double came = 0;
     while (next_frame(t, 30)) {
         if (!h) {
             UINT dev = MIDI_MAPPER;
-            if (!ONE_IN(t, 10)) continue;
+            if (!t->lasts && !ONE_IN(t, 10)) continue;
             if (WE("midiStreamOpen", MIDI_BUSY, midiStreamOpen(&h, &dev, 1, (DWORD_PTR)midi_cb, 0, CALLBACK_FUNCTION))) { h = NULL; continue; }
             for (int k = 0; k < 2; k++) {
                 m[k] = (MIDIHDR){ .lpData = (LPSTR)ev[k], .dwBufferLength = sizeof(ev[k]), .dwBytesRecorded = sizeof(ev[k]) };
@@ -1309,7 +1448,11 @@ static void midi_stream(thr *t)
         }
         if (ms_now() - came > 3000) { fail("a midiStream gave no buffer back for 3 s"); came = ms_now(); }
         MMTIME at = { .wType = TIME_TICKS };
-        if (ONE_IN(t, 5)) W("midiStreamPosition", midiStreamPosition(h, &at, sizeof(at)));
+        if (ONE_IN(t, 5) && !W("midiStreamPosition", midiStreamPosition(h, &at, sizeof(at))) && t->lasts && at.wType == TIME_TICKS) {
+            if (at.u.ticks < tick) fail("the MIDI stream played since the start went back from tick %lu to %lu", tick, at.u.ticks);
+            tick = at.u.ticks;
+        }
+        if (t->lasts) continue;
         if (ONE_IN(t, 80)) { W("midiStreamPause", midiStreamPause(h)); Sleep(rn(t, 100)); W("midiStreamRestart", midiStreamRestart(h)); }
         const BOOL shut = ONE_IN(t, 150);
         if (shut || ONE_IN(t, 200)) {
@@ -1346,6 +1489,7 @@ static DWORD WINAPI run_thread(void *p)
     t->alive = 0;
     return 0;
 }
+static BOOL g_lasting;                  /* the threads started now last */
 static void start(int part, const char *name, void (*fn)(thr *))
 {
     if (part && !(g_parts & part)) return;
@@ -1353,17 +1497,47 @@ static void start(int part, const char *name, void (*fn)(thr *))
     thr *t = &s_thr[s_nthr];
     const LONG calls = t->calls;                    /* (the same thread's of the round before) */
     memset(t, 0, sizeof(*t));
-    t->calls = calls; t->part = part; t->name = name; t->fn = fn; t->id = s_nthr; t->beat = GetTickCount(); t->alive = 1;
+    t->lasts = g_lasting; t->calls = calls; t->part = part; t->name = name; t->fn = fn; t->id = s_nthr; t->beat = GetTickCount(); t->alive = 1;
     s_nthr++;
     t->h = CreateThread(NULL, 0, run_thread, t, 0, NULL);
     if (!t->h) { t->alive = 0; fail("no thread for %s (%lu)", name, GetLastError()); }
 }
 /* the main thread's wait, which is no hang */
 static void idle(DWORD ms) { const double end = ms_now() + ms; do { s_thr[0].beat = GetTickCount(); Sleep(ms > 100 ? 100 : ms); } while (ms_now() < end); }
+static void wait_for(int from, int to)
+{
+    for (int k = from; k < to; k++) if (s_thr[k].h) {
+        while (WaitForSingleObject(s_thr[k].h, 100) == WAIT_TIMEOUT) s_thr[0].beat = GetTickCount();
+        CloseHandle(s_thr[k].h);
+        s_thr[k].h = NULL;
+    }
+}
+/* soak: what plays from the beginning to the end */
+static BOOL begin_lasting(void)
+{
+    if (FAILED(C("DirectSoundCreate8", DirectSoundCreate8(NULL, &g_lds, NULL)))) { fail("no DirectSound: is there a sound output?"); return FALSE; }
+    C("SetCooperativeLevel", IDirectSound8_SetCooperativeLevel(g_lds, g_w, DSSCL_PRIORITY));
+    g_lasting = TRUE;
+    start(DS, "loops, lasting", ds_loops);
+    start(DS, "streams, lasting", ds_streams);
+    start(MUSIC, "song, lasting", music_forever);
+    start(A3D, "A3D 2.0, lasting", a3d_forever);
+    start(WAVE, "waveOut, lasting", wave_thread);
+    start(MIDI, "midiStream, lasting", midi_stream);
+    g_lasting = FALSE;
+    s_nlast = s_nthr - 1;
+    return TRUE;
+}
+static void end_lasting(void)
+{
+    g_end = 1;
+    wait_for(1, 1 + s_nlast);
+    LET(g_lds);
+}
 static BOOL a_round(double seconds)
 {
     g_stop = 0; s_taken = 0;
-    s_nthr = 1;
+    s_nthr = 1 + s_nlast;
     if (FAILED(C("DirectSoundCreate8", DirectSoundCreate8(NULL, &g_ds, NULL)))) { fail("no DirectSound: is there a sound output?"); return FALSE; }
     C("SetCooperativeLevel", IDirectSound8_SetCooperativeLevel(g_ds, g_w, DSSCL_PRIORITY));
     DSBUFFERDESC d = { .dwSize = sizeof(d), .dwFlags = DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRL3D };
@@ -1385,11 +1559,7 @@ static BOOL a_round(double seconds)
     start(MIDI, "midiStream", midi_stream);
     for (const double end = ms_now() + seconds * 1000; ms_now() < end && !g_quit;) idle(100);
     g_stop = 1;
-    for (int k = 1; k < s_nthr; k++) if (s_thr[k].h) {
-        while (WaitForSingleObject(s_thr[k].h, 100) == WAIT_TIMEOUT) s_thr[0].beat = GetTickCount();
-        CloseHandle(s_thr[k].h);
-        s_thr[k].h = NULL;
-    }
+    wait_for(1 + s_nlast, s_nthr);
     /* nothing of it is left after this */
     for (int k = 0; k < g_voices; k++) swap(&g_voice[k], NULL);
     for (int k = 0; k < 32; k++) { void *o = InterlockedExchangePointer((void *volatile *)&s_give[k], NULL); LET(o); }
@@ -1406,7 +1576,9 @@ static BOOL a_round(double seconds)
  * quarter, is one that is forgotten every second round.  The heap's blocks grow by a few a round at first and by less and less
  * (caches filling up, and the groups that Wine's heap keeps small blocks in): the first eight rounds are not looked at; then it
  * is 1 or 2, and 0.1 to 0.3 after a hundred; and one voice forgotten is three blocks or more: 2.5.  Its bytes grew by up to 6 KB: 32.  The process's memory comes in pages and moves about by
- * itself, by up to 40 KB: 200, for what is not in a heap at all */
+ * itself, by up to 40 KB: 200, for what is not in a heap at all.
+ * That is what 64 rounds can tell.  In more of them less will do: 64 rounds' worth is what a run may grow by in all, however long
+ * (13 MB, 2 MB in the heap, 160 blocks) */
 enum { HELD = 7, ROUNDS = 4000 };
 static const struct { const char *what, *unit; double a_round; } s_limit[HELD] = {
     { "memory", " KB", 200 }, { "in the heap", " KB", 32 }, { "heap blocks", "", 2.5 }, { "handles", "", 0.5 }, { "threads", "", 0.25 }, { "GDI objects", "", 0.25 }, { "USER objects", "", 0.25 } };
@@ -1418,25 +1590,39 @@ static double slope(int what, int from, int to)
     static double d[20000];
     int n = 0;
     const int count = to - from, step = 1 + count / 190;         /* (every so many of a long run's) */
-    for (int i = from; i < to; i += step) for (int j = i + step; j < to; j += step) if (n < 20000) d[n++] = (s_held[j].v[what] - s_held[i].v[what]) / (j - i);
+    for (int i = from; i < to; i += step) for (int j = i + step; j < to; j += step) if (n < 20000) d[n++] = (s_held[j].v[what] - s_held[i].v[what]) / (s_held[j].round - s_held[i].round);
     if (!n) return 0;
     qsort(d, n, sizeof(d[0]), by_size);
     return n & 1 ? d[n / 2] : (d[n / 2 - 1] + d[n / 2]) / 2;
+}
+/* soak: what is kept so far, an hour's worth of it */
+static void so_far(void)
+{
+    char t[16];
+    const int warm = s_nheld / 4 > 8 ? s_nheld / 4 : 8;
+    if (s_nheld - warm < 8) return;
+    const double hour = (g_round + 1) / ((ms_now() - g_t0) / 3600000);
+    say("%s kept after round %d: %.1f MB, %.1f MB in %.0f blocks of the heap; growing by %+.2f MB, %+.2f MB and %+.0f blocks an hour, handles %+.1f, threads %+.1f\n", at_time(t), g_round + 1,
+        s_held[s_nheld - 1].v[0] / 1024, s_held[s_nheld - 1].v[1] / 1024, s_held[s_nheld - 1].v[2], slope(0, warm, s_nheld) * hour / 1024, slope(1, warm, s_nheld) * hour / 1024,
+        slope(2, warm, s_nheld) * hour, slope(3, warm, s_nheld) * hour, slope(4, warm, s_nheld) * hour);
 }
 static void leaks(void)
 {
     const int warm = s_nheld / 4 > 8 ? s_nheld / 4 : 8, n = s_nheld - warm;
     if (n < 8) { say("Leaks: too short a run to tell (%d rounds; it takes 16: %.0f minutes or more)\n", s_nheld, 16 * (g_cycle_s + 1) / 60 + 1); return; }
-    say("What was left when everything had been let go of, from round %d to round %d:\n", warm + 1, s_nheld);
+    const int rounds = s_held[s_nheld - 1].round - s_held[warm].round;
+    const double fewer = rounds > 64 ? 64.0 / rounds : 1;
+    say("What was left when %s had been let go of, from round %d to round %d:\n", g_soak ? "each round's" : "everything", s_held[warm].round + 1, s_held[s_nheld - 1].round + 1);
     for (int k = 0; k < HELD; k++) {
         const double all = slope(k, warm, s_nheld), late = slope(k, warm + n / 2, s_nheld);
-        const BOOL grows = all > s_limit[k].a_round && late > s_limit[k].a_round;
+        const double most = s_limit[k].a_round * fewer;
+        const BOOL grows = all > most && late > most;
         say("    %-13s %9.0f -> %9.0f%-3s %+8.2f a round%s\n", s_limit[k].what, s_held[warm].v[k], s_held[s_nheld - 1].v[k], s_limit[k].unit, all, grows ? "   GROWING" : k > 4 && !s_held[s_nheld - 1].v[k] ? "   (none, or not counted: Wine does not)" : "");
         if (grows && k == 2) {
             say("        round by round:");
             for (int j = 0; j < s_nheld; j += 1 + s_nheld / 100) say(" %.0f", s_held[j].v[k]);
             say("\n        more blocks of (after round 2, now):");
-            for (int j = 0, told = 0; j < SIZES && told < 12; j++) if (s_size[1][j] - s_size[0][j] >= (s_nheld - 2) / 2) { say(" %d bytes %ld %ld;", j, s_size[0][j], s_size[1][j]); told++; }
+            for (int j = 0, told = 0; j < SIZES && told < 12; j++) if (s_size[1][j] - s_size[0][j] >= (rounds > 64 ? 32 : (g_round - 2) / 2)) { say(" %d bytes %ld %ld;", j, s_size[0][j], s_size[1][j]); told++; }
             say("\n");
         }
         if (grows) fail("leak: %s grows by %.1f%s a round", s_limit[k].what, all, s_limit[k].unit);
@@ -1474,6 +1660,7 @@ static void report(double cpu)
         "        %ld songs, %ld A3D sources, %ld waveOut buffers, %ld MIDI messages\n", at_time(t), g_round + 1, total_calls(), s_wrong, voices, n_made, n_played, n_refilled, n_eax, n_songs, n_sources, n_waves, n_notes);
     say("        the mixer: %.0f ms off the clock at most, %ld standstills over 0.1 s (longest %.0f ms); streams: refilled %.0f ms late at most, %ld too late\n",
         s_off_most, s_stalls, s_still_most, s_late_most, s_late);
+    if (g_soak) say("        what plays since the start: its loops are %+.0f ms off the clock\n", s_loop_off);
     say("        processor: %.0f%% of one; memory %.1f MB, %.0f handles, %.0f threads; slowest call: %s, %.0f ms\n", cpu, h.v[0] / 1024, h.v[3], h.v[4], s_slow_fn, s_slowest);
 }
 static DWORD WINAPI watch(void *x)
@@ -1543,9 +1730,47 @@ static BOOL look(void)
     return TRUE;
 }
 
+/* soak: the clocks reAL reads (its imports of them) as on a PC that has been on for 49.7 days but one minute: GetTickCount and timeGetTime go
+ * from 4294967295 to 0 a minute from now, and the performance counter is as far on.  This program's own stay as they are */
+static LONGLONG s_ahead;                /* of the performance counter */
+static DWORD s_ahead_ms;
+static DWORD WINAPI late_ticks(void) { return GetTickCount() + s_ahead_ms; }
+static DWORD WINAPI late_time(void) { return timeGetTime() + s_ahead_ms; }
+static BOOL WINAPI late_counter(LARGE_INTEGER *t) { const BOOL ok = QueryPerformanceCounter(t); t->QuadPart += s_ahead; return ok; }
+static int run_over_in(HMODULE m)
+{
+    static const struct { const char *name; void *fn; } to[] = { { "GetTickCount", late_ticks }, { "timeGetTime", late_time }, { "QueryPerformanceCounter", late_counter } };
+    BYTE *b = (BYTE *)m;
+    int n = 0;
+    if (!b) return 0;
+    const IMAGE_NT_HEADERS *h = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
+    const DWORD at = h->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+    for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(b + at); at && d->Name; d++) {
+        const IMAGE_THUNK_DATA *o = (IMAGE_THUNK_DATA *)(b + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+        for (IMAGE_THUNK_DATA *f = (IMAGE_THUNK_DATA *)(b + d->FirstThunk); o->u1.AddressOfData; o++, f++) {
+            if (IMAGE_SNAP_BY_ORDINAL(o->u1.Ordinal)) continue;
+            for (int k = 0; k < 3; k++) if (!strcmp((char *)((IMAGE_IMPORT_BY_NAME *)(b + o->u1.AddressOfData))->Name, to[k].name)) {
+                DWORD was;
+                if (!VirtualProtect(&f->u1.Function, sizeof(void *), PAGE_READWRITE, &was)) continue;
+                f->u1.Function = (DWORD_PTR)to[k].fn;
+                VirtualProtect(&f->u1.Function, sizeof(void *), was, &was);
+                n++;
+            }
+        }
+    }
+    return n;
+}
+static void run_over(void)
+{
+    s_ahead_ms = 0u - 60000 - GetTickCount();
+    s_ahead = (LONGLONG)(s_ahead_ms / 1000.0 * s_hz);
+    const int n = run_over_in(g_real) + (g_served & WAVE ? run_over_in(GetModuleHandleA("winmm.dll")) : 0);
+    say("soak: some of it plays from the beginning to the end; reAL's clocks (%d of its imports) run over in a minute\n", n);
+}
+
 static int usage(void)
 {
-    say("realstress.exe [minutes] [seed=N] [voices=N] [threads=N] [only=ds,eax,music,a3d,wave,midi] [cycle=SECONDS] [log:file]\n");
+    say("realstress.exe [minutes] [soak] [seed=N] [voices=N] [threads=N] [only=ds,eax,music,a3d,wave,midi] [cycle=SECONDS] [log:file]\n");
     return 2;
 }
 int main(int argc, char **argv)
@@ -1563,6 +1788,7 @@ int main(int argc, char **argv)
         else if (!strncmp(a, "voices=", 7)) g_voices = atoi(a + 7);
         else if (!strncmp(a, "threads=", 8)) g_workers = atoi(a + 8);
         else if (!strncmp(a, "cycle=", 6)) g_cycle_s = atof(a + 6);
+        else if (!strcmp(a, "soak")) g_soak = 1;
         else if (!strncmp(a, "log:", 4)) s_log = CreateFileA(a + 4, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
         else if (!strncmp(a, "only=", 5)) {
             g_parts = 0;
@@ -1595,6 +1821,7 @@ int main(int argc, char **argv)
     if (!look()) { say("realstress: FAILED (the dsound.dll loaded is not reAL's: put reAL's beside this program)\n"); goto done; }
     g_parts &= g_served;
     if (!g_parts) { say("realstress: FAILED (reAL serves none of the parts asked for)\n"); goto done; }
+    if (g_soak) run_over();
     timeBeginPeriod(1);
     open_window();
     make_songs();
@@ -1603,13 +1830,18 @@ int main(int argc, char **argv)
     for (int k = 0; k < 6; k++) InitializeCriticalSection(&g_song[k].cs);
     prepare();
     const double began = ms_now(), end = began + g_minutes * 60000, cpu0 = cpu_ms();
+    double told = began;
+    if (g_soak && !begin_lasting()) goto done;
     while (!g_quit && ms_now() < end - 1000) {
         const double rest = (end - ms_now()) / 1000;
         if (!a_round(rest < g_cycle_s ? rest : g_cycle_s)) break;
-        g_round++;
         /* (a round cut short holds as little as any other) */
-        if (s_nheld < ROUNDS) s_held[s_nheld++] = holds(TRUE);
+        if (s_nheld == ROUNDS) { s_nheld = ROUNDS / 2; for (int k = 0; k < s_nheld; k++) s_held[k] = s_held[2 * k + 1]; }     /* (every other one goes) */
+        s_held[s_nheld++] = holds(TRUE);
+        if (g_soak && ms_now() - told > 600000) { so_far(); told = ms_now(); }
+        g_round++;
     }
+    if (g_soak) end_lasting();
     for (int k = 0; k < IN_MEMORY; k++) if (s_song_file[k][0]) DeleteFileW(s_song_file[k]);
     say("\n");
     report(100 * (cpu_ms() - cpu0) / (ms_now() - began));

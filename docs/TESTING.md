@@ -20,7 +20,7 @@ How to run each test and what it needs. What the tests found is in [HISTORY.md](
 ## Everything at once
 
 `tests/suite.sh` runs all that one Linux machine can on a copy of `build/` and ends with `suite: all passed`, or says what
-failed and where its output is. It takes about an hour, or a quarter of one with `quick`, which leaves out the comparisons
+failed and where its output is. It takes a little over an hour, or 25 minutes with `quick`, which leaves out the comparisons
 with Microsoft's DLLs. Its parts can be run by themselves:
 
 | Script | What it runs | Against |
@@ -30,6 +30,8 @@ with Microsoft's DLLs. Its parts can be run by themselves:
 | `tests/dlsacm.sh` | compressed waves in DLS collections | Microsoft's dmusic.dll |
 | `tests/dsreg.sh` | DirectSound, DirectMusic, waveOut, MIDI and threads, under Wine | what a good run prints (`tests/expected/dsreg.txt`) |
 | `tests/stress.sh` | everything at once for 3 minutes (`realstress.exe`), under Wine | leaks, hangs, crashes, calls that fail, the mixer's clock |
+| `tests/stress.sh 4 soak` | the same for 4 minutes, with sounds, music and streams that play from the beginning to the end, and reAL's clocks running over (a PC on for 49.7 days) | as above; does it all still play, and where the clock says |
+| `tests/long.sh 0.5` | half an hour of sound through each effect, the reverbs, the resamplers, CMSS-3D, the synthesizer, waveOut's timeline and the limiter, hundreds of times as fast as it plays | its own first minute |
 | `tests/cfgui.sh` | the configurator's Games page, used through its buttons, under Wine | the files it leaves |
 | `tests/cfgcheck.sh` | the configurator's texts, settings and pages: each page in each language for eight screens and fonts, every field saved and read again | reAL's own keys, limits and defaults; what fits |
 | `tests/move.sh` | the output following the default device, under Wine with PulseAudio | the moves in reAL's log |
@@ -213,7 +215,7 @@ Many of them read files that `python3 tools/sty/cases.py <dir> [case...]` writes
 
 ## Everything at once: realstress
 
-`realstress.exe [minutes] [seed=N] [voices=N] [threads=N] [only=ds,eax,music,a3d,wave,midi] [cycle=SECONDS] [log:file]` runs
+`realstress.exe [minutes] [soak] [seed=N] [voices=N] [threads=N] [only=ds,eax,music,a3d,wave,midi] [cycle=SECONDS] [log:file]` runs
 DirectSound, EAX, DirectMusic, A3D, waveOut and MIDI together from about 18 threads. On Windows put it in a folder with reAL's
 `dsound.dll` and `winmm.dll` and a `reAL.ini` with `a3d=true`, `redm=true` and `midi=true`; it needs no other file, and says
 which parts reAL serves. The sounds are soft tones, many of them.
@@ -225,6 +227,12 @@ which parts reAL serves. The sounds are soft tones, many of them.
 - The same `seed=` makes the same choices again, though not at the same moments. `voices=600 threads=12` loads it more,
   `only=` tells the parts apart, `cycle=3` finds small leaks sooner.
 - Under Wine GDI and USER objects are not counted.
+- `soak` is for long runs (`realstress.exe 480 soak log:realstress.txt`, a night): beside the rounds, four loops, streams, a song
+  that repeats for ever, A3D sources, waveOut and a MIDI stream play from the beginning to the end, and the clocks reAL reads run over a
+  minute after the start. What is kept is told every ten minutes by the hour, and over more than 64 rounds the limits shrink: the
+  process may grow by 13 MB in all, its heap by 2 MB, however long the run.
+- `tests/long.sh 26` does what a night cannot: a day of sound through each part, in a little over an hour. At 4.0.0 none was more than
+  0.04 dB from its first minute.
 
 ## Mutated files
 

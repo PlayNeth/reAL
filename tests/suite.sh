@@ -3,9 +3,11 @@
 # building can go on meanwhile (once san.sh is through: that one compiles the sources as they are).
 #
 #   tests/san.sh      the platform independent parts, under the sanitizers           about 6 minutes
+#   tests/long.sh 0.5 half an hour of sound through each part, as fast as it goes    2
 #   tests/a3d.sh      A3D under Wine                                                 4
 #   tests/dsreg.sh    DirectSound, DirectMusic, waveOut and MIDI under Wine          2
 #   tests/stress.sh   all of it at once, for leaks, hangs, crashes and calls that fail  3
+#   tests/stress.sh 4 soak  the same with sounds that never stop, reAL's clocks running over  4
 #   tests/move.sh     following the default output device, under Wine                 1
 #   tests/cfgui.sh    the configurator's Games page, under Wine                      1
 #   tests/cfgcheck.sh the configurator's texts, settings and pages in every language  2
@@ -50,15 +52,17 @@ run() {     # <name> <command>
     else echo "FAIL  $name: $(tail -1 "$OUT/$name.txt")   ($OUT/$name.txt)"; bad=1; fi
 }
 run san env SAN_OUT="$OUT/san" sh "$here/san.sh"
+run long sh "$here/long.sh" 0.5
 if command -v wine >/dev/null && [ -d "$REAL_PREFIX/drive_c" ]; then
     run a3d env WINEPREFIX="$REAL_PREFIX" sh "$here/a3d.sh"
     run dsreg env OUT="$OUT/dsreg" bash "$here/dsreg.sh"
     run stress bash "$here/stress.sh"
+    run soak bash "$here/stress.sh" 4 soak
     run move bash "$here/move.sh"
     run cfgui bash "$here/cfgui.sh"
     run cfgcheck sh "$here/cfgcheck.sh"
     [ "$1" = quick ] || run regress env OUT="$OUT/regress" bash "$here/regress.sh"
     [ "$1" = quick ] || run dlsacm sh "$here/dlsacm.sh"
-else echo "FAIL  a3d, dsreg, stress, move, cfgui, cfgcheck, regress and dlsacm not run: no Wine, or no prefix (tests/mkprefix.sh)"; bad=1; fi
+else echo "FAIL  a3d, dsreg, stress, soak, move, cfgui, cfgcheck, regress and dlsacm not run: no Wine, or no prefix (tests/mkprefix.sh)"; bad=1; fi
 [ $bad = 0 ] && echo "suite: all passed" || echo "suite: FAILED"
 exit $bad
