@@ -237,6 +237,9 @@ which parts reAL serves. The sounds are soft tones, many of them.
   process may grow by 13 MB in all, its heap by 2 MB, however long the run.
 - `tests/long.sh 26` does what a night cannot: a day of sound through each part, in a little over an hour. At 4.0.0 none was more than
   0.04 dB from its first minute.
+- 4.0.0's night on Windows (8 hours, 334 million calls, 1.5 million sounds made): `realstress: ok`, no wrong
+  answers. The heap ended where it began (21.5 MB; its blocks 11590 to 11666, none more in the last 100 minutes), handles and
+  threads did not move. The process kept 0.7 MB an hour more, less and less: not in the heap's blocks, so nothing reAL holds.
 
 ## Mutated files
 

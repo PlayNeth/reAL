@@ -1778,6 +1778,9 @@ int main(int argc, char **argv)
     LARGE_INTEGER hz;
     QueryPerformanceFrequency(&hz); s_hz = (double)hz.QuadPart;
     s_out = GetStdHandle(STD_OUTPUT_HANDLE);
+    /* (a click in the window selects text, and whatever writes to it waits until that ends: the whole run would) */
+    DWORD mode;
+    if (GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode)) SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), (mode & ~ENABLE_QUICK_EDIT_MODE) | ENABLE_EXTENDED_FLAGS);
     InitializeCriticalSection(&s_cs);
     s_tls = TlsAlloc();
     g_t0 = ms_now();
