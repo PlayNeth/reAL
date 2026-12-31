@@ -5,7 +5,7 @@
 #
 #   BUILD        a build to test (build/)
 #   REAL_PREFIX  a plain Wine prefix (/tmp/real/sp/realprefix, made by tests/mkprefix.sh)
-#   OUT          what each printed, and its reAL.log, by number (/tmp/real/sp/dsreg)
+#   OUT          what each printed (.txt, .err), and its reAL.log, by number (/tmp/real/sp/dsreg)
 #
 # A test fails if it ends with an error, does not print its text, or never had reAL loaded (or its DirectMusic, for
 # "music"): under Wine it would then pass or fail on Wine's own DLLs.
@@ -29,8 +29,12 @@ while IFS='|' read -r set line text; do
       case $set in music*) echo log=2 ;; *) echo log=1 ;; esac        # (2: names the COM objects it makes)
       for s in ${set//,/ }; do case $s in music) echo redm=1 ;; *=*) echo "$s" ;; esac; done; } > reAL.ini
     rm -f reAL.log winmm.dll; case ",$set," in *,wave,*) cp "$B/winmm.dll" . ;; esac
-    # shellcheck disable=SC2086
-    timeout 300 wine $line </dev/null 2>/dev/null | tr -d '\r' > "$O/$n.txt"; rc=${PIPESTATUS[0]}
+    for try in 1 2 3; do    # (again where Wine itself fell, see wine_fell; the exit code says nothing of the test then)
+        # shellcheck disable=SC2086
+        timeout 300 wine $line </dev/null 2>"$O/$n.err" | tr -d '\r' > "$O/$n.txt"; rc=${PIPESTATUS[0]}
+        [ "$rc" != 0 ] && [ $try != 3 ] && wine_fell "$O/$n.err" || break
+        echo "      (Wine's sound driver fell as $line ended: again)"; rm -f reAL.log
+    done
     cp reAL.log "$O/$n.log" 2>/dev/null
     why=
     if [ "$rc" != 0 ]; then why="exit code $rc"

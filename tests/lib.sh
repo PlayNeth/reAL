@@ -1,4 +1,4 @@
-# what tests/suite.sh, regress.sh and dsreg.sh share (sourced)
+# what the test scripts share (sourced)
 
 # <folder>: its whole path, emptied, and made where it is not there.  Only a folder these scripts made is emptied (it has
 # their mark): the name comes from the environment, where it may mean something else.
@@ -11,3 +11,8 @@ fresh() {
     find "$d" -mindepth 1 -delete; : > "$d/.real-tests"
     echo "$d"
 }
+
+# <what a program wrote to stderr>: did Wine's PulseAudio driver end it as the process went away?  It happens about once in
+# 240 programs that end while they play, with or without reAL (tests/wineexit.c shows it with neither DirectSound nor
+# reAL): a thread is stopped while it holds the driver's lock, and glibc aborts the next one to wait for it, exit code 1.
+wine_fell() { grep -q '__pthread_mutex_cond_lock_full.*FUTEX_OWNER_DIED' "$1"; }

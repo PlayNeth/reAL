@@ -41,6 +41,10 @@ with Microsoft's DLLs. Its parts can be run by themselves:
 `dsreg.sh` and `regress.sh` take words of a line to run only the lines that have them: `tests/regress.sh dx7test`. When a
 line of `regress.txt` marked DIFF starts to match, mark it MATCH. A new test goes into one of the two lists.
 
+Wine 9's PulseAudio driver sometimes ends a program with exit code 1 as it closes while it plays: about one in 240, without
+reAL too (`build/wineexit.exe` shows it). `dsreg.sh` and `stress.sh` know it by glibc's message and say so; `dsreg.sh` then
+runs that line again.
+
 `tests/mkprefix.sh <folder with Microsoft's DLLs>` makes the two Wine prefixes they need; its top says which DLLs.
 What has to be run on Windows: `wotest`, `voltest`, `vertest`, `test_i3dl2` and `a3dtest`, and `tools/alchemy-kit` for
 ALchemy itself.
